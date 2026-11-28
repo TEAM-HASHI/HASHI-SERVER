@@ -40,17 +40,19 @@ public class UserProfileService {
     private final CurrentUserProvider currentUserProvider;
     private final MediaPort mediaPort;
     private final ProfileAvailabilityChecker availabilityChecker;
+    private final SignupPhonePolicy phonePolicy;
 
     public UserProfileService(UserRepository userRepository,
                               FileStorage fileStorage,
                               CurrentUserProvider currentUserProvider,
                               MediaPort mediaPort,
-                              ProfileAvailabilityChecker availabilityChecker) {
+                              ProfileAvailabilityChecker availabilityChecker, SignupPhonePolicy phonePolicy) {
         this.userRepository = userRepository;
         this.fileStorage = fileStorage;
         this.currentUserProvider = currentUserProvider;
         this.mediaPort = mediaPort;
         this.availabilityChecker = availabilityChecker;
+        this.phonePolicy = phonePolicy;
     }
 
     /** 내 정보 조회(수정 페이지용) — 온보딩에서 받은 프로필 전체. */
@@ -58,7 +60,7 @@ public class UserProfileService {
     public MyInfoResponse getMyInfo() {
         User user = currentUser();
         ProjectedImage profileImage = projectProfileImage(user);
-        return MyInfoResponse.of(user, profileImage.url(), profileImage.image());
+        return MyInfoResponse.of(user, profileImage.url(), profileImage.image(), phonePolicy.memberEnabled);
     }
 
     /** 프로필 요약(헤더·마이페이지용) — 닉네임 + 프로필 사진. */
@@ -105,7 +107,7 @@ public class UserProfileService {
         }
         flushOrRejectDuplicate();
         ProjectedImage profileImage = projectProfileImage(user);
-        return MyInfoResponse.of(user, profileImage.url(), profileImage.image());
+        return MyInfoResponse.of(user, profileImage.url(), profileImage.image(), phonePolicy.memberEnabled);
     }
 
     /** 프로필 사진 삭제 — 기본 프로필로 돌린다. 사진이 없으면 할 일이 없으므로 그대로 성공한다(멱등). */

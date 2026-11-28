@@ -19,6 +19,13 @@ public interface UserRepository extends JpaRepository<User, Long> {
     /** 활성 회원 단건 — 탈퇴 회원은 제외한다. */
     Optional<User> findByIdAndDeletedFalse(Long id);
 
+    interface PhoneContact {
+        String getPhone();
+        long getPhoneRevision();
+    }
+
+    Optional<PhoneContact> findPhoneContactByIdAndDeletedFalse(Long id);
+
     /**
      * 활성 회원 행을 잠근다 — 탈퇴는 조건 검사 전에, 회원 소유 데이터를 새로 만드는 쓰기는 저장 전에 잡아 둘의 순서를 강제한다.
      * 탈퇴 회원은 제외한다.

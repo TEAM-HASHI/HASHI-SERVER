@@ -47,6 +47,7 @@ kakao:
 hashi:
   signup-phone:
     enabled: ${HASHI_SIGNUP_PHONE_ENABLED:false}
+    member-enabled: ${HASHI_MEMBER_PHONE_ENABLED:false}
     api-key: ${OCTOMO_API_KEY:}
     hmac-key: ${HASHI_INVITE_PHONE_HMAC_KEY:}
   auth:

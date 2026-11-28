@@ -52,6 +52,9 @@ public class OnboardingService {
                 .orElseThrow(() -> new BusinessException(UserErrorCode.INVALID_INVITE_CODE)).getId();
         byte[] verifiedPhone = phoneProof.consumeForSignup(request.phone(), inviterId != null);
         User user = saveUser(request, inviterId);
+        if (verifiedPhone != null) {
+            user.verifyPhone();
+        }
         authAccountPort.linkOnboardingAccount(user.getId());
         if (request.profileImageAssetId() != null) {
             mediaPort.claimOnboardingProfile(request.profileImageAssetId(), user.getId());

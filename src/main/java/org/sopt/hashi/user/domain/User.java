@@ -77,6 +77,16 @@ public class User extends BaseTimeEntity {
     @Column(name = "phone", length = 20, nullable = false)
     private String phone;
 
+    @Column(name = "phone_verified", nullable = false)
+    private boolean phoneVerified;
+
+    @Column(name = "phone_revision", nullable = false, insertable = false, updatable = false)
+    private long phoneRevision;
+
+    public void verifyPhone() {
+        phoneVerified = true;
+    }
+
     @Column(name = "email", length = 255, nullable = false)
     private String email;
 
@@ -172,8 +182,9 @@ public class User extends BaseTimeEntity {
         if (birthDate != null) {
             this.birthDate = birthDate;
         }
-        if (phone != null) {
+        if (phone != null && !phone.equals(this.phone)) {
             this.phone = phone;
+            phoneVerified = false;
         }
         if (email != null) {
             this.email = email;
@@ -206,6 +217,7 @@ public class User extends BaseTimeEntity {
         this.nickname = WITHDRAWN_NICKNAME_PREFIX + id;
         this.email = WITHDRAWN_EMAIL_FORMAT.formatted(id);
         this.phone = WITHDRAWN_PHONE_FORMAT.formatted(id);
+        this.phoneVerified = false;
         this.nameEng = null;
         this.anonymousNickname = AnonymousNickname.assignFor(id);
         this.profileImageKey = null;
