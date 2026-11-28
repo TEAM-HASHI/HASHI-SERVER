@@ -24,6 +24,7 @@ public record MyInfoResponse(
             User user,
             String profileImageUrl,
             MediaImage profileImage,
+            boolean phoneVerified,
             boolean phoneVerificationEnabled
     ) {
         return new MyInfoResponse(
@@ -34,7 +35,7 @@ public record MyInfoResponse(
                 user.getEmail(),
                 profileImageUrl,
                 profileImage,
-                user.isPhoneVerified(),
+                phoneVerified,
                 phoneVerificationEnabled);
     }
 }

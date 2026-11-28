@@ -29,6 +29,8 @@ import org.sopt.hashi.user.code.UserErrorCode;
 import org.sopt.hashi.user.domain.User;
 import org.sopt.hashi.user.domain.UserRepository;
 import org.sopt.hashi.user.dto.CompleteOnboardingRequest;
+import org.sopt.hashi.user.dto.MyInfoResponse;
+import org.sopt.hashi.user.dto.UpdateMyInfoRequest;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
@@ -332,8 +334,8 @@ class FriendInviteMySqlTest {
                 .hasFieldOrPropertyWithValue("errorCode", UserErrorCode.PHONE_PROOF_REQUIRED);
     }
 
-    private org.sopt.hashi.user.dto.MyInfoResponse changePhone(String number) {
-        return profiles.updateMyInfo(new org.sopt.hashi.user.dto.UpdateMyInfoRequest(null, null, null, number, null, null));
+    private MyInfoResponse changePhone(String number) {
+        return profiles.updateMyInfo(new UpdateMyInfoRequest(null, null, null, number, null, null));
     }
 
     private long existing(long id) {

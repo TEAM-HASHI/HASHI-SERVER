@@ -1,8 +1,9 @@
-ALTER TABLE users
-    ADD COLUMN phone_verified BOOLEAN NOT NULL DEFAULT FALSE,
-    ADD COLUMN phone_revision BIGINT NOT NULL DEFAULT 0;
-
--- 이전 버전의 서버가 연락처를 수정해도 기존 인증과 진행 중인 요청을 무효화한다.
-CREATE TRIGGER users_phone_changed BEFORE UPDATE ON users FOR EACH ROW
-SET NEW.phone_revision = OLD.phone_revision + (NEW.phone <> OLD.phone),
-    NEW.phone_verified = IF(NEW.phone <> OLD.phone, FALSE, NEW.phone_verified);
+-- 번호를 수정·삭제하면 예전 인증 행의 연락처가 즉시 NULL이 된다. 같은 번호의 재등록은 새 ID를 받는다.
+CREATE TABLE member_phone_verification (
+    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    phone VARCHAR(20) NULL,
+    verified BOOLEAN NOT NULL DEFAULT FALSE,
+    CONSTRAINT uk_member_phone_verification_phone UNIQUE (phone),
+    CONSTRAINT fk_member_phone_verification_phone FOREIGN KEY (phone) REFERENCES users(phone)
+        ON UPDATE SET NULL ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

@@ -7,6 +7,8 @@ import org.sopt.hashi.shared.error.BusinessException;
 import org.sopt.hashi.user.FriendInviteReward;
 import org.sopt.hashi.user.code.UserErrorCode;
 import org.sopt.hashi.user.domain.User;
+import org.sopt.hashi.user.domain.MemberPhoneVerification;
+import org.sopt.hashi.user.domain.MemberPhoneVerificationRepository;
 import org.sopt.hashi.user.domain.UserRepository;
 import org.sopt.hashi.user.dto.CompleteOnboardingRequest;
 import org.sopt.hashi.user.dto.OnboardingResponse;
@@ -25,18 +27,21 @@ public class OnboardingService {
     private final ProfileAvailabilityChecker availabilityChecker;
     private final FriendInviteReward inviteReward;
     private final SignupPhoneService phoneProof;
+    private final MemberPhoneVerificationRepository verifications;
 
     public OnboardingService(UserRepository userRepository,
                              AuthAccountPort authAccountPort,
                              MediaPort mediaPort,
                              ProfileAvailabilityChecker availabilityChecker,
-                             FriendInviteReward inviteReward, SignupPhoneService phoneProof) {
+                             FriendInviteReward inviteReward, SignupPhoneService phoneProof,
+                             MemberPhoneVerificationRepository verifications) {
         this.userRepository = userRepository;
         this.authAccountPort = authAccountPort;
         this.mediaPort = mediaPort;
         this.availabilityChecker = availabilityChecker;
         this.inviteReward = inviteReward;
         this.phoneProof = phoneProof;
+        this.verifications = verifications;
     }
 
     /**
@@ -53,7 +58,9 @@ public class OnboardingService {
         byte[] verifiedPhone = phoneProof.consumeForSignup(request.phone(), inviterId != null);
         User user = saveUser(request, inviterId);
         if (verifiedPhone != null) {
-            user.verifyPhone();
+            var binding = new MemberPhoneVerification(user.getPhone());
+            binding.verify();
+            verifications.save(binding);
         }
         authAccountPort.linkOnboardingAccount(user.getId());
         if (request.profileImageAssetId() != null) {
