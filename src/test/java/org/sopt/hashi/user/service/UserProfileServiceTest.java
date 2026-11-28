@@ -65,7 +65,7 @@ class UserProfileServiceTest {
     void setUp() {
         userProfileService = new UserProfileService(
                 userRepository, fileStorage, currentUserProvider, mediaPort,
-                new ProfileAvailabilityChecker(userRepository));
+                new ProfileAvailabilityChecker(userRepository), new SignupPhonePolicy(false, false, "", ""));
         // 온보딩 토큰의 중복 확인은 현재 사용자 id를 읽지 않으므로 공통 stub은 lenient로 둔다
         lenient().when(currentUserProvider.currentUserId()).thenReturn(1L);
     }
