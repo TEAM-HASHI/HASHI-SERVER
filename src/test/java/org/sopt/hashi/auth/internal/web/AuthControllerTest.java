@@ -87,6 +87,18 @@ class AuthControllerTest {
                         containsString("Path=/api/v1/auth"),
                         containsString("Max-Age=0"))));
 
-        verify(userAuthService).logout("userRefresh");
+        verify(userAuthService).logout("userRefresh", null);
+    }
+
+    @Test
+    @DisplayName("로그아웃 요청의 설치 ID 헤더를 서비스로 넘긴다")
+    void 로그아웃_설치ID_전달() throws Exception {
+        mvc.perform(post("/api/v1/auth/logout")
+                        .cookie(new Cookie(CookieUtil.REFRESH_TOKEN_COOKIE, "userRefresh"))
+                        .header(HttpHeaders.ORIGIN, ALLOWED_ORIGIN)
+                        .header("X-Installation-Id", "11111111-1111-4111-8111-111111111111"))
+                .andExpect(status().isOk());
+
+        verify(userAuthService).logout("userRefresh", "11111111-1111-4111-8111-111111111111");
     }
 }
