@@ -63,6 +63,7 @@ git commit -m "<type>(<scope>): <subject> (#issue)"
 | `magazine` | 매거진 |
 | `user` | 회원·식당 컬렉션 |
 | `support` | 문의·공지·약관 |
+| `notification` | 알림·기기별 수신 설정 |
 | `auth` | 인증/인가·가입 |
 | `admin` | 어드민(위임) |
 | `upload` | 파일 업로드(presigned 발급) |
