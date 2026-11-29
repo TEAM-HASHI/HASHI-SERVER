@@ -6,8 +6,8 @@ import lombok.Getter;
  * 예약 상태. 예약의 공개 계약(ReservationInfo)에 실려 타 모듈(리뷰 등)이 예약 진행 상태를 판단하는 데 쓰이므로
  * 모듈 루트에 공개한다.
  *
- * <p>정상 흐름: {@link #REQUESTED} → {@link #CONTACTING} → {@link #CONFIRMED} → {@link #VISITED},
- * 어느 단계에서든 {@link #CANCELED}로 종료될 수 있다. 상태 전이 로직·이력은 상태 전이 이슈에서 다룬다(#40 범위 밖).
+ * <p>식당에 자리를 확보하면 유상 예약은 {@link #AWAITING_PAYMENT}를 거쳐 확정하고,
+ * 결제할 금액이 0원이면 바로 {@link #CONFIRMED}로 변경할 수 있다.
  */
 @Getter
 public enum ReservationStatus {
