@@ -277,8 +277,11 @@ class FriendInviteMySqlTest {
         assertThat(profiles.getMyInfo().phoneVerificationEnabled()).isTrue();
         var challenge = memberPhone.issue();
         authenticate(new MemberPrincipal(other), AuthRoles.USER);
+        var otherChallenge = memberPhone.issue();
         assertThatThrownBy(() -> memberPhone.confirm(challenge.challengeId()))
                 .hasFieldOrPropertyWithValue("errorCode", UserErrorCode.PHONE_PROOF_REQUIRED);
+        assertThat(profiles.getMyInfo().phoneVerified()).isFalse();
+        assertThat(memberPhone.confirm(otherChallenge.challengeId())).isTrue();
         authenticate(new MemberPrincipal(owner), AuthRoles.USER);
         when(octomo.exists(anyString(), anyString())).thenReturn(false, true);
         assertThat(memberPhone.confirm(challenge.challengeId())).isFalse();
