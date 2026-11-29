@@ -86,11 +86,6 @@ public class NotificationDevice extends BaseTimeEntity {
         this.userId = userId;
     }
 
-    /** 로그아웃·탈퇴로 기기와 사용자의 연결만 끊는다. 설정 값은 기기에 속하므로 그대로 둔다. */
-    public void unlinkUser() {
-        this.userId = null;
-    }
-
     public void changePushEnabled(boolean pushEnabled) {
         this.pushEnabled = pushEnabled;
     }

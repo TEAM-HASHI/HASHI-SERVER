@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.BDDMockito.given;
 
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.EntityManagerFactory;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.ZoneId;
@@ -19,6 +21,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.IntConsumer;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
 import org.sopt.hashi.auth.CurrentUserProvider;
 import org.sopt.hashi.auth.UserLoggedOutEvent;
@@ -31,6 +34,7 @@ import org.sopt.hashi.notification.dto.NotificationSettingsResponse;
 import org.sopt.hashi.notification.dto.RegisterNotificationDeviceRequest;
 import org.sopt.hashi.notification.dto.UpdateNotificationSettingsRequest;
 import org.sopt.hashi.shared.error.BusinessException;
+import org.sopt.hashi.user.UserPort;
 import org.sopt.hashi.user.UserWithdrawnEvent;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
@@ -39,12 +43,14 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.modulith.test.ApplicationModuleTest;
+import org.springframework.orm.jpa.EntityManagerHolder;
 import org.springframework.modulith.test.Scenario;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.MySQLContainer;
 import org.testcontainers.junit.jupiter.Container;
@@ -92,8 +98,14 @@ class NotificationDeviceModuleTest {
     @Autowired
     private PlatformTransactionManager transactionManager;
 
+    @Autowired
+    private EntityManagerFactory entityManagerFactory;
+
     @MockitoBean
     private CurrentUserProvider currentUserProvider;
+
+    @MockitoBean
+    private UserPort userPort;
 
     // 공유 모듈 auth의 토큰 저장소가 요구한다 — 이 테스트는 Redis를 쓰지 않는다
     @MockitoBean
@@ -247,7 +259,8 @@ class NotificationDeviceModuleTest {
                 .untilAsserted(() -> assertThat(incompletePublicationCount()).isZero());
     }
 
-    @Test
+    // 락 경합은 타이밍에 따라 드러나 한 번으로는 놓친다
+    @RepeatedTest(20)
     void 같은_기기의_등록_요청이_동시에_와도_행은_하나만_생기고_모두_성공한다() throws Exception {
         List<Throwable> failures = runConcurrently(8, index ->
                 deviceService.register(PHONE, registration("token-a", null)));
@@ -257,7 +270,21 @@ class NotificationDeviceModuleTest {
         assertThat(device(PHONE).getPushToken()).isEqualTo("token-a");
     }
 
-    @Test
+    @RepeatedTest(20)
+    void 등록된_기기가_서로_다른_토큰으로_동시에_다시_등록해도_데드락_없이_모두_성공한다() throws Exception {
+        deviceService.register(PHONE, registration("token-old", null));
+
+        // 요청마다 토큰이 달라 모두가 같은 행을 UPDATE한다
+        int requests = 16;
+        List<Throwable> failures = runConcurrently(requests, index ->
+                deviceService.register(PHONE, registration("token-" + index, null)));
+
+        assertThat(failures).isEmpty();
+        assertThat(deviceRepository.count()).isEqualTo(1);
+        assertThat(device(PHONE).getPushToken()).startsWith("token-").isNotEqualTo("token-old");
+    }
+
+    @RepeatedTest(20)
     void 여러_기기가_새_푸시_토큰을_동시에_등록해도_데드락_없이_모두_성공한다() throws Exception {
         int devices = 16;
         List<Throwable> failures = runConcurrently(devices, index ->
@@ -268,6 +295,60 @@ class NotificationDeviceModuleTest {
         for (int index = 0; index < devices; index++) {
             assertThat(device(installationId(index)).getPushToken()).isEqualTo("token-" + index);
         }
+    }
+
+    @RepeatedTest(20)
+    void 두_기기가_같은_푸시_토큰을_동시에_등록해도_데드락_없이_모두_성공한다() throws Exception {
+        deviceService.register(PHONE, registration("token-shared", null));
+        deviceService.register(TABLET, registration("token-other", null));
+
+        List<Throwable> failures = runConcurrently(16, index ->
+                deviceService.register(index % 2 == 0 ? PHONE : TABLET, registration("token-shared", null)));
+
+        assertThat(failures).isEmpty();
+    }
+
+    @RepeatedTest(20)
+    void 요청_단위_EntityManager가_묶인_웹_요청에서도_동시_등록이_커넥션을_겹쳐_쥐지_않는다() throws Exception {
+        deviceService.register(TABLET, registration("token-shared", null));
+
+        // 실제 HTTP 요청은 open-in-view가 스레드에 EntityManager를 묶어 둔 채 서비스를 부른다.
+        // 요청 수가 커넥션 풀보다 많아, 한 요청이 커넥션을 둘 쥐면 풀이 말라 서로를 기다린다
+        List<Throwable> failures = runConcurrently(16, index -> {
+            EntityManager entityManager = entityManagerFactory.createEntityManager();
+            TransactionSynchronizationManager.bindResource(
+                    entityManagerFactory, new EntityManagerHolder(entityManager));
+            try {
+                deviceService.register(index % 2 == 0 ? PHONE : installationId(index),
+                        registration(index % 4 == 0 ? "token-shared" : "token-" + index, null));
+                deviceService.updateSettings(index % 2 == 0 ? PHONE : installationId(index),
+                        new UpdateNotificationSettingsRequest(true, index % 3 == 0));
+            } finally {
+                TransactionSynchronizationManager.unbindResource(entityManagerFactory);
+                entityManager.close();
+            }
+        });
+
+        assertThat(failures).isEmpty();
+        assertThat(deviceRepository.count()).isEqualTo(10);
+    }
+
+    @RepeatedTest(20)
+    void 같은_기기의_등록과_설정_변경과_로그아웃과_탈퇴_처리가_겹쳐도_데드락_없이_모두_성공한다() throws Exception {
+        asUser(USER_ID);
+        deviceService.register(PHONE, registration("token-a", null));
+
+        List<Throwable> failures = runConcurrently(16, index -> {
+            switch (index % 4) {
+                case 0 -> deviceService.register(PHONE, registration("token-" + index, null));
+                case 1 -> deviceService.updateSettings(PHONE,
+                        new UpdateNotificationSettingsRequest(index % 8 == 1, index % 8 == 5));
+                case 2 -> deviceService.unlinkLoggedOutUser(USER_ID, PHONE);
+                default -> deviceService.unlinkWithdrawnUser(USER_ID);
+            }
+        });
+
+        assertThat(failures).isEmpty();
     }
 
     @Test
@@ -284,6 +365,17 @@ class NotificationDeviceModuleTest {
 
         assertThat(device(PHONE).getPushToken()).isEqualTo("token-b");
         assertThat(device(PHONE).isPushEnabled()).isFalse();
+    }
+
+    @Test
+    void 인증을_통과했어도_이미_탈퇴한_회원이면_기기에_연결하지_않는다() {
+        asUser(USER_ID);
+        given(userPort.lockActiveUser(USER_ID)).willReturn(false);
+
+        deviceService.register(PHONE, registration("token-a", null));
+
+        assertThat(device(PHONE).getUserId()).isNull();
+        assertThat(device(PHONE).getPushToken()).isEqualTo("token-a");
     }
 
     @Test
@@ -402,6 +494,7 @@ class NotificationDeviceModuleTest {
     private void asUser(Long userId) {
         given(currentUserProvider.isAuthenticatedUser()).willReturn(true);
         given(currentUserProvider.currentUserId()).willReturn(userId);
+        given(userPort.lockActiveUser(userId)).willReturn(true);
     }
 
     private void asAnonymous() {

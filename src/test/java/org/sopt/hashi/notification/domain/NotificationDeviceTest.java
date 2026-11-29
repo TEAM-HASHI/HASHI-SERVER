@@ -61,18 +61,4 @@ class NotificationDeviceTest {
 
         assertThat(device.getMarketingConsentChangedAt()).isEqualTo(FIRST);
     }
-
-    @Test
-    void 사용자_연결을_끊어도_알림_설정은_유지한다() {
-        NotificationDevice device = new NotificationDevice();
-        device.linkUser(7L);
-        device.changePushEnabled(false);
-        device.changeMarketingConsent(true, FIRST);
-
-        device.unlinkUser();
-
-        assertThat(device.getUserId()).isNull();
-        assertThat(device.isPushEnabled()).isFalse();
-        assertThat(device.isMarketingConsent()).isTrue();
-    }
 }
