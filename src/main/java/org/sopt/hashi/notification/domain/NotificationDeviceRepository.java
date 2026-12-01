@@ -57,6 +57,25 @@ public interface NotificationDeviceRepository extends JpaRepository<Notification
     @Query("UPDATE NotificationDevice d SET d.pushToken = NULL WHERE d.id = :id AND d.pushToken = :pushToken")
     int clearPushToken(@Param("id") Long id, @Param("pushToken") String pushToken);
 
+    /**
+     * 회원에게 푸시를 보낼 토큰 — 전체 알림을 켠 기기만 고르고 같은 토큰은 한 번만 낸다.
+     *
+     * <p>같은 토큰이 더 최근에 갱신된 다른 기기 행에도 있으면 그 토큰은 뺀다. 재설치 직후 옛 행의 토큰 정리가
+     * 새 등록과 겹치면 두 행에 같은 토큰이 잠시 남는데, 그대로 보내면 옛 행에 연결된 회원의 알림이 지금 그 토큰을
+     * 쓰는 다른 회원의 기기로 간다.
+     */
+    @Query("""
+            SELECT DISTINCT d.pushToken FROM NotificationDevice d
+            WHERE d.userId = :userId AND d.pushEnabled = true AND d.pushToken IS NOT NULL
+              AND NOT EXISTS (
+                  SELECT 1 FROM NotificationDevice newer
+                  WHERE newer.pushToken = d.pushToken AND newer.updatedAt > d.updatedAt)
+            """)
+    List<String> findPushTargetTokensByUserId(@Param("userId") Long userId);
+
+    @Query("SELECT d.id FROM NotificationDevice d WHERE d.pushToken = :pushToken ORDER BY d.id")
+    List<Long> findIdsByPushToken(@Param("pushToken") String pushToken);
+
     @Query("SELECT d.id FROM NotificationDevice d WHERE d.userId = :userId ORDER BY d.id")
     List<Long> findIdsByUserId(@Param("userId") Long userId);
 

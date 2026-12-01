@@ -156,6 +156,13 @@ hashi:
       lease-duration: ${USER_PROFILE_BACKFILL_LEASE_DURATION:5m}
       max-attempts: ${USER_PROFILE_BACKFILL_MAX_ATTEMPTS:3}
       retry-initial-delay: ${USER_PROFILE_BACKFILL_RETRY_INITIAL_DELAY:200ms}
+  notification:
+    push:
+      # FCM 서비스 계정 키를 등록한 환경에서만 켠다. 꺼져 있으면 소식 알림은 알림함에만 쌓이고 푸시는 나가지 않는다.
+      enabled: ${HASHI_NOTIFICATION_PUSH_ENABLED:false}
+      fcm:
+        # 서비스 계정 키 JSON 파일 전체를 Base64로 인코딩한 값
+        credentials-base64: ${HASHI_NOTIFICATION_PUSH_FCM_CREDENTIALS_BASE64:}
   reservation:
     notifications:
       enabled: ${HASHI_RESERVATION_NOTIFICATIONS_ENABLED:false}
