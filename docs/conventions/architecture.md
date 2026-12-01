@@ -213,6 +213,7 @@
   기존 URL 허용 여부와 READY URL 선택을 공유한다. 이 타입은 DB·외부 호출이 없는 순수 변환이며
   추가 Service facade가 아니다. role·정렬·개수와 `MediaPort` bulk 조회는 호출 Service가 소유한다.
 - **MUST**: 원본 확인, 변환과 삭제 같은 S3 작업은 DB 트랜잭션 안에서 실행하지 않는다. 외부 변환 요청은 commit 이후 재시도 가능한 event publication 또는 outbox로 전달한다.
+- 소식 알림의 푸시 발송(커밋 후 비동기 리스너 예외, 재제출과 발송 기한, 운영 설정)은 [`ADR 0006`](../adr/0006-notification-push-delivery.md)을 따른다.
 - 상세 결정과 외부 계약은 [`ADR 0001`](../adr/0001-media-module-and-image-pipeline.md)과 [`Image Delivery Contract v1`](../media/image-delivery-contract-v1.md)을 따른다.
 
 ---
@@ -240,7 +241,7 @@ upload → shared (FileStorage)         (지원 모듈; 도메인 모듈 의존 
 media → auth, shared                  (actor 조회와 인프라 공통 계약; 콘텐츠 도메인 되참조 금지)
 모든 도메인 → shared (OPEN)
 point → user                         (UserWithdrawnEvent 구독 — 포인트 소멸; 이벤트 타입만 의존)
-notification → user                  (UserWithdrawnEvent 구독 — 탈퇴 회원의 기기 연결 해제; 이벤트 타입만 의존. 어떤 모듈도 notification을 의존하지 않는다)
+notification → user                  (UserPort.lockActiveUser로 기기 연결·소식 알림 생성 시 활성 회원 확인, UserWithdrawnEvent 구독 — 탈퇴 회원의 기기 연결 해제와 소식 알림 삭제. 어떤 모듈도 notification을 의존하지 않는다)
 notification → auth                  (CurrentUserProvider로 로그인 사용자 확인, UserLoggedOutEvent 구독 — 로그아웃한 기기의 연결 해제와 미완료 publication 재제출; auth는 발행만 하고 notification을 알지 못한다)
 user ⇢ point, notification           (UserWithdrawnEvent 발행 — 탈퇴 후속 정리는 이벤트, 토큰 무효화·계정 정리는 AuthAccountPort)
 ```
