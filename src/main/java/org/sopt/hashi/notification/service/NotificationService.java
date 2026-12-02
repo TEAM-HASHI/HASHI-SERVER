@@ -9,8 +9,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.sopt.hashi.auth.CurrentUserProvider;
 import org.sopt.hashi.notification.code.NotificationErrorCode;
 import org.sopt.hashi.notification.domain.Notification;
+import org.sopt.hashi.notification.domain.NotificationContent;
 import org.sopt.hashi.notification.domain.NotificationRepository;
-import org.sopt.hashi.notification.domain.NotificationType;
 import org.sopt.hashi.notification.dto.NotificationListResponse;
 import org.sopt.hashi.notification.dto.NotificationResponse;
 import org.sopt.hashi.notification.dto.NotificationUnreadResponse;
@@ -64,15 +64,14 @@ public class NotificationService {
      * <p>회원 행 잠금이 먼저다(잠금 순서 users → 그 외). 부르는 쪽은 다른 행을 잠그기 전에 호출하고, 한 트랜잭션에서
      * 여러 회원에게 보낼 때는 회원 ID 순서로 호출한다.
      *
-     * @param targetId 알림이 가리키는 대상의 ID(예약 등). 대상이 없는 유형이면 null
-     * @param dedupKey 알림을 만든 사건의 식별자. 공백 없는 ASCII 100자 이하
+     * @param content 보낼 알림의 내용. 유형별 문구와 사건 키는 {@link NotificationContent}가 정한다
      * @return 알림을 새로 만들었으면 true, 탈퇴한 회원이거나 이미 만든 알림이면 false
      * @throws IllegalArgumentException 값이 알림의 형식에 맞지 않으면
      */
     @Transactional
-    public boolean send(Long userId, NotificationType type, String title, String body,
-                        Long targetId, String dedupKey) {
-        Notification notification = Notification.create(userId, type, title, body, targetId, dedupKey);
+    public boolean send(Long userId, NotificationContent content) {
+        Notification notification = Notification.create(userId, content.type(), content.title(), content.body(),
+                content.targetId(), content.dedupKey());
         if (!userPort.lockActiveUser(notification.getUserId())) {
             return false;
         }
