@@ -6,6 +6,8 @@ import java.util.Map;
 /**
  * point 모듈의 공개 포트 — 타 도메인(reservation·review 등)이 포인트를 조작·조회할 때 쓰는 계약.
  * 모든 변동 연산은 호출자의 트랜잭션에 참여한다(§8 — 예약 저장과 포인트 차감이 함께 커밋/롤백).
+ * 신규 계정 생성이 가능한 earn, earnReviewReward, use는 호출자가 같은 트랜잭션에서
+ * 대상 회원을 최초 일반 조회 전에 잠그거나 그 회원을 새로 생성한 상태에서 호출한다.
  * 변동은 반드시 출처(sourceType·sourceId)와 함께 기록되어 원장 추적·복원의 근거가 된다.
  */
 public interface PointPort {
@@ -18,6 +20,9 @@ public interface PointPort {
      * 추가 적립하지 않고 0을 반환한다.
      */
     long earnReviewReward(Long userId, Long reservationId);
+
+    /** 해당 예약의 리뷰 적립금을 회수하고 부족액은 이후 적립에서 상계한다. */
+    void reclaimReviewReward(Long userId, Long reservationId);
 
     /** 해당 출처로 적립된 포인트를 조회한다 — 이력이 없으면 0. */
     long findEarnedAmount(PointSourceType sourceType, Long sourceId);
