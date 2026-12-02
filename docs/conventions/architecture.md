@@ -25,7 +25,7 @@
 - **MUST NOT**: 엔티티(테이블) 1개당 모듈 1개로 매핑하지 않는다. "함께 바뀌고 함께 커밋되는 단위"로 묶는다.
 - **MUST**: 자식 엔티티(메뉴·사진·카드 등)는 별도 모듈이 아니라 애그리거트 루트가 소유하는 자식으로 둔다.
 
-도메인 컨텍스트(8): `restaurant` · `review` · `reservation` · `point` · `magazine` · `user` · `support` · `exchangerate`
+도메인 컨텍스트(9): `restaurant` · `review` · `reservation` · `point` · `magazine` · `user` · `support` · `exchangerate` · `notification`
 `exchangerate`는 보정 요청의 관리자 유형과 식별자를 `CurrentActorProvider`로 확인한다.
 횡단: `auth` / 진입점: `admin` / 지원: `upload`(legacy 업로드 자격 발급), `media`(이미지 asset과 파생본) / 공유 커널: `shared`
 
@@ -127,7 +127,7 @@
 - 판단 기준: **"그 작업의 성공이 상대 모듈 응답에 즉시 달려 있는가?"**
     - 예 → **포트(동기 직접 호출)**. 즉시 일관성·1:1 의존.
     - 아니오(알리고 각자 처리) → **이벤트(비동기)**. 결과적 일관성·1:N 팬아웃.
-- **SHOULD**: 이벤트는 보수적으로 최소화한다(현재 `UserWithdrawnEvent` 1건).
+- **SHOULD**: 이벤트는 보수적으로 최소화한다(현재 `UserWithdrawnEvent`·`UserLoggedOutEvent` 2건).
 
 ### 5-2. 타 도메인 목록 참조 (매핑 테이블 + 포트 enrich)
 한 모듈이 **타 도메인 엔티티 목록**을 보유해야 할 때의 표준 패턴이다. 우리 아키텍처의 사례:
@@ -245,5 +245,7 @@ upload → shared (FileStorage)         (지원 모듈; 도메인 모듈 의존 
 media → auth, shared                  (actor 조회와 인프라 공통 계약; 콘텐츠 도메인 되참조 금지)
 모든 도메인 → shared (OPEN)
 point → user                         (UserWithdrawnEvent 구독 — 포인트 소멸, FriendInviteReward 구현 — 가입 보상)
-user ⇢ point                         (UserWithdrawnEvent 발행 — 탈퇴 후속 정리는 이벤트, 토큰 무효화·계정 정리는 AuthAccountPort)
+notification → user                  (UserWithdrawnEvent 구독 — 탈퇴 회원의 기기 연결 해제; 이벤트 타입만 의존. 어떤 모듈도 notification을 의존하지 않는다)
+notification → auth                  (CurrentUserProvider로 로그인 사용자 확인, UserLoggedOutEvent 구독 — 로그아웃한 기기의 연결 해제와 미완료 publication 재제출; auth는 발행만 하고 notification을 알지 못한다)
+user ⇢ point, notification           (UserWithdrawnEvent 발행 — 탈퇴 후속 정리는 이벤트, 토큰 무효화·계정 정리는 AuthAccountPort)
 ```

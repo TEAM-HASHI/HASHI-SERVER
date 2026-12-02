@@ -32,7 +32,8 @@ class AppAuthServiceTest {
     private final JwtProvider jwt = new JwtProvider(properties);
     private final SessionTokenStore sessions = mock(SessionTokenStore.class);
     private final TokenBlacklist blacklist = mock(TokenBlacklist.class);
-    private final AppAuthService service = new AppAuthService(kakao, accounts, jwt, properties, sessions, blacklist);
+    private final org.sopt.hashi.auth.internal.LogoutEventPublisher logoutEvents = mock(org.sopt.hashi.auth.internal.LogoutEventPublisher.class);
+    private final AppAuthService service = new AppAuthService(kakao, accounts, jwt, properties, sessions, blacklist, logoutEvents);
     private static final String SID = "01234567-1234-1234-1234-012345678901";
 
     @Test
@@ -74,8 +75,19 @@ class AppAuthServiceTest {
         assertThat(jwt.parse(result.refreshToken()).sid()).isEqualTo(SID);
         assertThat(result.refreshToken()).isNotEqualTo(refresh);
         verify(sessions).rotate(7L, SID, "app", refresh, result.refreshToken());
-        service.logout(result.refreshToken());
+        service.logout(result.refreshToken(), null);
         verify(sessions).revoke(7L, SID, "app", result.refreshToken());
+    }
+
+    @Test
+    void 앱_로그아웃은_세션을_폐기한_뒤_로그아웃한_회원과_기기를_이벤트_발행기로_넘긴다() {
+        String refresh = jwt.createSessionRefreshToken(7L, SID, "app");
+
+        service.logout(refresh, "11111111-1111-4111-8111-111111111111");
+
+        var order = org.mockito.Mockito.inOrder(sessions, logoutEvents);
+        order.verify(sessions).revoke(7L, SID, "app", refresh);
+        order.verify(logoutEvents).publish(7L, "11111111-1111-4111-8111-111111111111");
     }
 
     @ParameterizedTest
@@ -89,7 +101,7 @@ class AppAuthServiceTest {
             default -> jwt.createOnboardingToken(7L);
         };
         assertThatThrownBy(() -> service.reissue(token)).isInstanceOf(BusinessException.class);
-        assertThatThrownBy(() -> service.logout(token)).isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> service.logout(token, null)).isInstanceOf(BusinessException.class);
         verifyNoInteractions(sessions);
     }
 

@@ -85,6 +85,7 @@ public enum ReservationErrorCode implements ErrorCode {
 | `MAGAZINE-` | magazine |
 | `USER-` | user |
 | `SUPPORT-` | support |
+| `NOTIFICATION-` | notification |
 | `AUTH-` | auth |
 | `UPLOAD-` | upload |
 | `MEDIA-` | media |
