@@ -15,6 +15,7 @@ import org.sopt.hashi.user.WithdrawalBlocker;
 import org.sopt.hashi.user.code.UserErrorCode;
 import org.sopt.hashi.user.collection.domain.RestaurantCollectionRepository;
 import org.sopt.hashi.user.collection.domain.SavedRestaurantRepository;
+import org.sopt.hashi.user.domain.SignupPhoneStore;
 import org.sopt.hashi.user.domain.User;
 import org.sopt.hashi.user.domain.UserRepository;
 import org.springframework.context.ApplicationEventPublisher;
@@ -41,6 +42,7 @@ public class UserWithdrawalService {
     private final AuthAccountPort authAccountPort;
     private final ApplicationEventPublisher eventPublisher;
     private final CurrentUserProvider currentUserProvider;
+    private final SignupPhoneStore signupPhoneStore;
 
     public UserWithdrawalService(UserRepository userRepository,
                                  RestaurantCollectionRepository restaurantCollectionRepository,
@@ -50,7 +52,8 @@ public class UserWithdrawalService {
                                  MediaPort mediaPort,
                                  AuthAccountPort authAccountPort,
                                  ApplicationEventPublisher eventPublisher,
-                                 CurrentUserProvider currentUserProvider) {
+                                 CurrentUserProvider currentUserProvider,
+                                 SignupPhoneStore signupPhoneStore) {
         this.userRepository = userRepository;
         this.restaurantCollectionRepository = restaurantCollectionRepository;
         this.savedRestaurantRepository = savedRestaurantRepository;
@@ -60,6 +63,7 @@ public class UserWithdrawalService {
         this.authAccountPort = authAccountPort;
         this.eventPublisher = eventPublisher;
         this.currentUserProvider = currentUserProvider;
+        this.signupPhoneStore = signupPhoneStore;
     }
 
     /** 탈퇴 — 이미 탈퇴한 회원(잠금 조회에서 제외)은 NOT_FOUND, 조건에 걸리면 구현 모듈의 에러(예: RESERVATION-008)가 그대로 나간다. */
@@ -73,6 +77,8 @@ public class UserWithdrawalService {
         UUID profileImageAssetId = user.getProfileImageAssetId();
         // user의 nickname, email, phone을 탈퇴 회원 포맷으로 변경, 프로필 사진 비우기
         user.withdraw();
+        // 친구 초대 보상을 받은 번호는 탈퇴 시각부터 90일 동안 재지급하지 않는다
+        signupPhoneStore.releaseOnWithdrawal(userId);
         deleteCollections(userId);
         retireProfileImage(profileImageAssetId);
         authAccountPort.unlinkWithdrawnAccount(userId);

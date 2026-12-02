@@ -61,8 +61,8 @@ public class SignupPhoneService {
         return digest;
     }
 
-    boolean claimReward(byte[] verifiedPhone) {
-        return verifiedPhone != null && store.claimReward(verifiedPhone);
+    boolean claimReward(byte[] verifiedPhone, long userId) {
+        return verifiedPhone != null && store.claimReward(verifiedPhone, userId);
     }
 
     private String message(UUID challenge) {

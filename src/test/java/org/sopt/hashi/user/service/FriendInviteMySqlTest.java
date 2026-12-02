@@ -197,6 +197,52 @@ class FriendInviteMySqlTest {
     }
 
     @Test
+    void 탈퇴_후_90일_이내_재가입은_보상이_없고_90일이_지나면_다시_지급한다() {
+        long inviter = existing(90);
+        authenticate(new MemberPrincipal(inviter), AuthRoles.USER);
+        String code = invites.getMine().inviteCode();
+        String number = request(91, code).phone();
+        byte[] digest = policy.digest("reward-phone-v1", number);
+
+        long first = signupWith(91, number, code);
+        assertThat(points.getBalance(first)).isEqualTo(4000);
+        assertThat(points.getBalance(inviter)).isEqualTo(4000);
+
+        withdrawAt(first, digest, 89);
+        long second = signupWith(92, number, code);
+        assertThat(points.getBalance(second)).isZero();
+        assertThat(points.getBalance(inviter)).isEqualTo(4000);
+
+        withdrawAt(second, digest, 91);
+        long third = signupWith(93, number, code);
+        assertThat(points.getBalance(third)).isEqualTo(4000);
+        assertThat(points.getBalance(inviter)).isEqualTo(8000);
+
+        withdrawAt(third, digest, 91);
+        phoneStore.purgeExpired();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM invite_rewarded_phone WHERE phone_digest=?",
+                Integer.class, digest)).isZero();
+    }
+
+    private long signupWith(long id, String number, String code) {
+        var base = request(id, code);
+        authenticate(new OnboardingPrincipal(id), AuthRoles.ONBOARDING);
+        prove(number);
+        return onboarding.completeOnboarding(new CompleteOnboardingRequest(base.nickname(), base.nameEng(),
+                base.birthDate(), number, base.email(), null, null, code)).userId();
+    }
+
+    /** 탈퇴 처리 뒤 기록된 탈퇴 시각만 지정한 일수만큼 과거로 옮긴다. */
+    private void withdrawAt(long userId, byte[] digest, int daysAgo) {
+        transactions.executeWithoutResult(tx -> {
+            users.findByIdForUpdate(userId).orElseThrow().withdraw();
+            phoneStore.releaseOnWithdrawal(userId);
+        });
+        jdbc.update("UPDATE invite_rewarded_phone SET withdrawn_at=UTC_TIMESTAMP(6) - INTERVAL ? DAY WHERE phone_digest=?",
+                daysAgo, digest);
+    }
+
+    @Test
     void 인증은_세션과_번호에_묶이고_재발급으로_이전_도전을_대체한다() {
         authenticate(new OnboardingPrincipal(51L), AuthRoles.ONBOARDING);
         String number = request(51, null).phone();
@@ -253,7 +299,7 @@ class FriendInviteMySqlTest {
         var pool = Executors.newFixedThreadPool(2);
         Callable<Boolean> claim = () -> {
             start.await(10, TimeUnit.SECONDS);
-            return transactions.execute(tx -> phoneStore.claimReward(digest));
+            return transactions.execute(tx -> phoneStore.claimReward(digest, 71L));
         };
         try {
             var one = pool.submit(claim);
