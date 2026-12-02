@@ -25,7 +25,8 @@
 - **MUST NOT**: 엔티티(테이블) 1개당 모듈 1개로 매핑하지 않는다. "함께 바뀌고 함께 커밋되는 단위"로 묶는다.
 - **MUST**: 자식 엔티티(메뉴·사진·카드 등)는 별도 모듈이 아니라 애그리거트 루트가 소유하는 자식으로 둔다.
 
-도메인 컨텍스트(8): `restaurant` · `review` · `reservation` · `point` · `magazine` · `user` · `support` · `notification`
+도메인 컨텍스트(9): `restaurant` · `review` · `reservation` · `point` · `magazine` · `user` · `support` · `exchangerate` · `notification`
+`exchangerate`는 보정 요청의 관리자 유형과 식별자를 `CurrentActorProvider`로 확인한다.
 횡단: `auth` / 진입점: `admin` / 지원: `upload`(legacy 업로드 자격 발급), `media`(이미지 asset과 파생본) / 공유 커널: `shared`
 
 ---
@@ -66,6 +67,7 @@
   **요구 인터페이스(SPI)**를 공개하고 조건을 소유한 모듈이 구현한다(의존 역전). 예: 탈퇴 조건 `WithdrawalBlocker`는
   user가 정의하고 reservation이 구현해 의존은 기존대로 reservation → user다. 이미 그 모듈을 의존하는 모듈만 구현한다 —
   반대 방향(user가 의존하는 restaurant·media·auth)이 구현하면 순환이므로, 그 모듈의 조건은 필요한 쪽이 포트로 직접 확인한다.
+  `FriendInviteReward`는 user가 정의하고 point가 구현한다. 가입과 양쪽 포인트 적립을 한 트랜잭션에서 처리한다.
 - **MAY**: outbound storage adapter, 규격·설정 파일 reader처럼 모듈 밖에 공개하지 않는 기술 구현은
   `internal/`에 둘 수 있다. 엔티티·Repository·비즈니스 로직·Request/Response·Controller는 각각
   `domain`·`service`·`dto`·`web`에 두며, 다른 모듈은 `internal`을 import하지 않는다.
@@ -159,6 +161,7 @@
 ## 6. 이벤트
 
 - **MUST**: 일반적인 모듈 이벤트 구독은 `@ApplicationModuleListener`로 처리한다.
+- 식당 상세 GET의 `RestaurantViewedEvent`는 조회가 끝난 뒤 요청 스레드에서 `@EventListener`로 처리한다. 바로 다음 최근 목록에 반영하기 위해 로그인 회원의 이력만 별도 트랜잭션에 저장하며, 저장 실패 시 상세 응답은 반환한다. 이 조회 신호는 영속 발행·재시도 대상에서 제외한다.
 - **MUST**: 외부 broker publisher처럼 DB commit 뒤 listener transaction 밖에서 network I/O를
   수행해야 하는 adapter는 관련 ADR에 근거를 남긴 경우에만 예외로 고정 ID의 `@Async`
   `@TransactionalEventListener`를 사용한다. 이 listener에는 `@Transactional`을 붙이지 않고,
@@ -198,7 +201,7 @@
 ## 9. auth / admin / 지원 모듈
 
 - **MUST**: `auth`는 `@Modulithic(sharedModules = "auth")`로 등록한다(횡단 관심사).
-- **MUST**: 인증 **강제**는 Spring Security 필터 체인이 담당한다. 도메인 모듈은 `auth.internal`을 import하지 않고, `auth`가 공개한 `CurrentUserProvider`로 현재 사용자를 읽는다(`SecurityContextHolder` 직접 접근 금지). actor 유형까지 필요한 media는 현재 공개 지점인 `CurrentActorProvider`를 사용한다.
+- **MUST**: 인증 **강제**는 Spring Security 필터 체인이 담당한다. 도메인 모듈은 `auth.internal`을 import하지 않고, `auth`가 공개한 `CurrentUserProvider`로 현재 사용자를 읽는다(`SecurityContextHolder` 직접 접근 금지). 미디어 소유권 확인이나 온보딩 계정별 연락처 인증 한도처럼 인증 주체가 필요한 기능은 `CurrentActorProvider`를 사용한다.
 - **MUST**: 의존 방향은 **도메인 → auth**다. 현재 공개 지점은 `CurrentUserProvider`, `CurrentActorProvider`, `AuthAccountPort`, `AdminAccountPort`다. **`auth`는 어떤 도메인 모듈도 되참조하지 않는다**(순환 방지). auth가 도메인을 관찰해야 하면 **이벤트**로 붙이되, 회원 삭제와 인증 계정 정리처럼 **함께 커밋돼야 하는** 처리는 도메인이 `AuthAccountPort`를 호출한다(탈퇴 — `auth.md` §3). 상세는 `auth.md` §1 참조.
 - **MUST**: `AdminAccountPort`는 관리자 화면의 확인자 표시에만 사용하는 읽기 전용 capability다. `admin` 진입점이 저장된 관리자 ID 목록으로 현재 로그인 ID를 일괄 조회하며, 포트도 ADMIN 인증을 확인한다. 계정 엔티티·비밀번호는 공개하지 않고 없는 계정은 제외한다. 회원 계정 연결·탈퇴를 담당하는 `AuthAccountPort`와 구분한다.
 - **MUST NOT**: 도메인 모듈이 인증 로직을 직접 구현하지 않는다.
@@ -233,13 +236,15 @@ review → restaurant, reservation, point, user   (작성자 닉네임·프사 e
 reservation → restaurant, user, point           (user의 WithdrawalBlocker 구현 포함 — 탈퇴 조건)
 magazine → restaurant                (관련 식당 큐레이션, 매핑 테이블 + RestaurantPort)
 user → restaurant, media, auth       (식당 컬렉션 — 저장 식당 매핑 테이블 + RestaurantPort enrich, 대표 이미지 MediaPort; AuthAccountPort로 온보딩 계정 연결·탈퇴 계정 정리)
-admin → restaurant, magazine, reservation, user, auth (AdminAccountPort로 확인자 표시용 로그인 ID 일괄 조회)
+restaurant → exchangerate            (메뉴 엔화 가격의 원화 환산)
+exchangerate → auth                  (수동 보정 입력자 확인)
+admin → exchangerate, restaurant, magazine, reservation, user, auth (AdminAccountPort로 확인자 표시용 로그인 ID 일괄 조회)
 upload → shared (FileStorage)         (지원 모듈; 도메인 모듈 의존 없음)
 콘텐츠 도메인 → media (MediaPort)    (일반 요청의 asset 검증, claim, role별 bulk 조회)
 도메인 backfill runner → media (MediaBackfillPort) (migration 전용 READY asset 연결)
 media → auth, shared                  (actor 조회와 인프라 공통 계약; 콘텐츠 도메인 되참조 금지)
 모든 도메인 → shared (OPEN)
-point → user                         (UserWithdrawnEvent 구독 — 포인트 소멸; 이벤트 타입만 의존)
+point → user                         (UserWithdrawnEvent 구독 — 포인트 소멸, FriendInviteReward 구현 — 가입 보상)
 notification → user                  (UserWithdrawnEvent 구독 — 탈퇴 회원의 기기 연결 해제; 이벤트 타입만 의존. 어떤 모듈도 notification을 의존하지 않는다)
 notification → auth                  (CurrentUserProvider로 로그인 사용자 확인, UserLoggedOutEvent 구독 — 로그아웃한 기기의 연결 해제와 미완료 publication 재제출; auth는 발행만 하고 notification을 알지 못한다)
 user ⇢ point, notification           (UserWithdrawnEvent 발행 — 탈퇴 후속 정리는 이벤트, 토큰 무효화·계정 정리는 AuthAccountPort)
