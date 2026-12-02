@@ -1,6 +1,11 @@
 package org.sopt.hashi.reservation.domain;
 
+import jakarta.persistence.CollectionTable;
 import jakarta.persistence.Column;
+import jakarta.persistence.ElementCollection;
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.OrderColumn;
+import jakarta.persistence.Convert;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
@@ -9,12 +14,19 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 import org.sopt.hashi.BaseTimeEntity;
 import org.sopt.hashi.reservation.PaymentStatus;
 import org.sopt.hashi.reservation.ReservationStatus;
@@ -96,12 +108,63 @@ public class Reservation extends BaseTimeEntity {
     @Column(name = "payment_status", length = 20, nullable = false)
     private PaymentStatus paymentStatus;
 
+    @Convert(converter = PaymentInstantConverter.class)
+    @JdbcTypeCode(SqlTypes.LOCAL_DATE_TIME)
+    @Column(name = "payment_wait_started_at")
+    private Instant paymentWaitStartedAt;
+
+    @Convert(converter = PaymentInstantConverter.class)
+    @JdbcTypeCode(SqlTypes.LOCAL_DATE_TIME)
+    @Column(name = "payment_deadline")
+    private Instant paymentDeadline;
+
     /** 결제 금액 — 기본 수수료(4,000) − 사용 포인트. 생성 시점에 확정된다. */
     @Column(name = "amount", precision = 15, scale = 2, nullable = false)
     private BigDecimal amount;
 
     @Column(name = "used_point", nullable = false)
     private long usedPoint;
+
+    @Column(name = "original_reservation_id", updatable = false)
+    private Long originalReservationId;
+
+    @ElementCollection
+    @CollectionTable(name = "reservation_alternative_time", joinColumns = @JoinColumn(name = "reservation_id"))
+    @Column(name = "reserved_at", nullable = false)
+    private Set<LocalDateTime> alternativeTimes = new HashSet<>();
+
+    @ElementCollection
+    @CollectionTable(name = "reservation_alternative_restaurant", joinColumns = @JoinColumn(name = "reservation_id"))
+    @OrderColumn(name = "display_order")
+    @Column(name = "restaurant_id", nullable = false)
+    private List<Long> alternativeRestaurantIds = new ArrayList<>();
+
+    public void replaceAlternatives(List<LocalDateTime> times, List<Long> restaurantIds, LocalDateTime now) {
+        requireTransition(reservationStatus == ReservationStatus.FAILED);
+        Set<LocalDateTime> candidates = Set.of(reservedAt.minusHours(1), reservedAt.minusMinutes(30),
+                reservedAt.plusMinutes(30), reservedAt.plusHours(1));
+        if (times.size() != new HashSet<>(times).size() || !candidates.containsAll(times)
+                || times.stream().anyMatch(time -> !time.isAfter(now) && !alternativeTimes.contains(time))
+                || restaurantIds.size() > 3 || new HashSet<>(restaurantIds).size() != restaurantIds.size()
+                || (restaurantId != null && restaurantIds.contains(restaurantId))) {
+            throw new BusinessException(ReservationErrorCode.INVALID_ALTERNATIVES);
+        }
+        alternativeTimes.clear();
+        alternativeTimes.addAll(times);
+        alternativeRestaurantIds.clear();
+        alternativeRestaurantIds.addAll(restaurantIds);
+    }
+
+    public Reservation rebook(LocalDateTime time, long points, LocalDateTime now) {
+        requireTransition(reservationStatus == ReservationStatus.FAILED);
+        if (!alternativeTimes.contains(time) || !time.isAfter(now)) {
+            throw new BusinessException(ReservationErrorCode.INVALID_ALTERNATIVES);
+        }
+        Reservation child = new Reservation(reservationType, userId, reserverName, restaurantId, restaurantName,
+                restaurantAddress, time, adultCount, teenCount, childCount, requestNote, points, BASE_FEE - points);
+        child.originalReservationId = id;
+        return child;
+    }
 
     private Reservation(ReservationType reservationType, Long userId, String reserverName,
                         Long restaurantId, String restaurantName, String restaurantAddress,
@@ -195,27 +258,53 @@ public class Reservation extends BaseTimeEntity {
         if (reservationStatus == ReservationStatus.CANCELED) {
             throw new BusinessException(ReservationErrorCode.ALREADY_CANCELED);
         }
-        if (reservationStatus == ReservationStatus.VISITED) {
+        if (reservationStatus == ReservationStatus.VISITED || reservationStatus == ReservationStatus.FAILED) {
             throw new BusinessException(ReservationErrorCode.CANNOT_CANCEL);
         }
         this.reservationStatus = ReservationStatus.CANCELED;
         this.paymentStatus = PaymentStatus.CANCELED;
     }
 
-    /**
-     * 어드민 상태 변경 — 실수 정정을 위해 어떤 상태로든 전이할 수 있다(자유 전이, 도메인 확정 규칙).
-     * 결제 상태 동반 전이: CONFIRMED 진입 시 수수료 결제 완료(PAID), CANCELED 진입 시 결제 취소
-     * ({@link #cancel()}과 동일). 그 외 상태로의 이동(되살림 포함)은 결제 상태를 바꾸지 않는다
-     * (세밀한 정정은 추후 어드민 결제 상태 변경 기능에서 다룬다).
-     */
-    public void changeStatusByAdmin(ReservationStatus targetStatus) {
-        if (targetStatus == ReservationStatus.CONFIRMED) {
-            this.paymentStatus = PaymentStatus.PAID;
+    /** 최초 입금 대기 시각을 기준으로 기한을 고정한다. 같은 상태 요청은 재실행하지 않는다. */
+    public void changeStatusByAdmin(ReservationStatus targetStatus, Instant now) {
+        if (reservationStatus == targetStatus) {
+            return;
         }
-        if (targetStatus == ReservationStatus.CANCELED) {
-            this.paymentStatus = PaymentStatus.CANCELED;
+        requireTransition(reservationStatus != ReservationStatus.FAILED);
+        boolean correctingPaidReservation = paymentStatus == PaymentStatus.PAID
+                && reservationStatus != ReservationStatus.CANCELED;
+        switch (targetStatus) {
+            case AWAITING_PAYMENT -> {
+                requireTransition(reservationStatus.isInProgress() && paymentStatus == PaymentStatus.PENDING
+                        && amount.signum() > 0);
+                paymentWaitStartedAt = now.truncatedTo(ChronoUnit.MICROS);
+                paymentDeadline = paymentWaitStartedAt.plus(1, ChronoUnit.DAYS);
+            }
+            case CONFIRMED -> {
+                boolean pendingConfirmation = paymentStatus == PaymentStatus.PENDING
+                        && (reservationStatus == ReservationStatus.AWAITING_PAYMENT
+                            || (reservationStatus.isInProgress() && amount.signum() == 0));
+                requireTransition(pendingConfirmation || correctingPaidReservation);
+                paymentStatus = PaymentStatus.PAID;
+            }
+            case REQUESTED, CONTACTING -> requireTransition(
+                    (reservationStatus.isInProgress() && paymentStatus == PaymentStatus.PENDING)
+                            || correctingPaidReservation);
+            case VISITED -> requireTransition(reservationStatus == ReservationStatus.CONFIRMED
+                    && paymentStatus == PaymentStatus.PAID);
+            case FAILED -> {
+                requireTransition(reservationStatus.isInProgress() && paymentStatus == PaymentStatus.PENDING);
+                paymentStatus = PaymentStatus.CANCELED;
+            }
+            case CANCELED -> paymentStatus = PaymentStatus.CANCELED;
         }
-        this.reservationStatus = targetStatus;
+        reservationStatus = targetStatus;
+    }
+
+    private void requireTransition(boolean allowed) {
+        if (!allowed) {
+            throw new BusinessException(ReservationErrorCode.INVALID_PAYMENT_TRANSITION);
+        }
     }
 
     /** 이 예약이 포인트를 사용했는지 — 취소 시 복원 필요 여부 판단용. */
@@ -224,11 +313,12 @@ public class Reservation extends BaseTimeEntity {
     }
 
     /**
-     * 취소 시 사용 포인트 환불 가능 여부 — 진행중(REQUESTED·CONTACTING) 취소만 환불하고,
+     * 취소 시 사용 포인트 환불 가능 여부 — 신청·연락·입금 대기 단계에서 취소하면 환불하고,
      * 식당이 방문을 확정(CONFIRMED)한 뒤의 취소는 환불하지 않는다(도메인 확정 규칙).
      * 상태 전이 전에 판정해야 하므로 {@link #cancel()} 호출 전에 확인한다.
      */
     public boolean refundableOnCancel() {
-        return reservationStatus.isInProgress();
+        return paymentStatus == PaymentStatus.PENDING
+                && (reservationStatus.isInProgress() || reservationStatus == ReservationStatus.AWAITING_PAYMENT);
     }
 }

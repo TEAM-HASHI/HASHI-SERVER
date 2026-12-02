@@ -18,6 +18,7 @@ import org.sopt.hashi.user.collection.domain.SavedRestaurantRepository;
 import org.sopt.hashi.user.domain.SignupPhoneStore;
 import org.sopt.hashi.user.domain.User;
 import org.sopt.hashi.user.domain.UserRepository;
+import org.sopt.hashi.user.recent.domain.RecentRestaurantRepository;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -34,6 +35,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class UserWithdrawalService {
 
     private final UserRepository userRepository;
+    private final RecentRestaurantRepository recentRestaurants;
     private final RestaurantCollectionRepository restaurantCollectionRepository;
     private final SavedRestaurantRepository savedRestaurantRepository;
     private final RestaurantPort restaurantPort;
@@ -44,7 +46,7 @@ public class UserWithdrawalService {
     private final CurrentUserProvider currentUserProvider;
     private final SignupPhoneStore signupPhoneStore;
 
-    public UserWithdrawalService(UserRepository userRepository,
+    public UserWithdrawalService(UserRepository userRepository, RecentRestaurantRepository recentRestaurants,
                                  RestaurantCollectionRepository restaurantCollectionRepository,
                                  SavedRestaurantRepository savedRestaurantRepository,
                                  RestaurantPort restaurantPort,
@@ -55,6 +57,7 @@ public class UserWithdrawalService {
                                  CurrentUserProvider currentUserProvider,
                                  SignupPhoneStore signupPhoneStore) {
         this.userRepository = userRepository;
+        this.recentRestaurants = recentRestaurants;
         this.restaurantCollectionRepository = restaurantCollectionRepository;
         this.savedRestaurantRepository = savedRestaurantRepository;
         this.restaurantPort = restaurantPort;
@@ -79,6 +82,7 @@ public class UserWithdrawalService {
         user.withdraw();
         // 친구 초대 보상을 받은 번호는 탈퇴 시각부터 90일 동안 재지급하지 않는다
         signupPhoneStore.releaseOnWithdrawal(userId);
+        recentRestaurants.deleteByUserId(userId);
         deleteCollections(userId);
         retireProfileImage(profileImageAssetId);
         authAccountPort.unlinkWithdrawnAccount(userId);
