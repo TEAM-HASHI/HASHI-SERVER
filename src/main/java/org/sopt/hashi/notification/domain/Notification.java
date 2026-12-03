@@ -87,7 +87,7 @@ public class Notification extends BaseTimeEntity {
     }
 
     /**
-     * 새로 보낼 소식 알림. 제목·본문은 보내는 쪽이 발송 시점의 정보로 완성해 넘긴다. 여기서 값을 검증하고, 저장은
+     * 새로 보낼 소식 알림. 제목·본문은 {@link NotificationContent}가 발송 시점의 정보로 완성한 값이다. 여기서 값을 검증하고, 저장은
      * {@link NotificationRepository#insertIfAbsent}가 이 값으로 한다 — 이 객체를 영속화하지는 않는다.
      *
      * @param targetId 알림이 가리키는 대상의 ID(예약 등). 대상이 없는 유형이면 null

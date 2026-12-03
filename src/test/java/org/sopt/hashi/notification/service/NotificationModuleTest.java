@@ -2,6 +2,7 @@ package org.sopt.hashi.notification.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
@@ -15,6 +16,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
@@ -34,6 +36,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.sopt.hashi.auth.CurrentUserProvider;
 import org.sopt.hashi.notification.code.NotificationErrorCode;
+import org.sopt.hashi.notification.domain.NotificationContent;
 import org.sopt.hashi.notification.domain.NotificationRepository;
 import org.sopt.hashi.notification.domain.NotificationType;
 import org.sopt.hashi.notification.dto.NotificationListResponse;
@@ -530,12 +533,51 @@ class NotificationModuleTest {
                 .containsExactly("최근 알림", "2년 직전 알림");
     }
 
+    @Test
+    void 모든_유형의_문구는_가장_긴_식당명으로도_저장되고_알림함에_그대로_내려간다() {
+        long reservationId = Long.MAX_VALUE;
+        String restaurant = "가".repeat(100);
+        LocalDateTime visitAt = LocalDateTime.of(2026, 11, 12, 19, 30);
+        Instant deadline = Instant.parse("2026-12-03T05:00:00Z");
+        List<NotificationContent> contents = List.of(
+                NotificationContent.reservationRequested(reservationId),
+                NotificationContent.reservationRerequested(reservationId, restaurant, visitAt),
+                NotificationContent.reservationContacting(reservationId, restaurant),
+                NotificationContent.paymentRequested(reservationId, restaurant, deadline),
+                NotificationContent.paymentDeadlineReminder(reservationId, restaurant, deadline),
+                NotificationContent.refundCompleted(reservationId, 4_000, 0),
+                NotificationContent.reservationConfirmed(reservationId, restaurant, visitAt),
+                NotificationContent.reservationUnavailable(reservationId),
+                NotificationContent.alternativeReservationFailed(reservationId, restaurant),
+                NotificationContent.visitReminder(reservationId),
+                NotificationContent.reservationCanceledByUser(reservationId),
+                NotificationContent.reservationCanceledByRestaurant(reservationId),
+                NotificationContent.reservationPaymentExpired(reservationId),
+                NotificationContent.reviewRequested(reservationId),
+                NotificationContent.pointRewarded(Long.MAX_VALUE));
+        assertThat(contents).extracting(NotificationContent::type)
+                .containsExactlyInAnyOrder(NotificationType.values());
+
+        assertThat(contents).allSatisfy(content ->
+                assertThat(notificationService.send(USER_ID, content)).isTrue());
+
+        assertThat(notificationService.getNotifications(null, 50).notifications())
+                .extracting(NotificationResponse::type, NotificationResponse::title, NotificationResponse::body,
+                        NotificationResponse::targetId)
+                .containsExactlyInAnyOrderElementsOf(contents.stream()
+                        .map(content -> tuple(content.type(), content.title(), content.body(), content.targetId()))
+                        .toList());
+        assertThat(contents).allSatisfy(content ->
+                assertThat(notificationService.send(USER_ID, content)).isFalse());
+    }
+
     private boolean send(NotificationType type, String title, String dedupKey, Long targetId) {
         return send(USER_ID, type, title, dedupKey, targetId);
     }
 
     private boolean send(Long userId, NotificationType type, String title, String dedupKey, Long targetId) {
-        return notificationService.send(userId, type, title, title + " 본문", targetId, dedupKey);
+        return notificationService.send(userId,
+                new NotificationContent(type, title, title + " 본문", targetId, dedupKey));
     }
 
     private void insertDevice(Long userId, String pushToken, boolean pushEnabled) {

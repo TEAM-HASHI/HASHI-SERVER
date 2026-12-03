@@ -15,6 +15,8 @@ public enum NotificationType {
     REFUND_COMPLETED(true),
     RESERVATION_CONFIRMED(true),
     RESERVATION_UNAVAILABLE(true),
+    /** 대안으로 제시한 식당에 넣은 예약의 실패 — 대안을 다시 제시하지 않고 예약 상세로 이동한다(§5.5). */
+    ALTERNATIVE_RESERVATION_FAILED(true),
     VISIT_REMINDER(true),
     RESERVATION_CANCELED_BY_USER(true),
     RESERVATION_CANCELED_BY_RESTAURANT(true),
