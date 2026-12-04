@@ -1,5 +1,6 @@
 package org.sopt.hashi.reservation.service;
 
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
@@ -8,6 +9,7 @@ import org.sopt.hashi.reservation.AdminReservationInfo;
 import org.sopt.hashi.reservation.ReservationAlternativesInfo;
 import org.sopt.hashi.reservation.ReservationInfo;
 import org.sopt.hashi.reservation.ReservationPort;
+import org.sopt.hashi.reservation.ReservationReminderInfo;
 import org.sopt.hashi.reservation.ReservationReviewInfo;
 import org.sopt.hashi.reservation.ReservationStatus;
 import org.sopt.hashi.reservation.code.ReservationErrorCode;
@@ -82,6 +84,21 @@ class ReservationPortImpl implements ReservationPort {
     @Override
     public ReservationAlternativesInfo getAlternativesByAdmin(Long id) {
         return reservationService.getAlternativesByAdmin(id);
+    }
+
+    @Override
+    public List<ReservationReminderInfo> findAwaitingPaymentByDeadline(Instant after, Instant until) {
+        return reservationService.findAwaitingPaymentByDeadline(after, until);
+    }
+
+    @Override
+    public List<ReservationReminderInfo> findConfirmedByVisit(LocalDateTime from, LocalDateTime to) {
+        return reservationService.findConfirmedByVisit(from, to);
+    }
+
+    @Override
+    public List<ReservationReminderInfo> findVisitedStandardByVisit(LocalDateTime from, LocalDateTime to) {
+        return reservationService.findVisitedStandardByVisit(from, to);
     }
 
     @Override
