@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
@@ -28,6 +29,8 @@ class NotificationReminderSchedulerTest {
     private static final String RESTAURANT = "하시 스시";
     /** 한국 시각 12월 3일 오후 3시. */
     private static final Instant NOW = Instant.parse("2026-12-03T06:00:00Z");
+    private static final LocalDateTime TOMORROW = LocalDateTime.of(2026, 12, 4, 0, 0);
+    private static final LocalDateTime DAY_AFTER = LocalDateTime.of(2026, 12, 5, 0, 0);
 
     private final NotificationService notificationService = mock(NotificationService.class);
     private final ReservationPort reservationPort = mock(ReservationPort.class);
@@ -111,6 +114,81 @@ class NotificationReminderSchedulerTest {
         scheduler.sendVisitReminders();
 
         verify(notificationService).send(7L, NotificationContent.visitReminder(12L));
+    }
+
+    @Test
+    void 방문_전날_안내_발송에_실패한_예약만_다시_보낸다() {
+        given(reservationPort.findConfirmedByVisit(TOMORROW, DAY_AFTER))
+                .willReturn(List.of(reservation(12L, 7L, null), reservation(13L, 8L, null)));
+        given(notificationService.send(7L, NotificationContent.visitReminder(12L)))
+                .willThrow(new IllegalStateException("db down"))
+                .willReturn(true);
+        scheduler.sendVisitReminders();
+        clock.advance(Duration.ofMinutes(1));
+
+        scheduler.retryVisitReminders();
+        scheduler.retryVisitReminders();
+
+        verify(notificationService, times(2)).send(7L, NotificationContent.visitReminder(12L));
+        verify(notificationService, times(1)).send(8L, NotificationContent.visitReminder(13L));
+        verify(reservationPort, times(2)).findConfirmedByVisit(TOMORROW, DAY_AFTER);
+    }
+
+    @Test
+    void 방문_전날_안내_대상_조회에_실패하면_다시_찾아_전부_보낸다() {
+        given(reservationPort.findConfirmedByVisit(TOMORROW, DAY_AFTER))
+                .willThrow(new IllegalStateException("db down"))
+                .willReturn(List.of(reservation(12L, 7L, null), reservation(13L, 8L, null)));
+        scheduler.sendVisitReminders();
+        clock.advance(Duration.ofMinutes(1));
+
+        scheduler.retryVisitReminders();
+
+        verify(notificationService).send(7L, NotificationContent.visitReminder(12L));
+        verify(notificationService).send(8L, NotificationContent.visitReminder(13L));
+    }
+
+    @Test
+    void 다시_보내기_전에_확정이_풀린_예약에는_방문_전날_안내를_보내지_않는다() {
+        given(reservationPort.findConfirmedByVisit(TOMORROW, DAY_AFTER))
+                .willReturn(List.of(reservation(12L, 7L, null)))
+                .willReturn(List.of());
+        given(notificationService.send(anyLong(), any())).willThrow(new IllegalStateException("db down"));
+        scheduler.sendVisitReminders();
+        clock.advance(Duration.ofMinutes(1));
+
+        scheduler.retryVisitReminders();
+        scheduler.retryVisitReminders();
+
+        verify(notificationService, times(1)).send(7L, NotificationContent.visitReminder(12L));
+        verify(reservationPort, times(2)).findConfirmedByVisit(TOMORROW, DAY_AFTER);
+    }
+
+    @Test
+    void 날짜가_바뀌면_방문_전날_안내를_다시_보내지_않는다() {
+        given(reservationPort.findConfirmedByVisit(TOMORROW, DAY_AFTER))
+                .willReturn(List.of(reservation(12L, 7L, null)));
+        given(notificationService.send(anyLong(), any())).willThrow(new IllegalStateException("db down"));
+        scheduler.sendVisitReminders();
+        clock.advance(Duration.ofHours(9));
+
+        scheduler.retryVisitReminders();
+        scheduler.retryVisitReminders();
+
+        verify(notificationService, times(1)).send(7L, NotificationContent.visitReminder(12L));
+        verify(reservationPort, times(1)).findConfirmedByVisit(any(), any());
+    }
+
+    @Test
+    void 방문_전날_안내를_모두_보냈으면_다시_찾지_않는다() {
+        given(reservationPort.findConfirmedByVisit(TOMORROW, DAY_AFTER))
+                .willReturn(List.of(reservation(12L, 7L, null)));
+        given(notificationService.send(anyLong(), any())).willReturn(true);
+        scheduler.sendVisitReminders();
+
+        scheduler.retryVisitReminders();
+
+        verify(reservationPort, times(1)).findConfirmedByVisit(any(), any());
     }
 
     @Test

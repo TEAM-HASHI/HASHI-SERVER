@@ -5,6 +5,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.function.Function;
@@ -41,6 +42,7 @@ public class NotificationReminderScheduler {
 
     private static final ZoneId KOREA = ZoneId.of("Asia/Seoul");
     private static final long PAYMENT_DEADLINE_INTERVAL_MILLIS = 60_000L;
+    private static final long VISIT_RETRY_INTERVAL_MILLIS = 60_000L;
 
     private final NotificationService notificationService;
     private final ReservationPort reservationPort;
@@ -49,6 +51,9 @@ public class NotificationReminderScheduler {
 
     /** 입금 기한 안내를 이 기한까지 찾아 보냈다. 재시작하면 비어 되짚는 범위부터 다시 찾는다. */
     private Instant paymentDeadlineScannedUntil;
+
+    /** 오늘 보내지 못해 다시 보낼 방문 전날 안내. 없으면 null이고, 재시작하면 비어 그날 남은 안내는 나가지 않는다. */
+    private VisitRetry visitRetry;
 
     public NotificationReminderScheduler(NotificationService notificationService,
                                          ReservationPort reservationPort,
@@ -70,21 +75,50 @@ public class NotificationReminderScheduler {
         Instant earliest = until.minus(PAYMENT_DEADLINE_LOOKBACK);
         Instant after = paymentDeadlineScannedUntil == null || paymentDeadlineScannedUntil.isBefore(earliest)
                 ? earliest : paymentDeadlineScannedUntil;
-        boolean sentAll = run("입금 기한 임박", () -> reservationPort.findAwaitingPaymentByDeadline(after, until),
+        Outcome outcome = run("입금 기한 임박", () -> reservationPort.findAwaitingPaymentByDeadline(after, until),
                 reservation -> NotificationContent.paymentDeadlineReminder(reservation.reservationId(),
                         reservation.restaurantName(), reservation.paymentDeadline()));
-        if (sentAll) {
+        if (outcome.complete()) {
             paymentDeadlineScannedUntil = until;
         }
     }
 
-    /** 내일 방문하는 확정 예약에 방문 전날 안내를 보낸다. */
+    /** 내일 방문하는 확정 예약에 방문 전날 안내를 보낸다. 조회나 발송에 실패한 몫은 {@link #retryVisitReminders()}가 잇는다. */
     @Scheduled(cron = "0 0 15 * * *", zone = "Asia/Seoul")
-    public void sendVisitReminders() {
-        LocalDate today = LocalDate.now(clock.withZone(KOREA));
-        run("방문 전날", () -> reservationPort.findConfirmedByVisit(
-                        today.plusDays(1).atStartOfDay(), today.plusDays(2).atStartOfDay()),
+    public synchronized void sendVisitReminders() {
+        sendVisitReminders(LocalDate.now(clock.withZone(KOREA)), null);
+    }
+
+    /**
+     * 오늘 15:00 실행에서 보내지 못한 방문 전날 안내를 다시 보낸다. 그 사이 취소된 예약에 보내지 않도록 대상을 다시 찾고,
+     * 발송에 실패했던 예약만 고른다(조회부터 실패했으면 전부). 날짜가 바뀌면 전날 안내가 아니므로 그만둔다.
+     */
+    @Scheduled(fixedDelay = VISIT_RETRY_INTERVAL_MILLIS, initialDelay = VISIT_RETRY_INTERVAL_MILLIS)
+    public synchronized void retryVisitReminders() {
+        VisitRetry retry = visitRetry;
+        if (retry == null) {
+            return;
+        }
+        if (!retry.day().equals(LocalDate.now(clock.withZone(KOREA)))) {
+            log.error("방문 전날 안내를 끝내 보내지 못했다. day={}, reservationIds={}", retry.day(), retry.reservationIds());
+            visitRetry = null;
+            return;
+        }
+        sendVisitReminders(retry.day(), retry.reservationIds());
+    }
+
+    /** @param only 이 예약만 보낸다. null이면 찾은 예약 전부 */
+    private void sendVisitReminders(LocalDate today, Set<Long> only) {
+        Outcome outcome = run("방문 전날", () -> reservationPort.findConfirmedByVisit(
+                                today.plusDays(1).atStartOfDay(), today.plusDays(2).atStartOfDay()).stream()
+                        .filter(reservation -> only == null || only.contains(reservation.reservationId()))
+                        .toList(),
                 reservation -> NotificationContent.visitReminder(reservation.reservationId()));
+        if (outcome.complete()) {
+            visitRetry = null;
+        } else {
+            visitRetry = new VisitRetry(today, outcome.queryFailed() ? only : outcome.failedReservationIds());
+        }
     }
 
     /** 어제까지 방문을 마쳤고 아직 리뷰를 쓰지 않은 등록 식당 예약에 리뷰 작성 안내를 보낸다. */
@@ -105,32 +139,43 @@ public class NotificationReminderScheduler {
     /**
      * 대상 예약을 찾아 하나씩 보낸다. 한 건이 실패해도 나머지는 보내고, 스케줄러 스레드로 예외를 올리지 않는다.
      *
-     * @return 대상을 찾았고 모두 실패 없이 처리했으면 true
      */
-    private boolean run(String name, Supplier<List<ReservationReminderInfo>> targets,
+    private Outcome run(String name, Supplier<List<ReservationReminderInfo>> targets,
                         Function<ReservationReminderInfo, NotificationContent> content) {
         List<ReservationReminderInfo> reservations;
         try {
             reservations = targets.get();
         } catch (RuntimeException e) {
             log.error("{} 안내 대상 조회 실패 — 다음 실행에서 다시 시도한다.", name, e);
-            return false;
+            return new Outcome(true, Set.of());
         }
         int sent = 0;
-        int failed = 0;
+        Set<Long> failed = new LinkedHashSet<>();
         for (ReservationReminderInfo reservation : reservations) {
             try {
                 if (notificationService.send(reservation.userId(), content.apply(reservation))) {
                     sent++;
                 }
             } catch (RuntimeException e) {
-                failed++;
+                failed.add(reservation.reservationId());
                 log.error("{} 안내 발송 실패. reservationId={}", name, reservation.reservationId(), e);
             }
         }
-        if (sent > 0 || failed > 0) {
-            log.info("{} 안내 발송. targets={}, sent={}, failed={}", name, reservations.size(), sent, failed);
+        if (sent > 0 || !failed.isEmpty()) {
+            log.info("{} 안내 발송. targets={}, sent={}, failed={}", name, reservations.size(), sent, failed.size());
         }
-        return failed == 0;
+        return new Outcome(false, failed);
+    }
+
+    /** 한 번 실행한 결과 — 대상 조회가 실패했는지와 발송에 실패한 예약. */
+    private record Outcome(boolean queryFailed, Set<Long> failedReservationIds) {
+
+        boolean complete() {
+            return !queryFailed && failedReservationIds.isEmpty();
+        }
+    }
+
+    /** 다시 보낼 방문 전날 안내 — 처음 실행한 한국 날짜와 대상 예약(null이면 그날 대상 전부). */
+    private record VisitRetry(LocalDate day, Set<Long> reservationIds) {
     }
 }
