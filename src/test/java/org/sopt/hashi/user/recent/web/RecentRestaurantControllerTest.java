@@ -81,10 +81,13 @@ class RecentRestaurantControllerTest {
     }
 
     @Test
-    void 비회원과_관리자_토큰은_삭제할_수_없다() throws Exception {
-        mvc.perform(delete(PATH)).andExpect(status().isUnauthorized());
-        mvc.perform(delete(PATH + "/7")).andExpect(status().isUnauthorized());
-        mvc.perform(as("ROLE_ADMIN", delete(PATH))).andExpect(status().isForbidden());
+    void 비회원과_관리자_온보딩_토큰은_삭제할_수_없다() throws Exception {
+        String onboarding = "Bearer " + jwtProvider.createOnboardingToken(555L);
+        for (String path : new String[] {PATH, PATH + "/7"}) {
+            mvc.perform(delete(path)).andExpect(status().isUnauthorized());
+            mvc.perform(as("ROLE_ADMIN", delete(path))).andExpect(status().isForbidden());
+            mvc.perform(delete(path).header("Authorization", onboarding)).andExpect(status().isForbidden());
+        }
 
         verifyNoInteractions(service);
     }

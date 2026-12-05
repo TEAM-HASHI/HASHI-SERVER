@@ -223,6 +223,17 @@ class RecentRestaurantMySqlTest {
     }
 
     @Test
+    void 받은_커서의_마지막_식당을_삭제해도_다음_페이지를_이어서_조회한다() {
+        service.merge(visits(1, 25));
+        RecentRestaurantListResponse first = service.list(null);
+        assertThat(first.content()).extracting(Card::restaurantId).endsWith(16L);
+        service.delete(16L);
+        service.delete(15L);
+        assertThat(service.list(first.nextCursor()).content()).extracting(Card::restaurantId)
+                .containsExactly(14L, 13L, 12L, 11L, 10L, 9L, 8L, 7L, 6L, 5L);
+    }
+
+    @Test
     void 탈퇴한_회원의_삭제는_USER_NOT_FOUND로_거절한다() {
         service.merge(visits(1, 3));
         transactions.executeWithoutResult(tx -> users.findByIdForUpdate(userId).orElseThrow().withdraw());
@@ -266,7 +277,7 @@ class RecentRestaurantMySqlTest {
     }
 
     @Test
-    void 전체_삭제와_병합이_동시에_실행돼도_한쪽_순서의_결과만_남는다() throws Exception {
+    void 전체_삭제와_병합이_동시에_끝나도_이전_이력이_섞여_남지_않는다() throws Exception {
         service.merge(visits(1, 50));
         var barrier = new CyclicBarrier(2);
         var pool = Executors.newFixedThreadPool(2);
@@ -282,7 +293,8 @@ class RecentRestaurantMySqlTest {
         } finally {
             pool.shutdownNow();
         }
-        // 병합이 먼저면 전부 지워지고, 삭제가 먼저면 새로 병합한 10곳만 남는다. 잠금 대기 자체는 위 테스트에서 확인한다.
+        // 최종 상태만 확인한다. 병합이 먼저면 전부 지워지고, 삭제가 먼저면 새로 병합한 10곳만 남는다.
+        // 두 요청이 순서대로 실행되는지(잠금 대기)는 전체_삭제는_같은_회원의_잠금이_풀릴_때까지_기다린다에서 확인한다.
         List<Long> left = history.findByUserId(userId).stream().map(RecentRestaurant::getRestaurantId).toList();
         List<Long> merged = LongStream.rangeClosed(51, 60).boxed().toList();
         assertThat(left.isEmpty() || (left.size() == merged.size() && left.containsAll(merged)))
