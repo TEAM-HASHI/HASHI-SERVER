@@ -15,7 +15,9 @@ public record ReportReviewRequest(
                 PORTRAIT_OR_PRIVACY=초상권 침해 또는 개인정보 노출,
                 PAID_REVIEW=서비스나 메뉴 등 대가를 목적으로 작성된 리뷰,
                 FAKE_REVIEW_AGENCY=리뷰 작성 대행 업체를 통해 게재된 허위 리뷰
-                """, example = "GROUNDLESS_MALICIOUS")
+                """, example = "GROUNDLESS_MALICIOUS", allowableValues = {"GROUNDLESS_MALICIOUS",
+                "OBSCENE_OR_ABUSIVE", "DEFAMATION_OR_COPYRIGHT", "OTHER_STORE_REVIEW", "PORTRAIT_OR_PRIVACY",
+                "PAID_REVIEW", "FAKE_REVIEW_AGENCY"})
         @NotBlank(message = "신고 사유는 필수입니다")
         String reason,
 
