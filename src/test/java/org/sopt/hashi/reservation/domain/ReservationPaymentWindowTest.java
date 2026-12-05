@@ -15,6 +15,7 @@ import org.sopt.hashi.reservation.PaymentStatus;
 import org.sopt.hashi.reservation.dto.ReservationDetailResponse;
 import org.sopt.hashi.reservation.dto.ReservationResponse;
 import org.sopt.hashi.shared.error.BusinessException;
+import org.springframework.test.util.ReflectionTestUtils;
 
 class ReservationPaymentWindowTest {
 
@@ -62,6 +63,111 @@ class ReservationPaymentWindowTest {
         booking.changeStatusByAdmin(CONFIRMED, START);
         assertThat(booking.getPaymentDeadline()).isNull();
         assertThat(booking.getPaymentStatus()).isEqualTo(PaymentStatus.PAID);
+    }
+
+    @Test
+    void 입금_대기로_바꾸면_안내_전까지는_전환_시각부터_24시간인_임시_기한을_둔다() {
+        Reservation booking = standard(2000);
+        booking.changeStatusByAdmin(AWAITING_PAYMENT, START);
+
+        assertThat(booking.getPaymentDeadline()).isEqualTo(DEADLINE);
+        assertThat(booking.paymentNoticeRecorded()).isFalse();
+    }
+
+    @Test
+    void 최초_안내_저장_시각부터_24시간으로_확정하고_재시도로_늘어나지_않는다() {
+        Reservation booking = standard(2000);
+        booking.changeStatusByAdmin(AWAITING_PAYMENT, START);
+        Instant noticed = START.plusSeconds(300);
+        Instant confirmed = noticed.plusSeconds(86_400);
+
+        assertThat(booking.recordPaymentNotice(noticed)).contains(confirmed);
+        assertThat(booking.paymentNoticeRecorded()).isTrue();
+        // 재제출·재발송·기한 임박 안내가 다시 불러도 처음 확정한 기한을 돌려준다
+        assertThat(booking.recordPaymentNotice(noticed.plusSeconds(3_600))).contains(confirmed);
+        assertThat(booking.recordPaymentNotice(confirmed.plusSeconds(1))).contains(confirmed);
+        assertThat(booking.getPaymentDeadline()).isEqualTo(confirmed);
+        assertThat(booking.getPaymentWaitStartedAt()).isEqualTo(START);
+    }
+
+    @Test
+    void 안내_시각이_전환_시각과_같거나_앞서도_전환_직후로_맞춰_확정한다() {
+        Instant earliest = START.plusNanos(1_000).plusSeconds(86_400);
+        for (Instant noticed : new Instant[] {START, START.minusSeconds(5)}) {
+            Reservation booking = standard(2000);
+            booking.changeStatusByAdmin(AWAITING_PAYMENT, START);
+
+            assertThat(booking.recordPaymentNotice(noticed)).contains(earliest);
+            assertThat(booking.paymentNoticeRecorded()).isTrue();
+            assertThat(booking.recordPaymentNotice(START.plusSeconds(60))).contains(earliest);
+        }
+    }
+
+    @Test
+    void 안내_시각은_마이크로초로_자른다() {
+        Reservation booking = standard(2000);
+        booking.changeStatusByAdmin(AWAITING_PAYMENT, START);
+
+        assertThat(booking.recordPaymentNotice(START.plusSeconds(300).plusNanos(123_456_789)))
+                .contains(START.plusSeconds(300 + 86_400).plusNanos(123_456_000));
+    }
+
+    @Test
+    void 입금_대기가_아니면_기한을_바꾸지_않는다() {
+        Reservation requested = standard(2000);
+        assertThat(requested.recordPaymentNotice(START)).isEmpty();
+        assertThat(requested.getPaymentDeadline()).isNull();
+
+        Reservation canceled = standard(2000);
+        canceled.changeStatusByAdmin(AWAITING_PAYMENT, START);
+        canceled.cancel();
+        assertThat(canceled.recordPaymentNotice(START.plusSeconds(300))).isEmpty();
+        assertThat(canceled.getPaymentDeadline()).isEqualTo(DEADLINE);
+
+        Reservation confirmed = standard(2000);
+        confirmed.changeStatusByAdmin(AWAITING_PAYMENT, START);
+        confirmed.changeStatusByAdmin(CONFIRMED, START.plusSeconds(60));
+        assertThat(confirmed.recordPaymentNotice(START.plusSeconds(300))).isEmpty();
+        assertThat(confirmed.getPaymentDeadline()).isEqualTo(DEADLINE);
+
+        Reservation free = standard(Reservation.BASE_FEE);
+        free.changeStatusByAdmin(CONFIRMED, START);
+        assertThat(free.recordPaymentNotice(START)).isEmpty();
+        assertThat(free.getPaymentDeadline()).isNull();
+    }
+
+    @Test
+    void 안내_시각이_없으면_거부한다() {
+        Reservation booking = standard(2000);
+        booking.changeStatusByAdmin(AWAITING_PAYMENT, START);
+        assertThatThrownBy(() -> booking.recordPaymentNotice(null)).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void 임시_기한_3시간_전_이후에_성공한_안내로는_기한을_옮기지_않는다() {
+        Instant cutoff = DEADLINE.minus(Reservation.LATE_NOTICE_CUTOFF);
+
+        Reservation late = standard(2000);
+        late.changeStatusByAdmin(AWAITING_PAYMENT, START);
+        assertThat(late.recordPaymentNotice(cutoff)).contains(DEADLINE);
+        assertThat(late.recordPaymentNotice(DEADLINE.plusSeconds(60))).contains(DEADLINE);
+        assertThat(late.paymentNoticeRecorded()).isFalse();
+
+        Reservation justInTime = standard(2000);
+        justInTime.changeStatusByAdmin(AWAITING_PAYMENT, START);
+        Instant lastMoment = cutoff.minusNanos(1_000);
+        assertThat(justInTime.recordPaymentNotice(lastMoment)).contains(lastMoment.plusSeconds(86_400));
+        assertThat(justInTime.paymentNoticeRecorded()).isTrue();
+    }
+
+    @Test
+    void 전환_시각이_없는_비정상_행은_예외_없이_그대로_둔다() {
+        Reservation broken = standard(2000);
+        broken.changeStatusByAdmin(AWAITING_PAYMENT, START);
+        ReflectionTestUtils.setField(broken, "paymentWaitStartedAt", null);
+
+        assertThat(broken.recordPaymentNotice(START.plusSeconds(300))).contains(DEADLINE);
+        assertThat(broken.getPaymentDeadline()).isEqualTo(DEADLINE);
     }
 
     private Reservation standard(long points) {

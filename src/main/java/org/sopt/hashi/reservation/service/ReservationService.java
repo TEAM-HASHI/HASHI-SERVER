@@ -60,6 +60,7 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -791,6 +792,32 @@ public class ReservationService {
                 ? null : mediaProjection.find(reference);
         MediaImageSelection selection = MediaImageSelection.from(reference, mediaImage);
         return new ProjectedImage(selection.url(), selection.image());
+    }
+
+    /**
+     * 입금 안내 알림 저장과 같은 트랜잭션에서 입금 기한을 확정한다(후불 결제 정책: 결제 안내 시각부터 24시간).
+     *
+     * <p>호출자 트랜잭션에 반드시 참여한다(MANDATORY) — 따로 커밋되면 안내 저장이 실패해도 기한이 확정된다. 어드민 상태
+     * 변경과 같은 예약 행 잠금으로 줄을 세워, 확정·취소와 동시에 와도 이미 끝난 예약은 바꾸지 않는다. 예약이 없을 때도
+     * 예외 대신 empty다 — 예외는 호출자 트랜잭션 전체를 롤백 전용으로 만든다.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Optional<Instant> recordPaymentNotice(Long reservationId) {
+        Optional<Reservation> found = reservationRepository.findForUpdate(reservationId);
+        if (found.isEmpty()) {
+            log.warn("입금 안내 대상 예약이 없음. reservationId={}", reservationId);
+            return Optional.empty();
+        }
+        Reservation reservation = found.get();
+        boolean firstNotice = !reservation.paymentNoticeRecorded();
+        Optional<Instant> deadline = reservation.recordPaymentNotice(clock.instant());
+        if (deadline.isEmpty()) {
+            log.info("입금 대기가 아니라 입금 기한을 확정하지 않음. reservationId={}, status={}, paymentStatus={}",
+                    reservationId, reservation.getReservationStatus(), reservation.getPaymentStatus());
+        } else if (firstNotice && reservation.paymentNoticeRecorded()) {
+            log.info("입금 안내 기준 입금 기한 기록(호출자 커밋 전). reservationId={}, deadline={}", reservationId, deadline.get());
+        }
+        return deadline;
     }
 
     private record MediaProjection(Map<MediaImageRequest, MediaImage> images) {

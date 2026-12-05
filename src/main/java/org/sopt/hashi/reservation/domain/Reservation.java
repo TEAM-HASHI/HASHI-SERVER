@@ -23,6 +23,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -63,6 +64,15 @@ public class Reservation extends BaseTimeEntity {
 
     /** 어드민이 제시할 수 있는 대안 식당 수 상한. */
     public static final int MAX_ALTERNATIVE_RESTAURANTS = 3;
+
+    /** 결제 안내 시각부터 입금 기한까지의 기간 — 후불 결제 정책. */
+    public static final Duration PAYMENT_WINDOW = Duration.ofHours(24);
+
+    /**
+     * 임시 기한이 이만큼 남지 않은 뒤에 성공한 입금 안내로는 기한을 옮기지 않는다 — 기한 임박 안내(기한 3시간 전,
+     * NOTIFICATION_NEWS 9번)가 임시 기한으로 이미 나갔을 수 있다.
+     */
+    public static final Duration LATE_NOTICE_CUTOFF = Duration.ofHours(3);
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -319,7 +329,13 @@ public class Reservation extends BaseTimeEntity {
         this.paymentStatus = PaymentStatus.CANCELED;
     }
 
-    /** 최초 입금 대기 시각을 기준으로 기한을 고정한다. 같은 상태 요청은 재실행하지 않는다. */
+    /**
+     * 어드민 상태 변경. 같은 상태 요청은 재실행하지 않는다.
+     *
+     * <p>입금 대기로 바꾸면 전환 시각부터 24시간을 임시 입금 기한으로 둔다. 입금 안내 앱 알림이 저장되면
+     * {@link #recordPaymentNotice(Instant)}가 그 시각부터 24시간으로 한 번 확정한다(후불 결제 정책). 알림 모듈이 아직
+     * 확정 호출을 하지 않는 배포에서도 기존처럼 기한이 보이도록 임시 기한을 남기는 하위 호환 단계다.
+     */
     public void changeStatusByAdmin(ReservationStatus targetStatus, Instant now) {
         if (reservationStatus == targetStatus) {
             return;
@@ -332,7 +348,7 @@ public class Reservation extends BaseTimeEntity {
                 requireTransition(reservationStatus.isInProgress() && paymentStatus == PaymentStatus.PENDING
                         && amount.signum() > 0);
                 paymentWaitStartedAt = now.truncatedTo(ChronoUnit.MICROS);
-                paymentDeadline = paymentWaitStartedAt.plus(1, ChronoUnit.DAYS);
+                paymentDeadline = paymentWaitStartedAt.plus(PAYMENT_WINDOW);
             }
             case CONFIRMED -> {
                 boolean pendingConfirmation = paymentStatus == PaymentStatus.PENDING
@@ -354,6 +370,47 @@ public class Reservation extends BaseTimeEntity {
             case CANCELED -> paymentStatus = PaymentStatus.CANCELED;
         }
         reservationStatus = targetStatus;
+    }
+
+    /**
+     * 입금 안내 앱 알림이 알림함에 처음 저장된 시각(결제 안내 시각)을 받아 입금 기한을 확정한다.
+     *
+     * <p>입금 대기 전환 때 둔 임시 기한(전환 시각 + 24시간)을 안내 시각 + 24시간으로 한 번만 바꾼다. 확정한 뒤에는
+     * 같은 입금 안내가 재제출·재발송돼 다시 불러도 처음 확정한 기한을 돌려주고 늘리지 않는다. 기한 임박 안내 등 다른
+     * 경로는 이 메서드를 부르지 않는다.
+     *
+     * <p>안내 시각은 전환 시각보다 늦게 맞춘다 — 안내는 전환 뒤에만 나갈 수 있고, 확정 기한이 임시 기한과 겹치지 않아야
+     * 확정 여부를 구분할 수 있다. 안내가 임시 기한 {@link #LATE_NOTICE_CUTOFF} 전 이후에야 성공하면 기한을 옮기지 않고
+     * 임시 기한을 돌려준다 — 그때는 임시 기한으로 기한 임박 안내가 이미 나갔을 수 있어, 고객에게 알린 기한과 서버 기한이
+     * 어긋나지 않게 한다. 입금 대기 중인 유상 예약이 아니면(확정·취소·실패·0원) 아무것도 바꾸지 않고 empty다.
+     *
+     * @param noticedAt 입금 안내 알림을 알림함에 저장한 시각(푸시 발송 시각이 아니다)
+     * @return 이 예약의 입금 기한. 입금 대기 중이 아니면 empty
+     */
+    public Optional<Instant> recordPaymentNotice(Instant noticedAt) {
+        if (noticedAt == null) {
+            throw new IllegalArgumentException("noticedAt must not be null");
+        }
+        if (reservationStatus != ReservationStatus.AWAITING_PAYMENT || paymentStatus != PaymentStatus.PENDING) {
+            return Optional.empty();
+        }
+        if (paymentWaitStartedAt == null || paymentDeadline == null || paymentNoticeRecorded()) {
+            // 전환 경로를 거치지 않은 비정상 행은 손대지 않는다(호출자 트랜잭션을 깨지 않도록 예외 없이)
+            return Optional.ofNullable(paymentDeadline);
+        }
+        Instant noticed = noticedAt.truncatedTo(ChronoUnit.MICROS);
+        if (!noticed.isBefore(paymentDeadline.minus(LATE_NOTICE_CUTOFF))) {
+            return Optional.of(paymentDeadline);
+        }
+        Instant earliest = paymentWaitStartedAt.plus(1, ChronoUnit.MICROS);
+        paymentDeadline = (noticed.isBefore(earliest) ? earliest : noticed).plus(PAYMENT_WINDOW);
+        return Optional.of(paymentDeadline);
+    }
+
+    /** 입금 안내 성공으로 기한을 확정했는지 — 기한이 아직 전환 시각 기준 임시 기한이면 false. */
+    public boolean paymentNoticeRecorded() {
+        return paymentDeadline != null && paymentWaitStartedAt != null
+                && !paymentDeadline.equals(paymentWaitStartedAt.plus(PAYMENT_WINDOW));
     }
 
     private void requireTransition(boolean allowed) {
