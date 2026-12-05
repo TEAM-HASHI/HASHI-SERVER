@@ -33,7 +33,7 @@ class RecentRestaurantController {
     }
 
     @Operation(summary = "최근 본 맛집 조회", description = "검색은 첫 10곳을 사용합니다. 마이는 nextCursor로 10곳씩 이어서 조회합니다.")
-    @ApiException(value = CommonErrorCode.class, codes = {"UNAUTHORIZED", "INVALID_INPUT"})
+    @ApiException(value = CommonErrorCode.class, codes = {"UNAUTHORIZED", "FORBIDDEN", "INVALID_INPUT"})
     @GetMapping
     public SuccessResponse<RecentRestaurantListResponse> list(@Size(max = 80) @RequestParam(required = false) String cursor) {
         return SuccessResponse.of(CommonSuccessCode.OK, service.list(cursor));
@@ -45,7 +45,7 @@ class RecentRestaurantController {
             시각이 없는 이전 버전 기록은 기존 이력 뒤에 입력 순서로 추가합니다. 삭제되거나 없는 식당은 생략합니다.
             병합에 성공하면 기기에 남은 이력을 비워야 합니다. 같은 기기 이력을 다시 보내면 회원이 삭제한 식당도 다시 추가됩니다.
             """)
-    @ApiException(value = CommonErrorCode.class, codes = {"UNAUTHORIZED", "INVALID_INPUT"})
+    @ApiException(value = CommonErrorCode.class, codes = {"UNAUTHORIZED", "FORBIDDEN", "INVALID_INPUT"})
     @PostMapping("/merge")
     public SuccessResponse<Void> merge(@Valid @RequestBody RecentRestaurantRequest request) {
         service.merge(request);
@@ -56,7 +56,7 @@ class RecentRestaurantController {
             로그인한 회원의 이력에서 식당 하나를 삭제합니다. 검색과 마이가 같은 계정 이력을 사용하므로 두 화면에서 함께 사라집니다.
             이력에 없는 식당이어도 성공으로 응답합니다. 식당과 저장 컬렉션은 변경하지 않습니다.
             """)
-    @ApiException(value = CommonErrorCode.class, codes = {"UNAUTHORIZED", "INVALID_INPUT"})
+    @ApiException(value = CommonErrorCode.class, codes = {"UNAUTHORIZED", "FORBIDDEN", "INVALID_INPUT"})
     @ApiException(value = UserErrorCode.class, codes = {"NOT_FOUND"})
     @DeleteMapping("/{restaurantId}")
     public SuccessResponse<Void> delete(@PathVariable @Positive Long restaurantId) {
@@ -68,7 +68,7 @@ class RecentRestaurantController {
             로그인한 회원의 최근 본 맛집 이력을 모두 삭제합니다. 화면에 보인 10곳이 아니라 계정에 남은 이력 전체가 대상입니다.
             이력이 없어도 성공으로 응답합니다. 식당과 저장 컬렉션은 변경하지 않습니다.
             """)
-    @ApiException(value = CommonErrorCode.class, codes = {"UNAUTHORIZED"})
+    @ApiException(value = CommonErrorCode.class, codes = {"UNAUTHORIZED", "FORBIDDEN"})
     @ApiException(value = UserErrorCode.class, codes = {"NOT_FOUND"})
     @DeleteMapping
     public SuccessResponse<Void> deleteAll() {
