@@ -14,6 +14,7 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -21,6 +22,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import lombok.AccessLevel;
 import lombok.Getter;
@@ -56,6 +58,9 @@ public class Reservation extends BaseTimeEntity {
 
     /** 예약 접수 후 확정 예정까지의 고정 리드타임(일) — 도메인 규칙. */
     private static final long CONFIRM_LEAD_DAYS = 2;
+
+    /** 결제 안내 시각부터 입금 기한까지의 기간 — 후불 결제 정책. */
+    public static final Duration PAYMENT_WINDOW = Duration.ofHours(24);
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -265,7 +270,11 @@ public class Reservation extends BaseTimeEntity {
         this.paymentStatus = PaymentStatus.CANCELED;
     }
 
-    /** 최초 입금 대기 시각을 기준으로 기한을 고정한다. 같은 상태 요청은 재실행하지 않는다. */
+    /**
+     * 어드민 상태 변경. 입금 대기로 바꾸면 그 시각만 남기고 입금 기한은 비워 둔다 — 기한은 입금 안내 앱 알림이
+     * 성공적으로 저장된 뒤 {@link #recordPaymentNotice(Instant)}가 정한다(후불 결제 정책: 결제 안내 시각부터 24시간).
+     * 같은 상태 요청은 재실행하지 않는다.
+     */
     public void changeStatusByAdmin(ReservationStatus targetStatus, Instant now) {
         if (reservationStatus == targetStatus) {
             return;
@@ -278,7 +287,6 @@ public class Reservation extends BaseTimeEntity {
                 requireTransition(reservationStatus.isInProgress() && paymentStatus == PaymentStatus.PENDING
                         && amount.signum() > 0);
                 paymentWaitStartedAt = now.truncatedTo(ChronoUnit.MICROS);
-                paymentDeadline = paymentWaitStartedAt.plus(1, ChronoUnit.DAYS);
             }
             case CONFIRMED -> {
                 boolean pendingConfirmation = paymentStatus == PaymentStatus.PENDING
@@ -299,6 +307,38 @@ public class Reservation extends BaseTimeEntity {
             case CANCELED -> paymentStatus = PaymentStatus.CANCELED;
         }
         reservationStatus = targetStatus;
+    }
+
+    /**
+     * 입금 안내 앱 알림이 알림함에 처음 저장된 시각(결제 안내 시각)을 받아 입금 기한을 정한다.
+     *
+     * <p>기한은 한 번 정하면 바꾸지 않는다 — 알림 재제출·재발송·기한 임박 안내가 다시 불러도 처음 기한을 돌려준다.
+     * 입금 대기 중인 유상 예약이 아니면(이미 확정·취소·실패했거나 0원 예약) 기한을 만들지 않고 empty를 돌려준다.
+     * 안내 시각이 입금 대기 전환보다 앞서면 전환 시각을 쓴다 — 안내는 전환 뒤에만 나갈 수 있다.
+     *
+     * @param noticedAt 입금 안내 알림을 알림함에 저장한 시각(푸시 발송 시각이 아니다)
+     * @return 이 예약의 입금 기한. 입금 대기 중이 아니면 empty
+     */
+    public Optional<Instant> recordPaymentNotice(Instant noticedAt) {
+        if (noticedAt == null) {
+            throw new IllegalArgumentException("noticedAt must not be null");
+        }
+        if (reservationStatus != ReservationStatus.AWAITING_PAYMENT || paymentStatus != PaymentStatus.PENDING) {
+            return Optional.empty();
+        }
+        if (paymentDeadline == null) {
+            Instant noticed = noticedAt.truncatedTo(ChronoUnit.MICROS);
+            if (paymentWaitStartedAt != null && noticed.isBefore(paymentWaitStartedAt)) {
+                noticed = paymentWaitStartedAt;
+            }
+            paymentDeadline = noticed.plus(PAYMENT_WINDOW);
+        }
+        return Optional.of(paymentDeadline);
+    }
+
+    /** 결제 안내 시각 — 입금 기한에서 거꾸로 구한다. 안내가 아직 성공하지 않았으면 null. */
+    public Instant paymentNoticedAt() {
+        return paymentDeadline == null ? null : paymentDeadline.minus(PAYMENT_WINDOW);
     }
 
     private void requireTransition(boolean allowed) {

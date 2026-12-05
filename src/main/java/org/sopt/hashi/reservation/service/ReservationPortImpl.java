@@ -1,5 +1,6 @@
 package org.sopt.hashi.reservation.service;
 
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
@@ -28,11 +29,14 @@ class ReservationPortImpl implements ReservationPort {
 
     private final ReservationRepository reservationRepository;
     private final ReservationService reservationService;
+    private final ReservationPaymentNoticeService paymentNoticeService;
 
     ReservationPortImpl(ReservationRepository reservationRepository,
-                        ReservationService reservationService) {
+                        ReservationService reservationService,
+                        ReservationPaymentNoticeService paymentNoticeService) {
         this.reservationRepository = reservationRepository;
         this.reservationService = reservationService;
+        this.paymentNoticeService = paymentNoticeService;
     }
 
     @Override
@@ -113,5 +117,10 @@ class ReservationPortImpl implements ReservationPort {
                 reservation.getChildCount(),
                 reservation.getReservationStatus()
         );
+    }
+
+    @Override
+    public Optional<Instant> recordPaymentNotice(Long reservationId, Instant noticedAt) {
+        return paymentNoticeService.record(reservationId, noticedAt);
     }
 }

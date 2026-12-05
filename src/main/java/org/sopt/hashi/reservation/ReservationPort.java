@@ -1,5 +1,6 @@
 package org.sopt.hashi.reservation;
 
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
@@ -52,4 +53,17 @@ public interface ReservationPort {
      * UserPort로 enrich). 예약이 없으면 RESERVATION-001, 예약자가 없으면(탈퇴 등) RESERVATION-007.
      */
     UserInfo findReserverByAdmin(Long reservationId);
+
+    /**
+     * 입금 안내 앱 알림이 알림함에 처음 저장된 시각을 결제 안내 시각으로 기록하고, 그로부터 24시간인 입금 기한을
+     * 돌려준다(후불 결제 정책). 알림을 저장하는 트랜잭션 안에서 불러, 저장이 실패해 롤백되면 기한도 남지 않게 한다.
+     *
+     * <p>기한은 처음 한 번만 정한다 — 재제출이나 재발송으로 다시 불러도 처음 기한을 돌려주고 늘리지 않는다.
+     * 예약 행을 잠그므로 회원 행 잠금(UserPort.lockActiveUser) 뒤에 부른다(architecture.md §8 잠금 순서).
+     *
+     * @param noticedAt 입금 안내 알림을 알림함에 저장한 시각. 푸시 발송 시각이 아니다
+     * @return 입금 기한. 예약이 입금 대기 중이 아니면(확정·취소·실패 등) empty — 이때는 입금 안내를 보내지 않는다
+     * @throws org.sopt.hashi.shared.error.BusinessException 예약이 없으면(RESERVATION-001 NOT_FOUND)
+     */
+    Optional<Instant> recordPaymentNotice(Long reservationId, Instant noticedAt);
 }

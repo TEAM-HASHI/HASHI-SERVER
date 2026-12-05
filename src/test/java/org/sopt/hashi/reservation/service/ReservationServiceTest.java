@@ -214,7 +214,9 @@ class ReservationServiceTest {
         given(currentActorProvider.currentActor()).willReturn(new CurrentActor(ActorType.ADMIN, 4L));
         given(reservationRepository.findForUpdate(101L)).willReturn(Optional.of(reservation));
         AdminReservationInfo waiting = service.changeStatusByAdmin(101L, ReservationStatus.AWAITING_PAYMENT);
-        assertThat(waiting.paymentDeadline()).isEqualTo(waiting.paymentWaitStartedAt().plusSeconds(86_400));
+        assertThat(waiting.paymentWaitStartedAt()).isNotNull();
+        // 입금 기한은 입금 안내 알림이 성공한 뒤에 정한다
+        assertThat(waiting.paymentDeadline()).isNull();
 
         AdminReservationInfo info = service.changeStatusByAdmin(101L, ReservationStatus.CONFIRMED);
 

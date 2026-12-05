@@ -28,11 +28,14 @@ class ReservationPortImplTest {
     @Mock
     private ReservationService reservationService;
 
+    @Mock
+    private ReservationPaymentNoticeService paymentNoticeService;
+
     private ReservationPortImpl reservationPort;
 
     @BeforeEach
     void setUp() {
-        reservationPort = new ReservationPortImpl(reservationRepository, reservationService);
+        reservationPort = new ReservationPortImpl(reservationRepository, reservationService, paymentNoticeService);
     }
 
     @Test
