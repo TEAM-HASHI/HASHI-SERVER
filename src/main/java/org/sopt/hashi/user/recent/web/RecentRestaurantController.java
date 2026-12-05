@@ -43,9 +43,11 @@ class RecentRestaurantController {
             로그인한 회원에게 최신순으로 최대 50건을 병합합니다. 시각은 ISO-8601이며 기기 시계가 최대 5분 빠른 경우 원래 시각을 유지합니다.
             1970년 이전이거나 허용 오차를 넘는 시각은 기록 시각이 없는 것으로 처리합니다.
             시각이 없는 이전 버전 기록은 기존 이력 뒤에 입력 순서로 추가합니다. 삭제되거나 없는 식당은 생략합니다.
-            병합에 성공하면 기기에 남은 이력을 비워야 합니다. 같은 기기 이력을 다시 보내면 회원이 삭제한 식당도 다시 추가됩니다.
+            병합은 새 가져오기로 처리하므로, 회원이 다른 화면이나 기기에서 삭제한 식당도 병합 요청에 있으면 다시 추가됩니다.
+            앱은 병합에 성공하면 기기 이력을 비우고, 응답을 받지 못해 재시도할 때도 그 사이 다시 쌓인 기기 이력만 보냅니다.
             """)
     @ApiException(value = CommonErrorCode.class, codes = {"UNAUTHORIZED", "FORBIDDEN", "INVALID_INPUT"})
+    @ApiException(value = UserErrorCode.class, codes = {"NOT_FOUND"})
     @PostMapping("/merge")
     public SuccessResponse<Void> merge(@Valid @RequestBody RecentRestaurantRequest request) {
         service.merge(request);
