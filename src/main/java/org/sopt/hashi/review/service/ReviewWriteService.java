@@ -10,6 +10,7 @@ import org.sopt.hashi.reservation.ReservationPort;
 import org.sopt.hashi.reservation.ReservationReviewInfo;
 import org.sopt.hashi.reservation.ReservationStatus;
 import org.sopt.hashi.restaurant.RestaurantPort;
+import org.sopt.hashi.review.ReviewRewardedEvent;
 import org.sopt.hashi.review.code.ReviewErrorCode;
 import org.sopt.hashi.review.domain.Review;
 import org.sopt.hashi.review.domain.ReviewKeyword;
@@ -19,6 +20,7 @@ import org.sopt.hashi.review.dto.CreateReviewResponse;
 import org.sopt.hashi.shared.error.BusinessException;
 import org.sopt.hashi.shared.error.CommonErrorCode;
 import org.sopt.hashi.user.UserPort;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -34,6 +36,7 @@ public class ReviewWriteService {
     private final UserPort userPort;
     private final CurrentUserProvider currentUserProvider;
     private final MediaPort mediaPort;
+    private final ApplicationEventPublisher eventPublisher;
 
     public ReviewWriteService(
             ReviewRepository reviewRepository,
@@ -42,7 +45,8 @@ public class ReviewWriteService {
             PointPort pointPort,
             UserPort userPort,
             CurrentUserProvider currentUserProvider,
-            MediaPort mediaPort
+            MediaPort mediaPort,
+            ApplicationEventPublisher eventPublisher
     ) {
         this.reviewRepository = reviewRepository;
         this.reservationPort = reservationPort;
@@ -51,6 +55,7 @@ public class ReviewWriteService {
         this.userPort = userPort;
         this.currentUserProvider = currentUserProvider;
         this.mediaPort = mediaPort;
+        this.eventPublisher = eventPublisher;
     }
 
     @Transactional
@@ -88,6 +93,10 @@ public class ReviewWriteService {
         // 리뷰는 식당 통계·포인트 보상에 연쇄되는 상태 전이 — 보상 지급 여부(재작성이면 0)까지 남긴다
         log.info("리뷰 작성. reviewId={}, reservationId={}, restaurantId={}, rating={}, earnedPoint={}",
                 savedReview.getId(), reservation.id(), reservation.restaurantId(), request.rating(), earnedPoint);
+        if (earnedPoint > 0) {
+            eventPublisher.publishEvent(new ReviewRewardedEvent(
+                    userId, savedReview.getId(), reservation.id(), earnedPoint));
+        }
         return new CreateReviewResponse(savedReview.getId(), earnedPoint);
     }
 
