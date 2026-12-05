@@ -25,6 +25,7 @@ import org.sopt.hashi.reservation.ReservationReviewInfo;
 import org.sopt.hashi.reservation.ReservationStatus;
 import org.sopt.hashi.reservation.ReservationType;
 import org.sopt.hashi.restaurant.RestaurantPort;
+import org.sopt.hashi.review.ReviewRewardedEvent;
 import org.sopt.hashi.review.code.ReviewErrorCode;
 import org.sopt.hashi.review.domain.Review;
 import org.sopt.hashi.review.domain.ReviewRepository;
@@ -32,6 +33,7 @@ import org.sopt.hashi.review.dto.CreateReviewRequest;
 import org.sopt.hashi.review.dto.CreateReviewResponse;
 import org.sopt.hashi.shared.error.BusinessException;
 import org.sopt.hashi.user.UserPort;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.test.util.ReflectionTestUtils;
 
 @ExtendWith(MockitoExtension.class)
@@ -62,6 +64,9 @@ class ReviewWriteServiceTest {
     @Mock
     private MediaPort mediaPort;
 
+    @Mock
+    private ApplicationEventPublisher eventPublisher;
+
     private ReviewWriteService reviewWriteService;
 
     @BeforeEach
@@ -73,8 +78,30 @@ class ReviewWriteServiceTest {
                 pointPort,
                 userPort,
                 currentUserProvider,
-                mediaPort
+                mediaPort,
+                eventPublisher
         );
+    }
+
+    @Test
+    void 보상이_지급되지_않은_리뷰는_보상_지급_이벤트를_발행하지_않는다() {
+        given(currentUserProvider.currentUserId()).willReturn(USER_ID);
+        given(reservationPort.getReviewInfoByIdAndUserId(RESERVATION_ID, USER_ID))
+                .willReturn(reservation(USER_ID, ReservationStatus.VISITED));
+        given(restaurantPort.existsById(RESTAURANT_ID)).willReturn(true);
+        given(reviewRepository.existsByReservationId(RESERVATION_ID)).willReturn(false);
+        given(userPort.lockActiveUser(USER_ID)).willReturn(true);
+        given(reviewRepository.saveAndFlush(any(Review.class))).willAnswer(invocation -> {
+            Review review = invocation.getArgument(0);
+            ReflectionTestUtils.setField(review, "id", 1L);
+            return review;
+        });
+        given(pointPort.earnReviewReward(USER_ID, RESERVATION_ID)).willReturn(0L);
+
+        CreateReviewResponse response = reviewWriteService.create(request());
+
+        assertThat(response.earnedPoint()).isZero();
+        verifyNoInteractions(eventPublisher);
     }
 
     @Test
@@ -96,6 +123,7 @@ class ReviewWriteServiceTest {
 
         assertThat(response.reviewId()).isEqualTo(1L);
         assertThat(response.earnedPoint()).isEqualTo(500L);
+        verify(eventPublisher).publishEvent(new ReviewRewardedEvent(USER_ID, 1L, RESERVATION_ID, 500L));
 
         ArgumentCaptor<Review> reviewCaptor = ArgumentCaptor.forClass(Review.class);
         verify(reviewRepository).saveAndFlush(reviewCaptor.capture());
