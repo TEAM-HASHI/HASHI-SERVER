@@ -82,7 +82,8 @@ public class ReservationController {
      */
     @ApiException(value = CommonErrorCode.class, codes = {"UNAUTHORIZED"})
     @ApiException(value = ReservationErrorCode.class,
-            codes = {"NOT_FOUND", "INVALID_PAYMENT_TRANSITION", "ALTERNATIVES_EXPIRED", "RESTAURANT_NOT_FOUND"})
+            codes = {"NOT_FOUND", "RESERVER_NOT_FOUND", "INVALID_PAYMENT_TRANSITION", "ALTERNATIVES_EXPIRED",
+                    "RESTAURANT_NOT_FOUND"})
     @PostMapping("/{reservationId}/rebook/start")
     public SuccessResponse<RebookStartResponse> startRebook(@PathVariable Long reservationId) {
         return SuccessResponse.of(CommonSuccessCode.OK, reservationService.startRebook(reservationId));
