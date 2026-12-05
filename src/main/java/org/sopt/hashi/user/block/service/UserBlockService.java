@@ -11,8 +11,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * 회원 차단. 두 회원의 users 행을 ID 오름차순으로 잠가 같은 요청, 맞차단, 탈퇴와 직렬화한다.
- * 확인은 모두 잠금 읽기라 호출 트랜잭션이 먼저 만든 스냅샷과 무관하게 최신 커밋을 본다.
- * 이미 있는 관계는 그대로 성공으로 본다(멱등).
+ * 회원 활성 확인은 잠금 읽기, 관계 저장은 유니크 키 기준 단일 INSERT(없을 때만)라 호출 트랜잭션의 스냅샷과
+ * 무관하게 최신 커밋을 본다. 이미 있는 관계는 그대로 성공으로 본다(멱등).
  */
 @Service
 public class UserBlockService {
@@ -36,9 +36,8 @@ public class UserBlockService {
         if (userRepository.findByIdForUpdate(blockerUserId).isEmpty()) {
             return false;
         }
-        if (!userBlockRepository.existsForUpdate(blockerUserId, blockedUserId)) {
-            userBlockRepository.saveAndFlush(UserBlock.of(blockerUserId, blockedUserId));
-        }
+        UserBlock relation = UserBlock.of(blockerUserId, blockedUserId);
+        userBlockRepository.insertIfAbsent(relation.getBlockerUserId(), relation.getBlockedUserId());
         return true;
     }
 

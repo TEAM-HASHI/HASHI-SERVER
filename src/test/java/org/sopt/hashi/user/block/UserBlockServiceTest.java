@@ -14,7 +14,6 @@ import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.sopt.hashi.user.block.domain.UserBlock;
@@ -37,15 +36,13 @@ class UserBlockServiceTest {
     }
 
     @Test
-    void 차단한_회원의_행을_잠근_뒤_관계를_저장한다() {
+    void 차단한_회원의_행을_잠근_뒤_관계를_없을_때만_저장한다() {
         given(userRepository.findByIdForUpdate(1L)).willReturn(Optional.of(mock(User.class)));
 
         assertThat(service.block(1L, 2L)).isTrue();
 
-        ArgumentCaptor<UserBlock> saved = ArgumentCaptor.forClass(UserBlock.class);
-        verify(userBlockRepository).saveAndFlush(saved.capture());
-        assertThat(saved.getValue().getBlockerUserId()).isEqualTo(1L);
-        assertThat(saved.getValue().getBlockedUserId()).isEqualTo(2L);
+        verify(userBlockRepository).insertIfAbsent(1L, 2L);
+        verify(userBlockRepository, never()).saveAndFlush(any());
     }
 
     @Test
@@ -57,17 +54,7 @@ class UserBlockServiceTest {
         org.mockito.InOrder order = org.mockito.Mockito.inOrder(userBlockRepository, userRepository);
         order.verify(userBlockRepository).lockUsersInOrder(4L, 9L);
         order.verify(userRepository).findByIdForUpdate(9L);
-        order.verify(userBlockRepository).existsForUpdate(9L, 4L);
-    }
-
-    @Test
-    void 이미_차단한_관계는_새로_만들지_않고_성공으로_본다() {
-        given(userRepository.findByIdForUpdate(1L)).willReturn(Optional.of(mock(User.class)));
-        given(userBlockRepository.existsForUpdate(1L, 2L)).willReturn(true);
-
-        assertThat(service.block(1L, 2L)).isTrue();
-
-        verify(userBlockRepository, never()).saveAndFlush(any());
+        order.verify(userBlockRepository).insertIfAbsent(9L, 4L);
     }
 
     @Test
@@ -77,7 +64,7 @@ class UserBlockServiceTest {
         assertThat(service.block(1L, 2L)).isFalse();
 
         verify(userBlockRepository).lockUsersInOrder(1L, 2L);
-        verify(userBlockRepository, never()).saveAndFlush(any());
+        verify(userBlockRepository, never()).insertIfAbsent(any(), any());
     }
 
     @Test
