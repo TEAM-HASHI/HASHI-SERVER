@@ -30,7 +30,7 @@
 
 사진 탭의 리뷰 사진(`type=REVIEW`)은 `reviewId`, `reviewImageId`를 함께 내려준다. 리뷰 카드에서는 `reviewId`와 `previewImages[].reviewImageId`를 사용한다. 응답은 작성자 닉네임·프로필, 별점, 작성일, 본문, 키워드와 같은 리뷰의 사진 전체(리뷰에 등록한 순서), 처음 보여줄 위치 `selectedIndex`다. 대표·메뉴 사진은 리뷰 정보가 없으므로 이 API를 호출하지 않고 목록 데이터로 이미지 중심 상세보기를 연다.
 
-로그인 회원 토큰을 보내면 차단 관계 작성자의 리뷰는 `404 / REVIEW-006`이다. 다른 식당·삭제된 리뷰도 같은 코드다. 사진 없는 리뷰나 그 리뷰에 없는 `selectedReviewImageId`는 `404 / REVIEW-015`이며 상세보기를 열지 않는다. 사진은 `REVIEW_DETAIL` 파생본이고 media 조회는 사진 수와 무관하게 한 번이다.
+로그인 회원 토큰을 보내면 차단 관계 작성자의 리뷰는 `404 / REVIEW-006`이다. 다른 식당·삭제된 리뷰도 같은 코드다. 사진 없는 리뷰나 그 리뷰에 없는 `selectedReviewImageId`는 `404 / REVIEW-015`이며 상세보기를 열지 않는다. 사진은 `REVIEW_DETAIL` 파생본이고 media 조회는 사진 수와 무관하게 최대 한 번이다.
 
 ## 차단 관계 제외
 

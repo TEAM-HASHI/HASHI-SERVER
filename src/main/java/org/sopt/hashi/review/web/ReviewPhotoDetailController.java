@@ -40,7 +40,7 @@ public class ReviewPhotoDetailController {
             작성자·별점·작성일·본문·키워드를 함께 내려주며 본문 더보기·접기는 앱이 처리합니다.
             없거나 삭제된 식당은 RESTAURANT-004, 다른 식당·삭제·차단 관계 작성자의 리뷰는 REVIEW-006,
             사진이 없는 리뷰나 이 리뷰에 없는 selectedReviewImageId는 REVIEW-015입니다. 이때 앱은 상세보기를 열지 않습니다.
-            이미지는 REVIEW_DETAIL 파생본이며 준비되지 않았으면 imageUrl=null로 기본 이미지를 표시합니다.
+            media 조회는 최대 한 번입니다. 이미지는 REVIEW_DETAIL 파생본이며 준비되지 않았으면 imageUrl=null로 기본 이미지를 표시합니다.
             """)
     @ApiSuccess(value = CommonSuccessCode.class, codes = {"OK"})
     @ApiException(value = CommonErrorCode.class, codes = {"INVALID_INPUT"})

@@ -4,6 +4,7 @@ import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -85,6 +86,7 @@ class ReviewControllerTest {
                 .andExpect(jsonPath("$.data.content[0].reviewerProfileImageUrl")
                         .value("https://cdn.example.com/users/1/profile.jpg"))
                 .andExpect(jsonPath("$.data.content[0].writerNickname").doesNotExist())
+                .andExpect(header().string("Cache-Control", "no-store"))
                 .andExpect(jsonPath("$.data.content[0].mine").value(false))
                 .andExpect(jsonPath("$.data.content[0].reported").value(true))
                 .andExpect(jsonPath("$.data.content[0].previewImages[0].reviewImageId").value(501))
