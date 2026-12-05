@@ -13,7 +13,10 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import org.sopt.hashi.BaseTimeEntity;
 
-/** 회원 차단 관계. 차단은 양방향 노출 제한에 쓰이며 해제 기능은 없다. */
+/**
+ * 회원 차단 관계. 차단은 양방향 노출 제한에 쓰이며 해제 기능은 없다.
+ * 탈퇴해도 행을 지우지 않는다(회원은 soft delete). 지우면 익명화된 탈퇴 회원 리뷰가 차단 상대에게 다시 보여 사실상 해제가 된다.
+ */
 @Getter
 @Entity
 @Table(name = "user_block", uniqueConstraints = @UniqueConstraint(
