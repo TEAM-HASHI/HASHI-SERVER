@@ -184,6 +184,9 @@ class ReservationAlternativesMySqlTest {
                 .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.AMOUNT_MISMATCH);
         // 이름 앞뒤 공백과 빈 요청사항은 같은 요청으로 본다
         assertThat(service.rebook(id, full(SEVEN, 500, " 새 예약자 ", "  ")).reservationId()).isEqualTo(child.getId());
+        // 저장 정밀도(마이크로초)보다 세밀한 시각으로 재전송해도 같은 요청으로 본다
+        assertThat(service.rebook(id, full(SEVEN.plusNanos(1), 500, "새 예약자", null)).reservationId())
+                .isEqualTo(child.getId());
         assertThat(points.getBalance(user)).isZero();
     }
 
@@ -377,6 +380,22 @@ class ReservationAlternativesMySqlTest {
                 .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.CANNOT_CANCEL);
         assertThatThrownBy(() -> service.changeStatusByAdmin(id, ReservationStatus.CONFIRMED))
                 .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.INVALID_PAYMENT_TRANSITION);
+    }
+
+    @Test
+    void 지난_일시의_새_요청은_거절하고_같은_내용의_재전송은_일시가_지나도_기존_예약을_돌려준다() {
+        long user = 1009L;
+        given(currentUser.currentUserId()).willReturn(user);
+        long id = anywhere(user, SIX, 0);
+        service.changeStatusByAdmin(id, ReservationStatus.FAILED);
+        LocalDateTime past = LocalDateTime.ofInstant(START, ZoneId.of("Asia/Tokyo")).minusMinutes(1);
+        assertThatThrownBy(() -> service.rebook(id, full(past, 0, "예약자", null)))
+                .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.INVALID_ALTERNATIVES);
+        assertThat(reservations.findByOriginalReservationId(id)).isEmpty();
+
+        long child = service.rebook(id, full(SEVEN, 0, "예약자", null)).reservationId();
+        clock.set(SEVEN.plusDays(1).atZone(ZoneId.of("Asia/Tokyo")).toInstant());   // 방문 일시가 지난 뒤 재전송
+        assertThat(service.rebook(id, full(SEVEN, 0, "예약자", null)).reservationId()).isEqualTo(child);
     }
 
     @Test

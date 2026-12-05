@@ -647,13 +647,15 @@ public class ReservationService {
         if (request.amount() != null && request.amount() != amount) {
             throw new BusinessException(ReservationErrorCode.AMOUNT_MISMATCH);
         }
+        // 저장 컬럼(DATETIME(6))과 같은 정밀도로 맞춰야 재전송을 같은 요청으로 판별한다
+        LocalDateTime reservedAt = request.reservedAt().truncatedTo(ChronoUnit.MICROS);
         if (!request.hasReservationInfo()) {
-            return new Reservation.RebookDraft(original.getReserverName(), request.reservedAt(),
+            return new Reservation.RebookDraft(original.getReserverName(), reservedAt,
                     original.getAdultCount(), original.getTeenCount(), original.getChildCount(),
                     original.getRequestNote(), usedPoint, amount);
         }
         String note = request.requestNote();
-        return new Reservation.RebookDraft(request.reserverName().strip(), request.reservedAt(),
+        return new Reservation.RebookDraft(request.reserverName().strip(), reservedAt,
                 request.adultCount(), request.teenCount(), request.childCount(),
                 (note == null || note.isBlank()) ? null : note, usedPoint, amount);
     }

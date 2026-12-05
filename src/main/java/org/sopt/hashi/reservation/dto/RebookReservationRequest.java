@@ -3,7 +3,6 @@ package org.sopt.hashi.reservation.dto;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.AssertTrue;
-import jakarta.validation.constraints.Future;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
@@ -18,9 +17,9 @@ import org.sopt.hashi.reservation.domain.Reservation;
  * 생략할 때는 요청사항도 보내지 않는다.
  */
 public record RebookReservationRequest(
-        @Schema(description = "새 방문 일시(미래). 같은 재요청 흐름에서 거절된 날짜·시간은 불가", example = "2030-08-01T19:00:00")
+        @Schema(description = "새 방문 일시(미래, 지난 일시는 RESERVATION-011). 같은 재요청 흐름에서 거절된 날짜·시간은 불가. 같은 내용 재전송은 일시가 지나도 기존 예약을 돌려준다", example = "2030-08-01T19:00:00")
         @NotNull(message = "예약 일시는 필수입니다")
-        @Future(message = "예약 일시는 미래여야 합니다") LocalDateTime reservedAt,
+        LocalDateTime reservedAt,
         @Schema(description = "이번 요청에 사용할 포인트. 실패한 예약의 포인트는 자동 적용하지 않는다", example = "0")
         @NotNull(message = "사용 포인트는 필수입니다")
         @Min(value = 0, message = "사용 포인트는 0 이상이어야 합니다")

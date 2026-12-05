@@ -60,7 +60,8 @@ class RebookReservationRequestValidationTest {
         assertThat(valid(request(FUTURE, -1L, null, "예약자", 1, 0, 0, null))).isFalse();
         assertThat(valid(request(FUTURE, 0L, -1L, "예약자", 1, 0, 0, null))).isFalse();
         assertThat(valid(request(FUTURE, null, null, "예약자", 1, 0, 0, null))).isFalse();
-        assertThat(valid(request(LocalDateTime.of(2000, 1, 1, 0, 0), 0L, null, "예약자", 1, 0, 0, null))).isFalse();
+        // 지난 일시는 형식 검증이 아니라 서비스에서 판단한다 — 같은 내용 재전송은 기존 예약을 돌려줘야 한다
+        assertThat(valid(request(LocalDateTime.of(2000, 1, 1, 0, 0), 0L, null, "예약자", 1, 0, 0, null))).isTrue();
         assertThat(valid(request(null, 0L, null, "예약자", 1, 0, 0, null))).isFalse();
         assertThat(valid(request(FUTURE, 0L, null, "가".repeat(51), 1, 0, 0, null))).isFalse();
         assertThat(valid(request(FUTURE, 0L, null, "예약자", 1, 0, 0, "가".repeat(1001)))).isFalse();
