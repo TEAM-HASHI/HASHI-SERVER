@@ -120,7 +120,7 @@ class ReservationPortImpl implements ReservationPort {
     }
 
     @Override
-    public Optional<Instant> recordPaymentNotice(Long reservationId, Instant noticedAt) {
-        return paymentNoticeService.record(reservationId, noticedAt);
+    public Optional<Instant> recordPaymentNotice(Long reservationId) {
+        return paymentNoticeService.record(reservationId);
     }
 }

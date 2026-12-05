@@ -1,21 +1,20 @@
 package org.sopt.hashi.reservation.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.BDDMockito.given;
 
+import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.sopt.hashi.reservation.ReservationStatus;
-import org.sopt.hashi.reservation.code.ReservationErrorCode;
 import org.sopt.hashi.reservation.domain.Reservation;
 import org.sopt.hashi.reservation.domain.ReservationRepository;
-import org.sopt.hashi.shared.error.BusinessException;
 
 @ExtendWith(MockitoExtension.class)
 class ReservationPaymentNoticeServiceTest {
@@ -27,15 +26,15 @@ class ReservationPaymentNoticeServiceTest {
     private ReservationRepository reservationRepository;
 
     @Test
-    void 잠근_예약에_최초_안내_시각으로_기한을_정한다() {
+    void 잠근_예약에_서버_시계의_안내_시각으로_기한을_정하고_다시_불러도_늘리지_않는다() {
         Reservation booking = awaitingPayment();
         given(reservationRepository.findForUpdate(10L)).willReturn(Optional.of(booking));
 
-        Optional<Instant> deadline = service().record(10L, NOTICED);
+        Optional<Instant> deadline = serviceAt(NOTICED).record(10L);
 
         assertThat(deadline).contains(NOTICED.plus(Reservation.PAYMENT_WINDOW));
         assertThat(booking.getPaymentDeadline()).isEqualTo(NOTICED.plus(Reservation.PAYMENT_WINDOW));
-        assertThat(service().record(10L, NOTICED.plusSeconds(600))).isEqualTo(deadline);
+        assertThat(serviceAt(NOTICED.plusSeconds(3_600)).record(10L)).isEqualTo(deadline);
     }
 
     @Test
@@ -44,21 +43,19 @@ class ReservationPaymentNoticeServiceTest {
         booking.changeStatusByAdmin(ReservationStatus.CANCELED, NOTICED);
         given(reservationRepository.findForUpdate(10L)).willReturn(Optional.of(booking));
 
-        assertThat(service().record(10L, NOTICED)).isEmpty();
+        assertThat(serviceAt(NOTICED).record(10L)).isEmpty();
         assertThat(booking.getPaymentDeadline()).isNull();
     }
 
     @Test
-    void 없는_예약이면_NOT_FOUND() {
+    void 없는_예약은_호출자_트랜잭션을_깨지_않도록_예외_대신_empty를_돌려준다() {
         given(reservationRepository.findForUpdate(10L)).willReturn(Optional.empty());
 
-        assertThatThrownBy(() -> service().record(10L, NOTICED))
-                .isInstanceOf(BusinessException.class)
-                .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.NOT_FOUND);
+        assertThat(serviceAt(NOTICED).record(10L)).isEmpty();
     }
 
-    private ReservationPaymentNoticeService service() {
-        return new ReservationPaymentNoticeService(reservationRepository);
+    private ReservationPaymentNoticeService serviceAt(Instant now) {
+        return new ReservationPaymentNoticeService(reservationRepository, Clock.fixed(now, ZoneId.of("Asia/Tokyo")));
     }
 
     private static Reservation awaitingPayment() {

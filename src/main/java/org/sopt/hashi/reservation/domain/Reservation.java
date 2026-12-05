@@ -336,11 +336,6 @@ public class Reservation extends BaseTimeEntity {
         return Optional.of(paymentDeadline);
     }
 
-    /** 결제 안내 시각 — 입금 기한에서 거꾸로 구한다. 안내가 아직 성공하지 않았으면 null. */
-    public Instant paymentNoticedAt() {
-        return paymentDeadline == null ? null : paymentDeadline.minus(PAYMENT_WINDOW);
-    }
-
     private void requireTransition(boolean allowed) {
         if (!allowed) {
             throw new BusinessException(ReservationErrorCode.INVALID_PAYMENT_TRANSITION);

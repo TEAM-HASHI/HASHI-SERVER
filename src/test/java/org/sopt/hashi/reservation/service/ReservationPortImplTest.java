@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.BDDMockito.given;
 
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
@@ -87,6 +88,14 @@ class ReservationPortImplTest {
         assertThatThrownBy(() -> reservationPort.getReviewInfoByIdAndUserId(100L, 7L))
                 .isInstanceOfSatisfying(BusinessException.class, exception ->
                         assertThat(exception.getErrorCode()).isEqualTo(ReservationErrorCode.NOT_FOUND));
+    }
+
+    @Test
+    void 입금_안내_기록은_입금_안내_서비스에_그대로_위임한다() {
+        Instant deadline = Instant.parse("2026-12-06T01:05:00Z");
+        given(paymentNoticeService.record(100L)).willReturn(Optional.of(deadline));
+
+        assertThat(reservationPort.recordPaymentNotice(100L)).contains(deadline);
     }
 
     private Reservation standardReservation(Long userId) {

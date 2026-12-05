@@ -74,7 +74,6 @@ class ReservationPaymentWindowTest {
 
         assertThat(booking.getPaymentWaitStartedAt()).isEqualTo(START);
         assertThat(booking.getPaymentDeadline()).isNull();
-        assertThat(booking.paymentNoticedAt()).isNull();
         assertThat(ReservationDetailResponse.of(booking, null, null, null, null).paymentDeadline()).isNull();
     }
 
@@ -88,7 +87,6 @@ class ReservationPaymentWindowTest {
         assertThat(booking.recordPaymentNotice(NOTICED.plusSeconds(3_600))).contains(DEADLINE);
         assertThat(booking.recordPaymentNotice(DEADLINE.plusSeconds(1))).contains(DEADLINE);
         assertThat(booking.getPaymentDeadline()).isEqualTo(DEADLINE);
-        assertThat(booking.paymentNoticedAt()).isEqualTo(NOTICED);
         assertThat(booking.getPaymentWaitStartedAt()).isEqualTo(START);
     }
 
@@ -99,6 +97,10 @@ class ReservationPaymentWindowTest {
 
         assertThat(booking.recordPaymentNotice(START.minusSeconds(5)))
                 .contains(START.plusSeconds(86_400));
+
+        Reservation same = standard(2000);
+        same.changeStatusByAdmin(AWAITING_PAYMENT, START);
+        assertThat(same.recordPaymentNotice(START)).contains(START.plusSeconds(86_400));
 
         Reservation precise = standard(2000);
         precise.changeStatusByAdmin(AWAITING_PAYMENT, START);

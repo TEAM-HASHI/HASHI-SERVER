@@ -1,21 +1,28 @@
-package org.sopt.hashi.reservation.domain;
+package org.sopt.hashi.reservation.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.util.Optional;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
+import org.sopt.hashi.config.TimeConfig;
 import org.sopt.hashi.reservation.ReservationStatus;
+import org.sopt.hashi.reservation.domain.Reservation;
+import org.sopt.hashi.reservation.domain.ReservationRepository;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.context.annotation.Import;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.TestPropertySource;
+import org.springframework.transaction.IllegalTransactionStateException;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -26,6 +33,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 /** 입금 안내 성공 시각으로 정하는 입금 기한이 동시 요청과 롤백에서도 한 값으로 남는지 실제 MySQL 잠금으로 확인한다. */
 @Testcontainers
 @DataJpaTest
+@Import({ReservationPaymentNoticeService.class, TimeConfig.class})
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @TestPropertySource(properties = "spring.jpa.hibernate.ddl-auto=validate")
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -40,6 +48,7 @@ class ReservationPaymentNoticeMySqlTest {
 
     @Autowired ReservationRepository reservations;
     @Autowired TransactionTemplate transactions;
+    @Autowired ReservationPaymentNoticeService paymentNotices;
 
     @Test
     void 입금_대기로_저장해도_안내_전에는_기한이_비어_있다() {
@@ -108,6 +117,21 @@ class ReservationPaymentNoticeMySqlTest {
                 reservations.findForUpdate(id).orElseThrow().recordPaymentNotice(retried).orElseThrow());
         assertThat(deadline).isEqualTo(retried.plusSeconds(86_400));
         assertThat(reservations.findById(id).orElseThrow().getPaymentDeadline()).isEqualTo(deadline);
+    }
+
+    @Test
+    void 입금_안내_서비스는_호출자_트랜잭션_밖에서_부르면_거부하고_안에서는_기한을_정한다() {
+        Long id = awaitingPayment();
+
+        assertThatThrownBy(() -> paymentNotices.record(id)).isInstanceOf(IllegalTransactionStateException.class);
+        assertThat(reservations.findById(id).orElseThrow().getPaymentDeadline()).isNull();
+
+        Instant deadline = transactions.execute(tx -> paymentNotices.record(id).orElseThrow());
+        assertThat(reservations.findById(id).orElseThrow().getPaymentDeadline()).isEqualTo(deadline);
+        Optional<Instant> again = transactions.execute(tx -> paymentNotices.record(id));
+        assertThat(again).contains(deadline);
+        Optional<Instant> missing = transactions.execute(tx -> paymentNotices.record(-1L));
+        assertThat(missing).isEmpty();
     }
 
     private Long awaitingPayment() {

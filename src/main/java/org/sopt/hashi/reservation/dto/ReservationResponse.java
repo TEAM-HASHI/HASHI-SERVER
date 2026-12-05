@@ -29,7 +29,7 @@ public record ReservationResponse(
         ReservationStatus reservationStatus,
         Long confirmDDay,
         Instant paymentWaitStartedAt,
-        @Schema(description = "최초 입금 대기 전환 후 24시간이 되는 고객 안내 시각. 경과 후에도 입금 확인이 가능합니다.")
+        @Schema(description = "입금 기한. 입금 안내 앱 알림이 처음 알림함에 저장된 시각부터 24시간입니다. 입금 대기 중이어도 안내가 아직 성공하지 않았으면 null입니다. 경과 후에도 입금 확인이 가능합니다.", nullable = true)
         Instant paymentDeadline) {
 
     /** 엔티티 + 유형별로 해석된 식당명·대표이미지·주소로 응답을 만든다. */
