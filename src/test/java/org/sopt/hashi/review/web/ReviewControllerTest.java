@@ -63,7 +63,9 @@ class ReviewControllerTest {
                         List.of(new ReviewImageResponse(501L, 0, null,
                                 "https://cdn.example.com/reviews/10/1.jpg")),
                         1,
-                        LocalDateTime.of(2026, 7, 9, 12, 0)
+                        LocalDateTime.of(2026, 7, 9, 12, 0),
+                        false,
+                        true
                 )),
                 null,
                 false
@@ -83,6 +85,8 @@ class ReviewControllerTest {
                 .andExpect(jsonPath("$.data.content[0].reviewerProfileImageUrl")
                         .value("https://cdn.example.com/users/1/profile.jpg"))
                 .andExpect(jsonPath("$.data.content[0].writerNickname").doesNotExist())
+                .andExpect(jsonPath("$.data.content[0].mine").value(false))
+                .andExpect(jsonPath("$.data.content[0].reported").value(true))
                 .andExpect(jsonPath("$.data.content[0].previewImages[0].reviewImageId").value(501))
                 .andExpect(jsonPath("$.data.content[0].previewImages[0].displayOrder").value(0))
                 .andExpect(jsonPath("$.data.content[0].previewImages[0].legacyUrl")

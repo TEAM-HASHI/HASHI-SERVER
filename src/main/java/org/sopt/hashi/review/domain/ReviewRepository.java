@@ -21,6 +21,8 @@ public interface ReviewRepository extends JpaRepository<Review, Long> {
 
     Optional<Review> findByIdAndUserIdAndDeletedFalse(Long reviewId, Long userId);
 
+    Optional<Review> findByIdAndDeletedFalse(Long reviewId);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("""
             select r
