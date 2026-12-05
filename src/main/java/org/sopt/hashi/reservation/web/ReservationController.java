@@ -8,6 +8,7 @@ import org.sopt.hashi.reservation.dto.CreateAnywhereReservationRequest;
 import org.sopt.hashi.reservation.dto.CreateReservationRequest;
 import org.sopt.hashi.reservation.dto.ReservationDetailResponse;
 import org.sopt.hashi.reservation.dto.RebookReservationRequest;
+import org.sopt.hashi.reservation.dto.RebookStartResponse;
 import org.sopt.hashi.reservation.dto.ReservationAlternativesResponse;
 import org.sopt.hashi.reservation.dto.ReservationListResponse;
 import org.sopt.hashi.reservation.dto.ReservationResponse;
@@ -64,7 +65,10 @@ public class ReservationController {
                 reservationService.createAnywhere(request));
     }
 
-    /** 실패한 내 예약 정보와 관리자가 확인한 시간·식당 목록을 조회한다. */
+    /**
+     * 실패한 내 예약의 대안 화면 정보 — 실패 정보, 대안 식당(0~3곳), 거절된 일시, 만료 여부. 실패 처리 후 24시간이 지나면
+     * {@code expired=true}와 빈 대안 식당을 준다. 열람만으로는 재요청 작성 시작으로 보지 않는다.
+     */
     @ApiException(value = CommonErrorCode.class, codes = {"UNAUTHORIZED"})
     @ApiException(value = ReservationErrorCode.class, codes = {"NOT_FOUND", "INVALID_PAYMENT_TRANSITION"})
     @GetMapping("/{reservationId}/alternatives")
@@ -72,12 +76,29 @@ public class ReservationController {
         return SuccessResponse.of(CommonSuccessCode.OK, reservationService.getMyAlternatives(reservationId));
     }
 
-    /** 선택한 대안 시간과 포인트로 새 예약을 접수한다. 같은 조건을 재전송하면 이미 만든 예약을 반환한다. */
+    /**
+     * `다른 시간으로 예약하기` — 같은 식당 재요청 작성을 시작한다. 유효기간 안이면 서버가 시작 시각을 기록하고, 이후 만료돼도
+     * 이 실패 예약의 재요청을 제출할 수 있다. 같은 예약으로 다시 호출하면 처음 기록을 돌려준다.
+     */
+    @ApiException(value = CommonErrorCode.class, codes = {"UNAUTHORIZED"})
+    @ApiException(value = ReservationErrorCode.class,
+            codes = {"NOT_FOUND", "RESERVER_NOT_FOUND", "INVALID_PAYMENT_TRANSITION", "ALTERNATIVES_EXPIRED",
+                    "RESTAURANT_NOT_FOUND"})
+    @PostMapping("/{reservationId}/rebook/start")
+    public SuccessResponse<RebookStartResponse> startRebook(@PathVariable Long reservationId) {
+        return SuccessResponse.of(CommonSuccessCode.OK, reservationService.startRebook(reservationId));
+    }
+
+    /**
+     * 같은 식당에 새 예약을 요청한다. 유효기간 안이거나 그 안에 작성을 시작했어야 하며, 같은 흐름에서 거절된 날짜·시간은
+     * 받지 않는다. 같은 내용을 재전송하면 이미 만든 예약을 반환한다. 새 예약이 다시 실패하면 그 예약으로 다시 요청한다.
+     */
     @ApiException(value = ReservationErrorCode.class,
             codes = {"NOT_FOUND", "RESERVER_NOT_FOUND", "RESTAURANT_NOT_FOUND", "INVALID_ALTERNATIVES",
-                    "INVALID_PAYMENT_TRANSITION", "REBOOKING_CONFLICT"})
+                    "INVALID_PAYMENT_TRANSITION", "REBOOKING_CONFLICT", "ALTERNATIVES_EXPIRED", "REJECTED_TIME",
+                    "USED_POINT_EXCEEDS_FEE", "AMOUNT_MISMATCH"})
     @ApiException(value = CommonErrorCode.class, codes = {"UNAUTHORIZED", "INVALID_INPUT"})
-    @ApiResponse(responseCode = "400", description = "요청 형식, 선택한 대안 시간 또는 보유 포인트가 유효하지 않습니다. 잔액 부족 시 POINT-001을 반환합니다.")
+    @ApiResponse(responseCode = "400", description = "요청 형식, 방문 일시 또는 보유 포인트가 유효하지 않습니다. 잔액 부족 시 POINT-001을 반환합니다.")
     @PostMapping("/{reservationId}/rebook")
     public SuccessResponse<ReservationResponse> rebook(@PathVariable Long reservationId,
             @Valid @RequestBody RebookReservationRequest request) {

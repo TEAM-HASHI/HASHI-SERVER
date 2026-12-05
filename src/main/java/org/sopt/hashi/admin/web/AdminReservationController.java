@@ -48,7 +48,7 @@ public class AdminReservationController {
                 adminReservationService.changeStatus(reservationId, request.status()));
     }
 
-    /** 자리를 확보하지 못한 예약을 실패 처리하고 확인된 대안 목록을 교체한다. */
+    /** 자리를 확보하지 못한 예약을 실패 처리하고 확인된 대안 식당(0~3곳)을 교체한다. 대안 시간 등록은 중단됐다. */
     @ApiException(value = CommonErrorCode.class, codes = {"INVALID_INPUT", "UNAUTHORIZED", "FORBIDDEN"})
     @ApiResponse(responseCode = "400", description = "입력값이 유효하지 않거나 등록할 수 없는 대안입니다")
     @ApiResponse(responseCode = "404", description = "예약 또는 복원할 포인트 사용 내역을 찾을 수 없습니다")

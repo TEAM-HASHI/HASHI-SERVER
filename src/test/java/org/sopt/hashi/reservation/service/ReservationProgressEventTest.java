@@ -31,6 +31,7 @@ import org.sopt.hashi.reservation.ReservationProgressEvent;
 import org.sopt.hashi.reservation.ReservationProgressEvent.Step;
 import org.sopt.hashi.reservation.ReservationStatus;
 import org.sopt.hashi.reservation.domain.Reservation;
+import org.sopt.hashi.reservation.domain.ReservationRebookEntryRepository;
 import org.sopt.hashi.reservation.domain.ReservationRepository;
 import org.sopt.hashi.reservation.dto.CreateAnywhereReservationRequest;
 import org.sopt.hashi.reservation.dto.CreateReservationRequest;
@@ -53,6 +54,8 @@ class ReservationProgressEventTest {
 
     @Mock
     private ReservationRepository reservationRepository;
+    @Mock
+    private ReservationRebookEntryRepository rebookEntryRepository;
     @Mock
     private RestaurantPort restaurantPort;
     @Mock
@@ -86,11 +89,11 @@ class ReservationProgressEventTest {
     }
 
     @Test
-    void 실패한_예약의_대안_시간으로_다시_요청하면_재요청_단계를_발행한다() {
+    void 실패한_예약과_같은_식당에_다시_요청하면_재요청_단계를_발행한다() {
         Reservation original = anywhere(0L);
         ReflectionTestUtils.setField(original, "reservationStatus", ReservationStatus.FAILED);
+        ReflectionTestUtils.setField(original, "failedAt", NOW.minusSeconds(60));
         LocalDateTime newTime = VISIT_AT.plusMinutes(30);
-        original.replaceAlternatives(List.of(newTime), List.of(), LocalDateTime.of(2026, 12, 3, 14, 0));
         given(currentUserProvider.currentUserId()).willReturn(USER_ID);
         given(userPort.lockActiveUser(USER_ID)).willReturn(true);
         given(reservationRepository.findOwnedForUpdate(RESERVATION_ID, USER_ID)).willReturn(Optional.of(original));
@@ -264,7 +267,9 @@ class ReservationProgressEventTest {
         booking.linkAlternativeSource(55L);
         stubAdminTarget(booking);
 
-        serviceAt(NOW).setAlternativesByAdmin(RESERVATION_ID, List.of(VISIT_AT.plusHours(1)), List.of());
+        given(restaurantPort.countActiveByIds(List.of(9L))).willReturn(1L);
+
+        serviceAt(NOW).setAlternativesByAdmin(RESERVATION_ID, List.of(9L));
 
         assertThat(progressEvents()).containsExactly(event(Step.FAILED, null, 0L));
     }
@@ -273,10 +278,10 @@ class ReservationProgressEventTest {
     void 대안을_등록하며_실패_처리하면_실패_단계를_한_번만_발행한다() {
         stubAdminTarget(anywhere(0L));
         ReservationService service = serviceAt(NOW);
-        LocalDateTime alternative = VISIT_AT.plusHours(1);
+        given(restaurantPort.countActiveByIds(List.of(9L))).willReturn(1L);
 
-        service.setAlternativesByAdmin(RESERVATION_ID, List.of(alternative), List.of());
-        service.setAlternativesByAdmin(RESERVATION_ID, List.of(), List.of());
+        service.setAlternativesByAdmin(RESERVATION_ID, List.of(9L));
+        service.setAlternativesByAdmin(RESERVATION_ID, List.of());
 
         assertThat(progressEvents()).containsExactly(event(Step.FAILED, null, 0L));
     }
@@ -319,7 +324,8 @@ class ReservationProgressEventTest {
     }
 
     private ReservationService serviceAt(Instant now) {
-        return new ReservationService(reservationRepository, restaurantPort, mediaPort, pointPort, userPort,
+        return new ReservationService(reservationRepository, rebookEntryRepository, restaurantPort, mediaPort,
+                pointPort, userPort,
                 currentUserProvider, currentActorProvider, eventPublisher, Clock.fixed(now, ZoneOffset.UTC));
     }
 

@@ -15,8 +15,8 @@ import org.springframework.data.domain.Page;
  */
 public interface ReservationPort {
 
-    ReservationAlternativesInfo setAlternativesByAdmin(Long reservationId, List<LocalDateTime> times,
-                                                        List<Long> restaurantIds);
+    /** 예약을 실패 처리하고 대안 식당(0~3곳, 등록 순서)을 교체한다. 대안 식당이 없어도 같은 식당 재요청은 가능하다. */
+    ReservationAlternativesInfo setAlternativesByAdmin(Long reservationId, List<Long> restaurantIds);
 
     ReservationAlternativesInfo getAlternativesByAdmin(Long reservationId);
 

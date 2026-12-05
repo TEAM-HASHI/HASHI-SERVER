@@ -173,7 +173,7 @@ class ReservationPaymentWindowMySqlTest {
         Reservation booking = Reservation.anywhere(userId, "예약자", "식당", "도쿄",
                 LocalDateTime.of(2047, 6, 1, 18, 0), 2, 0, 0, null, 0, Reservation.BASE_FEE);
         booking.changeStatusByAdmin(ReservationStatus.FAILED, Instant.parse("2047-05-01T00:00:00Z"));
-        booking.replaceAlternatives(List.of(), restaurantIds, LocalDateTime.of(2047, 5, 1, 0, 0));
+        booking.replaceAlternatives(restaurantIds);
         Long id = reservations.saveAndFlush(booking).getId();
         jdbc.update("update reservation set updated_at = ? where id = ?", failedAt, id);
         return id;
