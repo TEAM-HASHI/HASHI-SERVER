@@ -45,8 +45,15 @@ import org.sopt.hashi.notification.internal.push.PushDeliveryException;
 import org.sopt.hashi.notification.internal.push.PushMessage;
 import org.sopt.hashi.notification.internal.push.PushResult;
 import org.sopt.hashi.notification.internal.push.PushSender;
+import org.sopt.hashi.notification.internal.reminder.NotificationReminderScheduler;
 import org.sopt.hashi.notification.internal.retention.NotificationRetentionScheduler;
 import org.sopt.hashi.shared.error.BusinessException;
+import org.sopt.hashi.reservation.ReservationPort;
+import org.sopt.hashi.reservation.ReservationProgressEvent;
+import org.sopt.hashi.reservation.ReservationProgressEvent.Step;
+import org.sopt.hashi.reservation.ReservationReminderInfo;
+import org.sopt.hashi.review.ReviewPort;
+import org.sopt.hashi.review.ReviewRewardedEvent;
 import org.sopt.hashi.user.UserPort;
 import org.sopt.hashi.user.UserWithdrawnEvent;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -107,6 +114,9 @@ class NotificationModuleTest {
     private NotificationRetentionScheduler retentionScheduler;
 
     @Autowired
+    private NotificationReminderScheduler reminderScheduler;
+
+    @Autowired
     private PlatformTransactionManager transactionManager;
 
     @Autowired
@@ -123,6 +133,13 @@ class NotificationModuleTest {
 
     @MockitoBean
     private UserPort userPort;
+
+    // 예정된 안내 스케줄러가 요구한다 — 대상 예약 조회는 테스트가 정한다
+    @MockitoBean
+    private ReservationPort reservationPort;
+
+    @MockitoBean
+    private ReviewPort reviewPort;
 
     // 공유 모듈 auth의 토큰 저장소가 요구한다 — 이 테스트는 Redis를 쓰지 않는다
     @MockitoBean
@@ -569,6 +586,84 @@ class NotificationModuleTest {
                         .toList());
         assertThat(contents).allSatisfy(content ->
                 assertThat(notificationService.send(USER_ID, content)).isFalse());
+    }
+
+    @Test
+    void 예약_진행_이벤트를_받아_예약자에게_알림을_만들고_같은_이벤트를_다시_받아도_한_건이다(Scenario scenario) {
+        Instant deadline = Instant.parse("2026-12-03T05:00:00Z");
+        ReservationProgressEvent event = new ReservationProgressEvent(12L, USER_ID, Step.PAYMENT_REQUESTED,
+                "하시 스시", LocalDateTime.of(2026, 12, 20, 19, 0), deadline, 0L);
+
+        scenario.publish(event)
+                .andWaitForStateChange(() -> notificationRepository.count(), count -> count == 1)
+                .andVerify(count -> assertThat(count).isEqualTo(1));
+        scenario.publish(event)
+                .andWaitForStateChange(this::incompletePublicationCount, count -> count == 0)
+                .andVerify(count -> assertThat(count).isZero());
+
+        assertThat(notificationService.getNotifications(null, null).notifications())
+                .extracting(NotificationResponse::type, NotificationResponse::title, NotificationResponse::body,
+                        NotificationResponse::targetId)
+                .containsExactly(tuple(NotificationType.PAYMENT_REQUESTED, "예약이 가능해요. 수수료를 입금해 주세요",
+                        "[하시 스시] 12월 3일 오후 2시까지 입금해 주세요.", 12L));
+    }
+
+    @Test
+    void 포인트를_되돌린_취소_이벤트는_취소_알림과_포인트_반환_알림을_함께_만든다(Scenario scenario) {
+        scenario.publish(new ReservationProgressEvent(12L, USER_ID, Step.CANCELED_BY_USER, "하시 스시",
+                        LocalDateTime.of(2026, 12, 20, 19, 0), null, 4_000L))
+                .andWaitForStateChange(() -> notificationRepository.count(), count -> count == 2)
+                .andVerify(count -> assertThat(count).isEqualTo(2));
+
+        assertThat(notificationService.getNotifications(null, null).notifications())
+                .extracting(NotificationResponse::type, NotificationResponse::title, NotificationResponse::body)
+                .containsExactly(
+                        tuple(NotificationType.REFUND_COMPLETED, "사용한 포인트가 반환됐어요",
+                                "예약에 사용한 4,000P를 돌려드렸어요."),
+                        tuple(NotificationType.RESERVATION_CANCELED_BY_USER, "요청하신 예약이 취소되었어요",
+                                "취소 내역은 내 예약에서 확인할 수 있어요."));
+    }
+
+    @Test
+    void 리뷰_보상_지급_이벤트를_받아_포인트_지급_알림을_만든다(Scenario scenario) {
+        scenario.publish(new ReviewRewardedEvent(USER_ID, 5L, 12L, 500L))
+                .andWaitForStateChange(() -> notificationRepository.count(), count -> count == 1)
+                .andVerify(count -> assertThat(count).isEqualTo(1));
+
+        assertThat(notificationRepository.findByUserIdAndDedupKey(USER_ID, "POINT_REWARDED:5"))
+                .hasValueSatisfying(notification -> {
+                    assertThat(notification.getTitle()).isEqualTo("포인트 지급이 완료되었어요");
+                    assertThat(notification.getTargetId()).isNull();
+                });
+    }
+
+    @Test
+    void 탈퇴한_예약자의_예약_진행_이벤트는_알림_없이_끝난다(Scenario scenario) {
+        given(userPort.lockActiveUser(USER_ID)).willReturn(false);
+
+        scenario.publish(new ReservationProgressEvent(12L, USER_ID, Step.REQUESTED, "하시 스시",
+                        LocalDateTime.of(2026, 12, 20, 19, 0), null, 0L))
+                .andWaitForStateChange(this::incompletePublicationCount, count -> count == 0)
+                .andVerify(count -> assertThat(count).isZero());
+
+        assertThat(notificationRepository.count()).isZero();
+    }
+
+    @Test
+    void 예정된_안내는_대상_예약의_예약자에게_알림을_만들고_다시_실행해도_한_건이다() {
+        ReservationReminderInfo reservation = new ReservationReminderInfo(12L, USER_ID, "하시 스시",
+                LocalDateTime.of(2026, 12, 20, 19, 0), null);
+        given(reservationPort.findConfirmedByVisit(any(), any())).willReturn(List.of(reservation));
+        given(reservationPort.findVisitedStandardByVisit(any(), any())).willReturn(List.of(reservation));
+
+        reminderScheduler.sendVisitReminders();
+        reminderScheduler.sendVisitReminders();
+        reminderScheduler.sendReviewRequests();
+
+        assertThat(notificationService.getNotifications(null, null).notifications())
+                .extracting(NotificationResponse::type, NotificationResponse::targetId)
+                .containsExactly(tuple(NotificationType.REVIEW_REQUESTED, 12L),
+                        tuple(NotificationType.VISIT_REMINDER, 12L));
     }
 
     private boolean send(NotificationType type, String title, String dedupKey, Long targetId) {
