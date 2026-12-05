@@ -96,6 +96,9 @@ public class RestaurantService {
 
     private static final int DEFAULT_PAGE_SIZE = 10;
     private static final int MAX_PAGE_SIZE = 50;
+    // 목록 카드는 등록 순서대로 최대 5장을 내려주고, 처음 3장 노출은 화면이 처리한다
+    private static final int LIST_CARD_IMAGE_LIMIT = 5;
+    private static final int MAP_CARD_IMAGE_LIMIT = 3;
     private static final int DEFAULT_SEARCH_SIZE = 10;
     private static final int MAX_SEARCH_SIZE = 50;
     private static final String SUGGESTION_TYPE_RESTAURANT = "restaurant";
@@ -154,7 +157,8 @@ public class RestaurantService {
         boolean hasNext;
         String nextCursor;
         if (search.isEmpty()) {
-            RestaurantCursor decodedCursor = RestaurantCursorCodec.decode(cursor, sort);
+            RestaurantCursor decodedCursor = RestaurantCursorCodec.decode(
+                    cursor, sort, this::findCursorReviewCount);
             Specification<Restaurant> specification = RestaurantSpecifications.notDeleted()
                     .and(RestaurantSpecifications.cursorAfter(decodedCursor))
                     .and(RestaurantSpecifications.genreEquals(genre))
@@ -180,7 +184,7 @@ public class RestaurantService {
                 businessDate.getDayOfWeek()
         );
         MediaProjection mediaProjection = loadRestaurantProjection(
-                pageContent, MediaImageRole.RESTAURANT_CARD, 3);
+                pageContent, MediaImageRole.RESTAURANT_CARD, LIST_CARD_IMAGE_LIMIT);
 
         return new RestaurantListResponse(
                 pageContent.stream()
@@ -188,7 +192,8 @@ public class RestaurantService {
                                 restaurant,
                                 businessDate,
                                 businessHours.get(restaurant.getId()),
-                                mediaProjection
+                                mediaProjection,
+                                LIST_CARD_IMAGE_LIMIT
                         ))
                         .toList(),
                 nextCursor,
@@ -207,10 +212,11 @@ public class RestaurantService {
         var byId = restaurants.stream().collect(Collectors.toMap(Restaurant::getId, Function.identity()));
         LocalDate businessDate = LocalDate.now(japanClock);
         var hours = findBusinessHours(restaurants, businessDate.getDayOfWeek());
-        var media = loadRestaurantProjection(restaurants, MediaImageRole.RESTAURANT_CARD, 3);
+        var media = loadRestaurantProjection(restaurants, MediaImageRole.RESTAURANT_CARD, MAP_CARD_IMAGE_LIMIT);
         return candidates.stream().map(candidate -> {
             Restaurant restaurant = byId.get(candidate.restaurantId());
-            return MapCardResponse.from(toSummaryResponse(restaurant, businessDate, hours.get(restaurant.getId()), media),
+            return MapCardResponse.from(toSummaryResponse(
+                    restaurant, businessDate, hours.get(restaurant.getId()), media, MAP_CARD_IMAGE_LIMIT),
                     candidate, restaurant.getPlaceType().value(), new PriceRangeResponse(
                             restaurant.getPriceCurrency().value(), toWholeAmount(restaurant.getMinPrice()),
                             toWholeAmount(restaurant.getMaxPrice())), mapInfos.get(restaurant.getId()).location());
@@ -567,6 +573,11 @@ public class RestaurantService {
                 .orElseThrow(() -> new BusinessException(RestaurantErrorCode.UNSUPPORTED_GENRE));
     }
 
+    // 리뷰 수가 없던 이전 별점순 커서는 기준 식당의 현재 리뷰 수로 위치를 복원한다(삭제 여부와 무관)
+    private Optional<Long> findCursorReviewCount(Long restaurantId) {
+        return restaurantRepository.findById(restaurantId).map(Restaurant::getReviewCount);
+    }
+
     private RestaurantSort parseSort(String value) {
         if (value == null || value.isBlank()) {
             return RestaurantSort.BASIC;
@@ -622,7 +633,10 @@ public class RestaurantService {
                     Sort.Order.desc("reviewCount"),
                     Sort.Order.desc("rating"),
                     Sort.Order.desc("id"));
-            case RATING -> Sort.by(Sort.Order.desc("rating"), Sort.Order.desc("id"));
+            case RATING -> Sort.by(
+                    Sort.Order.desc("rating"),
+                    Sort.Order.desc("reviewCount"),
+                    Sort.Order.desc("id"));
         };
     }
 
@@ -648,9 +662,10 @@ public class RestaurantService {
             Restaurant restaurant,
             LocalDate businessDate,
             RestaurantBusinessHour businessHour,
-            MediaProjection mediaProjection
+            MediaProjection mediaProjection,
+            int imageLimit
     ) {
-        List<RestaurantImage> orderedImages = orderedImages(restaurant, 3);
+        List<RestaurantImage> orderedImages = orderedImages(restaurant, imageLimit);
         ProjectedImage thumbnail = orderedImages.isEmpty()
                 ? ProjectedImage.empty()
                 : projectImage(

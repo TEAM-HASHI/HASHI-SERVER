@@ -57,7 +57,9 @@ public class RestaurantController {
             keyword 생략·공백은 기존 전체 목록 조회입니다. 초기 검색 화면에서는 클라이언트가 검색 요청을 생략합니다.
             검색 basic: 일치 단어 수 → 식당명 일치 수 → 메뉴명 일치 수 → 해시태그 일치 수 → ID 내림차순.
             popular: 리뷰 수 → 별점 → ID 내림차순. 검색 rating: 별점 → 리뷰 수 → ID 내림차순.
-            keyword 없는 기존 목록의 basic(ID), rating(별점·ID) 순서는 유지합니다.
+            keyword 없는 목록 basic: ID 내림차순. rating: 별점 → 리뷰 수 → ID 내림차순.
+            카드 이미지(imageUrls, cardImages)는 식당이 등록한 표시 순서대로 최대 5장입니다.
+            리뷰 수 기준 추가 전에 받은 별점순 nextCursor도 그대로 보내면 이어서 조회합니다.
             기본 10개, 최대 50개입니다. hasNext=true일 때 nextCursor를 그대로 보내세요.
             검색어·장르·유형·정렬 변경 시 cursor를 빼고 첫 페이지부터 요청하세요. 조건이 다른 검색 커서는 400입니다.
             이전 버전의 검색 커서도 400이므로 배포 후 첫 페이지를 다시 조회하세요.
