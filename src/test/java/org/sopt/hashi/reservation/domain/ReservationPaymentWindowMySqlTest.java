@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
@@ -15,6 +16,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.TestPropertySource;
@@ -104,6 +106,93 @@ class ReservationPaymentWindowMySqlTest {
         Reservation confirmed = reservations.findById(id).orElseThrow();
         assertThat(confirmed.getPaymentStatus()).isEqualTo(PaymentStatus.PAID);
         assertThat(confirmed.getPaymentDeadline()).isEqualTo(start.plusSeconds(86_400));
+    }
+
+    @Test
+    void 입금_기한_범위_조회는_해당_상태의_예약만_시작_제외_끝_포함으로_찾는다() {
+        Instant start = Instant.parse("2045-03-01T00:00:00Z");
+        Instant deadline = start.plusSeconds(86_400);
+        Long waiting = reservations.saveAndFlush(awaitingPayment(start)).getId();
+        Reservation paid = awaitingPayment(start);
+        paid.changeStatusByAdmin(ReservationStatus.CONFIRMED, start.plusSeconds(60));
+        reservations.saveAndFlush(paid);
+
+        assertThat(reservations.findByStatusAndPaymentDeadline(
+                ReservationStatus.AWAITING_PAYMENT, deadline.minusSeconds(1), deadline))
+                .extracting(Reservation::getId).containsExactly(waiting);
+        assertThat(reservations.findByStatusAndPaymentDeadline(
+                ReservationStatus.AWAITING_PAYMENT, deadline, deadline.plusSeconds(60))).isEmpty();
+        assertThat(reservations.findByStatusAndPaymentDeadline(
+                ReservationStatus.AWAITING_PAYMENT, deadline.minusSeconds(60), deadline.minusSeconds(1))).isEmpty();
+    }
+
+    @Test
+    void 방문_일시_범위_조회는_해당_상태의_예약만_시작_포함_끝_제외로_찾는다() {
+        LocalDateTime day = LocalDateTime.of(2046, 4, 10, 0, 0);
+        Long atStart = reservations.saveAndFlush(confirmed(day)).getId();
+        Long lastMinute = reservations.saveAndFlush(confirmed(day.plusDays(1).minusMinutes(1))).getId();
+        reservations.saveAndFlush(confirmed(day.plusDays(1)));
+        reservations.saveAndFlush(Reservation.anywhere(1L, "예약자", "식당", "도쿄",
+                day.plusHours(12), 2, 0, 0, null, 0, Reservation.BASE_FEE));
+
+        assertThat(reservations.findByStatusAndReservedAt(ReservationStatus.CONFIRMED, day, day.plusDays(1)))
+                .extracting(Reservation::getId).containsExactly(atStart, lastMinute);
+    }
+
+    @Test
+    void 대안_식당_출처_조회는_그_회원이_기간_안에_실패한_예약_중_그_식당을_제시한_최근_예약을_찾는다() {
+        LocalDateTime failedAt = LocalDateTime.of(2047, 5, 1, 12, 0);
+        Long newer = failedWithAlternatives(9_001L, List.of(77L), failedAt.plusHours(1));
+        Long older = failedWithAlternatives(9_001L, List.of(77L, 78L), failedAt);
+        failedWithAlternatives(9_002L, List.of(77L), failedAt.plusHours(2));
+
+        assertThat(reservations.findAlternativeSourceIds(9_001L, 77L, failedAt, PageRequest.of(0, 1)))
+                .containsExactly(newer);
+        assertThat(reservations.findAlternativeSourceIds(9_001L, 78L, failedAt, PageRequest.of(0, 1)))
+                .containsExactly(older);
+        assertThat(reservations.findAlternativeSourceIds(9_001L, 78L, failedAt.plusSeconds(1), PageRequest.of(0, 1)))
+                .isEmpty();
+        assertThat(reservations.findAlternativeSourceIds(9_001L, 79L, failedAt, PageRequest.of(0, 1)))
+                .isEmpty();
+    }
+
+    @Test
+    void 대안_식당_출처는_새_예약에_저장되고_다시_읽힌다() {
+        Long source = failedWithAlternatives(9_003L, List.of(77L), LocalDateTime.of(2047, 5, 2, 12, 0));
+        Reservation booking = Reservation.anywhere(9_003L, "예약자", "식당", "도쿄",
+                LocalDateTime.of(2047, 6, 2, 18, 0), 2, 0, 0, null, 0, Reservation.BASE_FEE);
+        booking.linkAlternativeSource(source);
+
+        Long id = reservations.saveAndFlush(booking).getId();
+
+        assertThat(reservations.findById(id).orElseThrow().getAlternativeSourceReservationId()).isEqualTo(source);
+    }
+
+    /** 실패 처리 시각은 수정 시각 컬럼으로 판정하므로 직접 맞춘다. */
+    private Long failedWithAlternatives(Long userId, List<Long> restaurantIds, LocalDateTime failedAt) {
+        Reservation booking = Reservation.anywhere(userId, "예약자", "식당", "도쿄",
+                LocalDateTime.of(2047, 6, 1, 18, 0), 2, 0, 0, null, 0, Reservation.BASE_FEE);
+        booking.changeStatusByAdmin(ReservationStatus.FAILED, Instant.parse("2047-05-01T00:00:00Z"));
+        booking.replaceAlternatives(restaurantIds);
+        Long id = reservations.saveAndFlush(booking).getId();
+        jdbc.update("update reservation set updated_at = ? where id = ?", failedAt, id);
+        return id;
+    }
+
+    private Reservation awaitingPayment(Instant start) {
+        Reservation booking = Reservation.anywhere(1L, "예약자", "식당", "도쿄",
+                LocalDateTime.of(2045, 4, 1, 18, 0), 2, 0, 0, null, 0, Reservation.BASE_FEE);
+        booking.changeStatusByAdmin(ReservationStatus.AWAITING_PAYMENT, start);
+        return booking;
+    }
+
+    private Reservation confirmed(LocalDateTime reservedAt) {
+        Instant start = Instant.parse("2046-03-01T00:00:00Z");
+        Reservation booking = Reservation.anywhere(1L, "예약자", "식당", "도쿄",
+                reservedAt, 2, 0, 0, null, 0, Reservation.BASE_FEE);
+        booking.changeStatusByAdmin(ReservationStatus.AWAITING_PAYMENT, start);
+        booking.changeStatusByAdmin(ReservationStatus.CONFIRMED, start.plusSeconds(60));
+        return booking;
     }
 
     private Callable<Instant> startPaymentWait(Long id, Instant now, CyclicBarrier start) {

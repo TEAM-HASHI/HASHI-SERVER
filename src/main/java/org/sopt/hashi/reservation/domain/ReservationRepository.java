@@ -1,6 +1,7 @@
 package org.sopt.hashi.reservation.domain;
 
 import jakarta.persistence.LockModeType;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
@@ -81,6 +82,39 @@ public interface ReservationRepository extends JpaRepository<Reservation, Long> 
 
     /** 내 예약 상태 필터 건수 — 목록 응답 totalCount용. */
     long countByUserIdAndReservationStatusIn(Long userId, Collection<ReservationStatus> statuses);
+
+    /** 해당 상태이고 입금 기한이 {@code after} 뒤, {@code until} 이전(포함)인 예약 — 입금 기한 임박 안내 대상. */
+    @Query("""
+            select r from Reservation r
+            where r.reservationStatus = :status and r.paymentDeadline > :after and r.paymentDeadline <= :until
+            order by r.id
+            """)
+    List<Reservation> findByStatusAndPaymentDeadline(@Param("status") ReservationStatus status,
+                                                     @Param("after") Instant after,
+                                                     @Param("until") Instant until);
+
+    /** 해당 상태이고 방문 일시가 {@code from} 이상 {@code to} 미만인 예약 — 방문 전날·리뷰 작성 안내 대상. */
+    @Query("""
+            select r from Reservation r
+            where r.reservationStatus = :status and r.reservedAt >= :from and r.reservedAt < :to
+            order by r.id
+            """)
+    List<Reservation> findByStatusAndReservedAt(@Param("status") ReservationStatus status,
+                                                @Param("from") LocalDateTime from,
+                                                @Param("to") LocalDateTime to);
+
+    /**
+     * 이 회원의 실패한 예약 중 {@code restaurantId}를 대안 식당으로 제시했고 {@code since} 이후에 실패 처리된 예약의 ID.
+     * 최근에 실패한 것부터 준다. 실패 처리 뒤에는 예약 행이 바뀌지 않아(대안 재등록은 컬렉션만 바꾼다) 수정 시각이 실패 시각이다.
+     */
+    @Query("""
+            select r.id from Reservation r
+            where r.userId = :userId and r.reservationStatus = org.sopt.hashi.reservation.ReservationStatus.FAILED
+              and :restaurantId member of r.alternativeRestaurantIds and r.updatedAt >= :since
+            order by r.updatedAt desc, r.id desc
+            """)
+    List<Long> findAlternativeSourceIds(@Param("userId") Long userId, @Param("restaurantId") Long restaurantId,
+                                        @Param("since") LocalDateTime since, Pageable pageable);
 
     /** 탈퇴 조건 — 아직 끝나지 않은(방문 완료·취소가 아닌) 예약이 있는지. */
     boolean existsByUserIdAndReservationStatusIn(Long userId, Collection<ReservationStatus> statuses);

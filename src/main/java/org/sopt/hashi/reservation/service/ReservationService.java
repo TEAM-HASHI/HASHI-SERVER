@@ -2,7 +2,9 @@ package org.sopt.hashi.reservation.service;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.time.Duration;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.Collection;
 import java.util.List;
@@ -23,7 +25,11 @@ import org.sopt.hashi.media.MediaPort;
 import org.sopt.hashi.point.PointPort;
 import org.sopt.hashi.point.PointSourceType;
 import org.sopt.hashi.reservation.AdminReservationInfo;
+import org.sopt.hashi.reservation.PaymentStatus;
 import org.sopt.hashi.reservation.ReservationAlternativesInfo;
+import org.sopt.hashi.reservation.ReservationProgressEvent;
+import org.sopt.hashi.reservation.ReservationProgressEvent.Step;
+import org.sopt.hashi.reservation.ReservationReminderInfo;
 import org.sopt.hashi.reservation.ReservationStatus;
 import org.sopt.hashi.reservation.ReservationType;
 import org.sopt.hashi.reservation.code.ReservationErrorCode;
@@ -72,6 +78,8 @@ public class ReservationService {
     private static final int MAX_PAGE_SIZE = 100;
     /** 등록 식당이 삭제돼 이름을 얻지 못할 때의 표시 대체값(§5-2 존재하는 것만 반환 → 호출 측 fallback). */
     private static final String UNKNOWN_RESTAURANT_NAME = "알 수 없는 식당";
+    /** 실패한 예약의 대안 안내가 유효한 기간 — 이 안에 대안 식당에 낸 예약만 그 실패 예약에 연결한다. */
+    static final Duration ALTERNATIVE_OFFER_VALIDITY = Duration.ofHours(24);
 
     /** 포인트 차감 원장의 사유 표기. */
     private static final String POINT_USE_REASON = "예약 결제 수수료";
@@ -118,11 +126,25 @@ public class ReservationService {
             throw new BusinessException(ReservationErrorCode.RESTAURANT_NOT_FOUND);
         }
         long usedPoint = defaultUsedPoint(request.usedPoint());
-        Reservation reservation = reservationRepository.save(Reservation.standard(
+        Reservation reservation = Reservation.standard(
                 userId, request.reserverName(), request.restaurantId(), request.reservedAt(),
                 request.adultCount(), request.teenCount(), request.childCount(), request.requestNote(),
-                usedPoint, request.amount()));
-        return completeCreation(userId, reservation);
+                usedPoint, request.amount());
+        findAlternativeSourceId(userId, request.restaurantId()).ifPresent(reservation::linkAlternativeSource);
+        return completeCreation(userId, reservationRepository.save(reservation));
+    }
+
+    /**
+     * 이 식당을 대안으로 제시한 예약자의 최근 실패 예약 — 대안 식당 예약은 일반 예약 화면으로 들어와 요청만으로는
+     * 구분되지 않아, 서버가 대안 제시 기록으로 찾는다. 대안 안내가 유효한 동안(실패 처리 뒤 24시간)만 연결한다.
+     *
+     * <p>수정 시각은 JPA Auditing이 JVM 기본 시간대로 기록하므로 기준 시각도 같은 시간대로 만든다.
+     */
+    private Optional<Long> findAlternativeSourceId(Long userId, Long restaurantId) {
+        LocalDateTime since = LocalDateTime.ofInstant(clock.instant(), ZoneId.systemDefault())
+                .minus(ALTERNATIVE_OFFER_VALIDITY);
+        return reservationRepository.findAlternativeSourceIds(userId, restaurantId, since, PageRequest.of(0, 1))
+                .stream().findFirst();
     }
 
     /** 미등록 식당(어디든) 예약을 생성한다. 식당 존재 검증 없이 저장하며, 사용 포인트는 같은 트랜잭션에서 차감한다. */
@@ -152,6 +174,8 @@ public class ReservationService {
                 response.adultCount(),
                 response.teenCount(),
                 response.childCount()));
+        Step step = reservation.getOriginalReservationId() == null ? Step.REQUESTED : Step.REREQUESTED;
+        publishProgress(reservation, step, response.restaurantName(), 0L);
         return response;
     }
 
@@ -190,22 +214,28 @@ public class ReservationService {
                 .orElseThrow(() -> new BusinessException(ReservationErrorCode.NOT_FOUND));
         boolean refundable = reservation.refundableOnCancel();   // 전이 전에 판정
         reservation.cancel();
-        restoreUsedPointIfRefundable(reservation, refundable);
+        long returnedPoint = restoreUsedPointIfRefundable(reservation, refundable);
         log.info("예약 취소. reservationId={}, refundable={}", reservationId, refundable);
-        return toResponse(reservation);
+        ReservationResponse response = toResponse(reservation);
+        publishProgress(reservation, Step.CANCELED_BY_USER, response.restaurantName(), returnedPoint);
+        return response;
     }
 
     /**
      * 취소로 인한 사용 포인트 복원 — 진행중 취소만 환불한다. 취소(복원)→어드민 되살림→재취소 흐름에서는
      * 이미 복원된 원장을 재복원하지 않는다(되살림 시 포인트 무처리 — 도메인 확정 규칙).
+     *
+     * @return 이번에 되돌린 포인트. 복원하지 않았으면 0
      */
-    private void restoreUsedPointIfRefundable(Reservation reservation, boolean refundable) {
+    private long restoreUsedPointIfRefundable(Reservation reservation, boolean refundable) {
         boolean restorable = refundable && reservation.usedPointExists()
                 && !pointPort.isRestored(PointSourceType.RESERVATION, reservation.getId());
         if (restorable) {
             // 복원 자체의 기록(금액·원장)은 point 모듈이 남긴다 — 여기서 중복 로깅하지 않는다
             pointPort.restore(reservation.getUserId(), PointSourceType.RESERVATION, reservation.getId());
+            return reservation.getUsedPoint();
         }
+        return 0L;
     }
 
     /** usedPoint는 선택 필드 — 미전송(null)이면 0(포인트 미사용). */
@@ -392,18 +422,66 @@ public class ReservationService {
         Reservation reservation = reservationRepository.findForUpdate(reservationId)
                 .orElseThrow(() -> new BusinessException(ReservationErrorCode.NOT_FOUND));
         ReservationStatus fromStatus = reservation.getReservationStatus();
-        applyAdminStatus(reservation, targetStatus);
+        PaymentStatus fromPaymentStatus = reservation.getPaymentStatus();
+        Instant now = clock.instant();
+        long returnedPoint = applyAdminStatus(reservation, targetStatus, now);
         // 관리자 조작 추적용 감사 기록.
         log.info("어드민 예약 상태 변경. adminId={}, reservationId={}, {} -> {}",
                 adminId, reservationId, fromStatus, targetStatus);
-        return toAdminInfo(reservation, findSummaryFor(reservation));
+        AdminReservationInfo info = toAdminInfo(reservation, findSummaryFor(reservation));
+        adminStep(fromStatus, fromPaymentStatus, reservation, now)
+                .ifPresent(step -> publishProgress(reservation, step, info.restaurantName(), returnedPoint));
+        return info;
     }
 
-    private void applyAdminStatus(Reservation reservation, ReservationStatus status) {
+    /** @return 이번에 되돌린 포인트. 복원하지 않았으면 0 */
+    private long applyAdminStatus(Reservation reservation, ReservationStatus status, Instant now) {
         boolean refundable = (status == ReservationStatus.CANCELED || status == ReservationStatus.FAILED)
                 && reservation.refundableOnCancel();
-        reservation.changeStatusByAdmin(status, clock.instant());
-        restoreUsedPointIfRefundable(reservation, refundable);
+        reservation.changeStatusByAdmin(status, now);
+        return restoreUsedPointIfRefundable(reservation, refundable);
+    }
+
+    /**
+     * 어드민 상태 변경이 예약자에게 알릴 진행 단계인지 판정한다. 같은 상태로의 변경과, 이미 입금된 예약을 정정하려고
+     * 상태를 되돌렸다 다시 올리는 변경은 알리지 않는다 — 예약자에게는 새 소식이 아니다.
+     *
+     * <p>입금 대기 중인 예약을 기한이 지난 뒤 취소하면 입금 기한 경과로, 그 밖의 어드민 취소는 식당 사정으로 본다.
+     * 기한이 지난 예약을 자동으로 취소하는 처리는 없어, 어드민의 취소가 그 사건이다.
+     */
+    private static Optional<Step> adminStep(ReservationStatus fromStatus, PaymentStatus fromPaymentStatus,
+                                            Reservation reservation, Instant now) {
+        ReservationStatus status = reservation.getReservationStatus();
+        if (fromStatus == status) {
+            return Optional.empty();
+        }
+        boolean unpaid = fromPaymentStatus == PaymentStatus.PENDING;
+        return switch (status) {
+            case CONTACTING -> unpaid && fromStatus == ReservationStatus.REQUESTED
+                    ? Optional.of(Step.CONTACTING) : Optional.empty();
+            case AWAITING_PAYMENT -> Optional.of(Step.PAYMENT_REQUESTED);
+            case CONFIRMED -> unpaid ? Optional.of(Step.CONFIRMED) : Optional.empty();
+            // 대안을 다시 제시했으면 대안 화면으로 안내해야 하므로 일반 실패로 알린다
+            case FAILED -> Optional.of(reservation.bookedFromAlternative() && !reservation.hasAlternatives()
+                    ? Step.ALTERNATIVE_FAILED : Step.FAILED);
+            case CANCELED -> canceledStep(fromStatus, reservation, now);
+            case REQUESTED, VISITED -> Optional.empty();
+        };
+    }
+
+    private static Optional<Step> canceledStep(ReservationStatus fromStatus, Reservation reservation, Instant now) {
+        if (fromStatus == ReservationStatus.VISITED) {
+            return Optional.empty();
+        }
+        boolean expired = fromStatus == ReservationStatus.AWAITING_PAYMENT
+                && reservation.getPaymentDeadline() != null && !now.isBefore(reservation.getPaymentDeadline());
+        return Optional.of(expired ? Step.PAYMENT_EXPIRED : Step.CANCELED_BY_RESTAURANT);
+    }
+
+    private void publishProgress(Reservation reservation, Step step, String restaurantName, long returnedPoint) {
+        eventPublisher.publishEvent(new ReservationProgressEvent(
+                reservation.getId(), reservation.getUserId(), step, restaurantName,
+                reservation.getReservedAt(), reservation.getPaymentDeadline(), returnedPoint));
     }
 
     /**
@@ -415,12 +493,17 @@ public class ReservationService {
         Long adminId = currentActorProvider.currentActor().subjectId();
         Reservation original = reservationRepository.findForUpdate(id)
                 .orElseThrow(() -> new BusinessException(ReservationErrorCode.NOT_FOUND));
-        applyAdminStatus(original, ReservationStatus.FAILED);
+        ReservationStatus fromStatus = original.getReservationStatus();
+        PaymentStatus fromPaymentStatus = original.getPaymentStatus();
+        Instant now = clock.instant();
+        long returnedPoint = applyAdminStatus(original, ReservationStatus.FAILED, now);
         original.replaceAlternatives(ids);
         if (!ids.isEmpty() && restaurantPort.countActiveByIds(ids) != ids.size()) {
             throw new BusinessException(ReservationErrorCode.INVALID_ALTERNATIVES);
         }
         log.info("예약 실패 대안 등록. adminId={}, reservationId={}, restaurantCount={}", adminId, id, ids.size());
+        adminStep(fromStatus, fromPaymentStatus, original, now).ifPresent(step -> publishProgress(
+                original, step, restaurantNameOf(original, findSummaryFor(original)), returnedPoint));
         return alternatives(original);
     }
 
@@ -572,6 +655,47 @@ public class ReservationService {
         return new Reservation.RebookDraft(request.reserverName().strip(), request.reservedAt(),
                 request.adultCount(), request.teenCount(), request.childCount(),
                 (note == null || note.isBlank()) ? null : note, usedPoint, amount);
+    }
+
+    /** 입금 대기 중이고 입금 기한이 {@code after} 뒤, {@code until} 이전(포함)인 예약. */
+    @Transactional(readOnly = true)
+    public List<ReservationReminderInfo> findAwaitingPaymentByDeadline(Instant after, Instant until) {
+        return toReminderInfos(reservationRepository.findByStatusAndPaymentDeadline(
+                ReservationStatus.AWAITING_PAYMENT, after, until));
+    }
+
+    /** 확정 상태이고 방문 일시가 {@code from} 이상 {@code to} 미만인 예약. */
+    @Transactional(readOnly = true)
+    public List<ReservationReminderInfo> findConfirmedByVisit(LocalDateTime from, LocalDateTime to) {
+        return toReminderInfos(reservationRepository.findByStatusAndReservedAt(
+                ReservationStatus.CONFIRMED, from, to));
+    }
+
+    /** 방문을 마친 등록 식당 예약 중 방문 일시가 {@code from} 이상 {@code to} 미만인 예약. */
+    @Transactional(readOnly = true)
+    public List<ReservationReminderInfo> findVisitedStandardByVisit(LocalDateTime from, LocalDateTime to) {
+        return toReminderInfos(reservationRepository.findByStatusAndReservedAt(
+                        ReservationStatus.VISITED, from, to).stream()
+                .filter(reservation -> reservation.getReservationType() == ReservationType.STANDARD)
+                .toList());
+    }
+
+    private List<ReservationReminderInfo> toReminderInfos(List<Reservation> reservations) {
+        Map<Long, RestaurantInfo> summaries = fetchRestaurantSummaries(reservations);
+        return reservations.stream()
+                .map(reservation -> new ReservationReminderInfo(
+                        reservation.getId(), reservation.getUserId(),
+                        restaurantNameOf(reservation, findSummary(summaries, reservation)),
+                        reservation.getReservedAt(), reservation.getPaymentDeadline()))
+                .toList();
+    }
+
+    /** 유형별 식당명 — ANYWHERE는 예약에 저장한 이름, STANDARD는 식당 요약의 이름(식당이 없으면 대체값). */
+    private static String restaurantNameOf(Reservation reservation, RestaurantInfo summary) {
+        if (reservation.getReservationType() == ReservationType.ANYWHERE) {
+            return reservation.getRestaurantName();
+        }
+        return summary == null ? UNKNOWN_RESTAURANT_NAME : summary.name();
     }
 
     /** [어드민] 예약 목록 — 전체 사용자 대상 offset 페이지네이션(최신순). statusFilter가 null이면 전체(coding-style §4-2). */
