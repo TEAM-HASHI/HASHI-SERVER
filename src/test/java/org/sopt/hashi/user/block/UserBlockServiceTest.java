@@ -49,9 +49,21 @@ class UserBlockServiceTest {
     }
 
     @Test
+    void 맞차단_교착을_막기_위해_두_회원을_ID_오름차순으로_잠근다() {
+        given(userRepository.findByIdForUpdate(9L)).willReturn(Optional.of(mock(User.class)));
+
+        service.block(9L, 4L);
+
+        org.mockito.InOrder order = org.mockito.Mockito.inOrder(userBlockRepository, userRepository);
+        order.verify(userBlockRepository).lockUsersInOrder(4L, 9L);
+        order.verify(userRepository).findByIdForUpdate(9L);
+        order.verify(userBlockRepository).existsForUpdate(9L, 4L);
+    }
+
+    @Test
     void 이미_차단한_관계는_새로_만들지_않고_성공으로_본다() {
         given(userRepository.findByIdForUpdate(1L)).willReturn(Optional.of(mock(User.class)));
-        given(userBlockRepository.existsByBlockerUserIdAndBlockedUserId(1L, 2L)).willReturn(true);
+        given(userBlockRepository.existsForUpdate(1L, 2L)).willReturn(true);
 
         assertThat(service.block(1L, 2L)).isTrue();
 
@@ -64,7 +76,8 @@ class UserBlockServiceTest {
 
         assertThat(service.block(1L, 2L)).isFalse();
 
-        verifyNoInteractions(userBlockRepository);
+        verify(userBlockRepository).lockUsersInOrder(1L, 2L);
+        verify(userBlockRepository, never()).saveAndFlush(any());
     }
 
     @Test

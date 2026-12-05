@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.math.BigDecimal;
+import java.sql.SQLException;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
@@ -32,6 +33,7 @@ import org.sopt.hashi.user.domain.UserRepository;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -100,6 +102,28 @@ class ReviewAuthorBlockMySqlTest {
         assertThat(jdbc.queryForObject(
                 "select count(*) from user_block where blocker_user_id = ? and blocked_user_id = ?",
                 Integer.class, viewer, author)).isEqualTo(1);
+    }
+
+    @Test
+    void 서로_동시에_차단해도_교착_없이_두_관계가_모두_저장된다() throws Exception {
+        for (int round = 0; round < 5; round++) {
+            long first = member();
+            long second = member();
+            long firstReview = review(first, List.of());
+            long secondReview = review(second, List.of());
+            var start = new CyclicBarrier(2);
+            var pool = Executors.newFixedThreadPool(2);
+            try {
+                var a = pool.submit(blockAs(first, secondReview, start));
+                var b = pool.submit(blockAs(second, firstReview, start));
+                a.get(30, TimeUnit.SECONDS);
+                b.get(30, TimeUnit.SECONDS);
+            } finally {
+                pool.shutdownNow();
+            }
+            assertThat(jdbc.queryForObject("select count(*) from user_block where blocker_user_id in (?, ?)",
+                    Integer.class, first, second)).isEqualTo(2);
+        }
     }
 
     @Test
@@ -193,8 +217,13 @@ class ReviewAuthorBlockMySqlTest {
     void DB가_본인_차단과_중복_차단을_막는다() {
         long viewer = member();
         long author = member();
+        // CHECK 위반(3819)은 Spring이 무결성 예외로 분류하지 않으므로 원인 오류 코드로 확인한다
         assertThatThrownBy(() -> jdbc.update("insert into user_block (blocker_user_id, blocked_user_id) values (?, ?)",
-                viewer, viewer)).isInstanceOf(DataIntegrityViolationException.class);
+                viewer, viewer)).isInstanceOfSatisfying(DataAccessException.class, exception ->
+                assertThat(exception.getMostSpecificCause()).isInstanceOfSatisfying(SQLException.class, sql -> {
+                    assertThat(sql.getErrorCode()).isEqualTo(3819);
+                    assertThat(sql.getMessage()).contains("ck_user_block_not_self");
+                }));
         jdbc.update("insert into user_block (blocker_user_id, blocked_user_id) values (?, ?)", viewer, author);
         assertThatThrownBy(() -> jdbc.update("insert into user_block (blocker_user_id, blocked_user_id) values (?, ?)",
                 viewer, author)).isInstanceOf(DataIntegrityViolationException.class);
