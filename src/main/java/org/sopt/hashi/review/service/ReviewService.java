@@ -4,9 +4,11 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import org.sopt.hashi.auth.CurrentUserProvider;
 import org.sopt.hashi.restaurant.RestaurantPort;
 import org.sopt.hashi.media.ImageReference;
 import org.sopt.hashi.media.MediaImage;
@@ -17,6 +19,7 @@ import org.sopt.hashi.media.MediaPort;
 import org.sopt.hashi.review.code.ReviewErrorCode;
 import org.sopt.hashi.review.domain.Review;
 import org.sopt.hashi.review.domain.ReviewKeyword;
+import org.sopt.hashi.review.domain.ReviewReportRepository;
 import org.sopt.hashi.review.domain.ReviewRepository;
 import org.sopt.hashi.review.domain.ReviewRepository.RatingCount;
 import org.sopt.hashi.review.domain.ReviewSort;
@@ -45,19 +48,25 @@ public class ReviewService {
     private final UserPort userPort;
     private final FileStorage fileStorage;
     private final MediaPort mediaPort;
+    private final ReviewReportRepository reviewReportRepository;
+    private final CurrentUserProvider currentUserProvider;
 
     public ReviewService(
             ReviewRepository reviewRepository,
             RestaurantPort restaurantPort,
             UserPort userPort,
             FileStorage fileStorage,
-            MediaPort mediaPort
+            MediaPort mediaPort,
+            ReviewReportRepository reviewReportRepository,
+            CurrentUserProvider currentUserProvider
     ) {
         this.reviewRepository = reviewRepository;
         this.restaurantPort = restaurantPort;
         this.userPort = userPort;
         this.fileStorage = fileStorage;
         this.mediaPort = mediaPort;
+        this.reviewReportRepository = reviewReportRepository;
+        this.currentUserProvider = currentUserProvider;
     }
 
     public RestaurantReviewResponse getRestaurantReviews(
@@ -86,6 +95,8 @@ public class ReviewService {
         MediaProjection profileProjection = loadProfileProjection(reviewerProfiles.values().stream()
                 .map(UserProfileInfo::profileImageReference)
                 .toList(), pageContent);
+        Long viewerId = currentViewerId();
+        Set<Long> reportedReviewIds = findReportedReviewIds(viewerId, pageContent);
 
         return new RestaurantReviewResponse(
                 restaurantId,
@@ -93,12 +104,25 @@ public class ReviewService {
                 reviewRepository.countByRestaurantIdAndDeletedFalse(restaurantId),
                 ratingDistribution(restaurantId),
                 pageContent.stream()
-                        .map(review -> toReviewSummaryResponse(
-                                review, reviewerProfiles, profileProjection))
+                        .map(review -> toReviewSummaryResponse(review, reviewerProfiles, profileProjection,
+                                viewerId, reportedReviewIds))
                         .toList(),
                 nextCursor,
                 hasNext
         );
+    }
+
+    /** 리뷰 목록은 비회원도 조회한다. 정식 회원 토큰일 때만 조회자 기준 값을 계산한다. */
+    private Long currentViewerId() {
+        return currentUserProvider.isAuthenticatedUser() ? currentUserProvider.currentUserId() : null;
+    }
+
+    private Set<Long> findReportedReviewIds(Long viewerId, List<Review> reviews) {
+        if (viewerId == null || reviews.isEmpty()) {
+            return Set.of();
+        }
+        return Set.copyOf(reviewReportRepository.findReportedReviewIds(
+                viewerId, reviews.stream().map(Review::getId).toList()));
     }
 
     private void validateRestaurantExists(Long restaurantId) {
@@ -174,7 +198,9 @@ public class ReviewService {
     private ReviewSummaryResponse toReviewSummaryResponse(
             Review review,
             Map<Long, UserProfileInfo> reviewerProfiles,
-            MediaProjection profileProjection
+            MediaProjection profileProjection,
+            Long viewerId,
+            Set<Long> reportedReviewIds
     ) {
         UserProfileInfo reviewerProfile = reviewerProfiles.get(review.getUserId());
         ProjectedImage profileImage = reviewerProfile == null
@@ -196,7 +222,9 @@ public class ReviewService {
                 ReviewImageProjection.urls(images),
                 images,
                 review.getImages().size(),
-                review.getCreatedAt()
+                review.getCreatedAt(),
+                viewerId != null && review.writtenBy(viewerId),
+                reportedReviewIds.contains(review.getId())
         );
     }
 

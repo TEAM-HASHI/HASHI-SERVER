@@ -2,6 +2,7 @@ package org.sopt.hashi.review.dto;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import java.time.LocalDateTime;
+import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.List;
 import org.sopt.hashi.media.MediaImage;
 
@@ -37,7 +38,11 @@ public record RestaurantReviewResponse(
             List<String> previewImageUrls,
             List<ReviewImageResponse> previewImages,
             int imageCount,
-            LocalDateTime createdAt
+            LocalDateTime createdAt,
+            @Schema(description = "조회자 본인이 작성한 리뷰인지. 비회원은 항상 false. true면 차단·신고 메뉴를 표시하지 않습니다")
+            boolean mine,
+            @Schema(description = "조회자가 이미 신고한 리뷰인지. 비회원은 항상 false. true면 신고하기 선택 시 안내 토스트를 표시합니다")
+            boolean reported
     ) {
     }
 }
