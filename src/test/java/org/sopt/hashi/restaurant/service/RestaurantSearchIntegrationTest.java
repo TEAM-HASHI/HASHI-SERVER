@@ -19,6 +19,7 @@ import org.sopt.hashi.restaurant.domain.*;
 import org.sopt.hashi.restaurant.dto.RestaurantListResponse;
 import org.sopt.hashi.restaurant.web.RestaurantController;
 import org.sopt.hashi.shared.error.BusinessException;
+import org.sopt.hashi.shared.error.CommonErrorCode;
 import org.sopt.hashi.shared.exception.GlobalExceptionHandler;
 import org.sopt.hashi.shared.storage.FileStorage;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -264,7 +265,9 @@ class RestaurantSearchIntegrationTest {
 
         String unknown = Base64.getUrlEncoder().withoutPadding().encodeToString(
                 "RATING||4.5|999999".getBytes(StandardCharsets.UTF_8));
-        assertThatThrownBy(() -> search(null, "rating", unknown, 10)).isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> search(null, "rating", unknown, 10))
+                .isInstanceOfSatisfying(BusinessException.class, exception ->
+                        assertThat(exception.getErrorCode()).isEqualTo(CommonErrorCode.INVALID_INPUT));
     }
 
     private void setScore(Restaurant restaurant, String rating, long reviewCount) {

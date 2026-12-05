@@ -15,6 +15,8 @@ import org.sopt.hashi.shared.error.CommonErrorCode;
 final class RestaurantCursorCodec {
 
     private static final String DELIMITER = "|";
+    private static final BigDecimal MIN_RATING = BigDecimal.ZERO;
+    private static final BigDecimal MAX_RATING = BigDecimal.valueOf(5);
 
     private RestaurantCursorCodec() {
     }
@@ -100,7 +102,13 @@ final class RestaurantCursorCodec {
         return parsed;
     }
 
+    // 평점 컬럼(DECIMAL(2,1)) 범위 밖의 값은 쿼리 파라미터로 넘기기 전에 거절한다
     private static BigDecimal parseDecimal(String value) {
-        return new BigDecimal(value);
+        BigDecimal rating = new BigDecimal(value);
+        if (rating.compareTo(MIN_RATING) < 0 || rating.compareTo(MAX_RATING) > 0
+                || rating.stripTrailingZeros().scale() > 1) {
+            throw new IllegalArgumentException("Cursor rating is out of range");
+        }
+        return rating;
     }
 }

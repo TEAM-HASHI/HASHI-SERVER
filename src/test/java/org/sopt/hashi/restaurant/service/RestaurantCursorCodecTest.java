@@ -92,6 +92,26 @@ class RestaurantCursorCodecTest {
                 .isInstanceOf(BusinessException.class);
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+            "RATING|0|1E+999999999|5", "RATING|0|-0.1|5", "RATING|0|5.1|5", "RATING|0|4.55|5",
+            "POPULAR|1|1E+999999999|5", "RATING||9.9|5"})
+    void 평점_범위를_벗어난_커서는_조회_전에_거절한다(String value) {
+        assertThatThrownBy(() -> RestaurantCursorCodec.decode(
+                raw(value), RestaurantSort.from(value.startsWith("RATING") ? "rating" : "popular").orElseThrow(),
+                id -> Optional.of(1L)))
+                .isInstanceOfSatisfying(BusinessException.class, exception ->
+                        assertThat(exception.getErrorCode()).isEqualTo(CommonErrorCode.INVALID_INPUT));
+    }
+
+    @Test
+    void 평점_경계값_커서는_허용한다() {
+        assertThat(RestaurantCursorCodec.decode(raw("RATING|0|0.0|5"), RestaurantSort.RATING).rating())
+                .isEqualByComparingTo("0");
+        assertThat(RestaurantCursorCodec.decode(raw("RATING|3|5.0|5"), RestaurantSort.RATING).rating())
+                .isEqualByComparingTo("5");
+    }
+
     private static String raw(String value) {
         return Base64.getUrlEncoder().withoutPadding()
                 .encodeToString(value.getBytes(StandardCharsets.UTF_8));
