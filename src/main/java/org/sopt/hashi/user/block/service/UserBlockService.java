@@ -10,7 +10,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 회원 차단. 두 회원의 users 행을 ID 오름차순으로 잠가 같은 요청, 맞차단, 탈퇴 정리와 직렬화한다.
+ * 회원 차단. 두 회원의 users 행을 ID 오름차순으로 잠가 같은 요청, 맞차단, 탈퇴와 직렬화한다.
  * 확인은 모두 잠금 읽기라 호출 트랜잭션이 먼저 만든 스냅샷과 무관하게 최신 커밋을 본다.
  * 이미 있는 관계는 그대로 성공으로 본다(멱등).
  */

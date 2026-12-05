@@ -1,5 +1,6 @@
 package org.sopt.hashi.review.service;
 
+import java.sql.SQLException;
 import org.sopt.hashi.auth.CurrentUserProvider;
 import org.sopt.hashi.review.code.ReviewErrorCode;
 import org.sopt.hashi.review.domain.Review;
@@ -20,6 +21,8 @@ import org.springframework.transaction.annotation.Transactional;
  */
 @Service
 public class ReviewReportService {
+
+    private static final int MYSQL_DUPLICATE_KEY = 1062;
 
     private final ReviewRepository reviewRepository;
     private final ReviewReportRepository reviewReportRepository;
@@ -58,7 +61,20 @@ public class ReviewReportService {
         try {
             reviewReportRepository.saveAndFlush(ReviewReport.create(reviewId, reporterId, reason, request.detail()));
         } catch (DataIntegrityViolationException exception) {
-            throw new BusinessException(ReviewErrorCode.ALREADY_REPORTED, exception);
+            // 유니크 키 충돌(중복 신고)만 409로 바꾸고, 그 밖의 무결성 오류는 숨기지 않는다.
+            if (isDuplicateKey(exception)) {
+                throw new BusinessException(ReviewErrorCode.ALREADY_REPORTED, exception);
+            }
+            throw exception;
         }
+    }
+
+    private static boolean isDuplicateKey(Throwable exception) {
+        for (Throwable cause = exception; cause != null; cause = cause.getCause()) {
+            if (cause instanceof SQLException sqlException && sqlException.getErrorCode() == MYSQL_DUPLICATE_KEY) {
+                return true;
+            }
+        }
+        return false;
     }
 }

@@ -189,6 +189,7 @@ class ReviewAuthorBlockMySqlTest {
 
         assertThat(second.content()).extracting(RestaurantReviewResponse.ReviewSummaryResponse::reviewId)
                 .doesNotContain(cursorAuthorReview)
+                .hasSize(2)
                 .allSatisfy(id -> assertThat(reviews.findById(id).orElseThrow().getUserId()).isEqualTo(other));
     }
 
@@ -208,6 +209,11 @@ class ReviewAuthorBlockMySqlTest {
         assertThat(afterBlock.totalCount()).isEqualTo(1);
         assertThat(afterBlock.counts().all()).isEqualTo(1);
         assertThat(afterBlock.photos()).hasSize(1);
+        // ALL(중복 제거 순위·대표/메뉴 키 제외 경로)도 같은 기준으로 차단 작성자 사진을 뺀다
+        var allAfterBlock = photoService.getPhotos(restaurantId, RestaurantPhotoFilter.ALL, null);
+        assertThat(allAfterBlock.photos()).filteredOn(photo -> photo.type() == RestaurantPhotoFilter.REVIEW)
+                .hasSize(1);
+        assertThat(allAfterBlock.photos()).hasSize((int) allAfterBlock.totalCount());
 
         SecurityContextHolder.clearContext();
         assertThat(photoService.getPhotos(restaurantId, RestaurantPhotoFilter.REVIEW, null).totalCount()).isEqualTo(3);
