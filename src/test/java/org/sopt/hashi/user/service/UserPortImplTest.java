@@ -31,11 +31,14 @@ class UserPortImplTest {
     @Mock
     private FileStorage fileStorage;
 
+    @Mock
+    private org.sopt.hashi.user.block.service.UserBlockService userBlockService;
+
     private UserPortImpl userPort;
 
     @BeforeEach
     void setUp() {
-        userPort = new UserPortImpl(userRepository, fileStorage);
+        userPort = new UserPortImpl(userRepository, fileStorage, userBlockService);
     }
 
     @Test

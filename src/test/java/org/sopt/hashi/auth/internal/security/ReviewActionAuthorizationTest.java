@@ -13,6 +13,8 @@ import org.sopt.hashi.auth.internal.token.OnboardingTokenStore;
 import org.sopt.hashi.auth.internal.token.TokenBlacklist;
 import org.sopt.hashi.review.service.ReviewReportService;
 import org.sopt.hashi.review.service.ReviewService;
+import org.sopt.hashi.review.service.ReviewAuthorBlockService;
+import org.sopt.hashi.review.web.ReviewAuthorBlockController;
 import org.sopt.hashi.review.web.ReviewController;
 import org.sopt.hashi.review.web.ReviewReportController;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -27,9 +29,9 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
-/** 리뷰 신고는 정식 회원만, 리뷰 목록은 비회원도 호출할 수 있는지 실제 인가 규칙으로 검증한다. */
+/** 리뷰 신고·작성자 차단은 정식 회원만, 리뷰 목록은 비회원도 호출할 수 있는지 실제 인가 규칙으로 검증한다. */
 @WebMvcTest(
-        controllers = {ReviewReportController.class, ReviewController.class},
+        controllers = {ReviewReportController.class, ReviewAuthorBlockController.class, ReviewController.class},
         excludeFilters = @Filter(type = FilterType.ASSIGNABLE_TYPE, classes = OnboardingJwtIssuer.class))
 @Import({SecurityConfig.class, JwtAuthenticationFilter.class, JwtProvider.class,
         CookieUtil.class, OriginValidator.class,
@@ -45,7 +47,7 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
         "springdoc.api-docs.enabled=false",
         "springdoc.swagger-ui.enabled=false"
 })
-class ReviewReportAuthorizationTest {
+class ReviewActionAuthorizationTest {
 
     private static final String REPORT_PATH = "/api/v1/reviews/1/reports";
 
@@ -53,6 +55,7 @@ class ReviewReportAuthorizationTest {
     @Autowired JwtProvider jwtProvider;
     @MockitoBean ReviewReportService reviewReportService;
     @MockitoBean ReviewService reviewService;
+    @MockitoBean ReviewAuthorBlockService reviewAuthorBlockService;
     @MockitoBean OnboardingTokenStore onboardingTokenStore;
     @MockitoBean TokenBlacklist tokenBlacklist;
 
@@ -85,6 +88,22 @@ class ReviewReportAuthorizationTest {
     @DisplayName("리뷰 목록은 비회원도 계속 조회할 수 있다")
     void guestCanReadReviews() throws Exception {
         mvc.perform(get("/api/v1/restaurants/1/reviews")).andExpect(status().isOk());
+    }
+
+    @Test
+    @DisplayName("작성자 차단은 정식 회원만 할 수 있다")
+    void onlyMemberCanBlockAuthor() throws Exception {
+        String path = "/api/v1/reviews/1/author-blocks";
+        mvc.perform(post(path)).andExpect(status().isUnauthorized());
+        mvc.perform(post(path).header(HttpHeaders.AUTHORIZATION,
+                        "Bearer " + jwtProvider.createOnboardingToken(555L)))
+                .andExpect(status().isForbidden());
+        mvc.perform(post(path).header(HttpHeaders.AUTHORIZATION,
+                        "Bearer " + jwtProvider.createAccessToken(1L, AuthRoles.ADMIN)))
+                .andExpect(status().isForbidden());
+        mvc.perform(post(path).header(HttpHeaders.AUTHORIZATION,
+                        "Bearer " + jwtProvider.createAccessToken(7L, AuthRoles.USER)))
+                .andExpect(status().isOk());
     }
 
     private MockHttpServletRequestBuilder report() {
