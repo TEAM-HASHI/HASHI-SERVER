@@ -35,6 +35,15 @@ public interface ReservationPort {
     /** 사용자의 방문 완료 예약을 최신 방문순으로 조회한다. */
     List<ReservationReviewInfo> findVisitedReviewInfos(Long userId);
 
+    /** 입금 대기 중이고 입금 기한이 {@code after} 뒤, {@code until} 이전(포함)인 예약 — 입금 기한 임박 안내 대상. */
+    List<ReservationReminderInfo> findAwaitingPaymentByDeadline(Instant after, Instant until);
+
+    /** 확정 상태이고 방문 일시가 {@code from} 이상 {@code to} 미만인 예약 — 방문 전날 안내 대상. */
+    List<ReservationReminderInfo> findConfirmedByVisit(LocalDateTime from, LocalDateTime to);
+
+    /** 방문을 마친 등록 식당 예약 중 방문 일시가 {@code from} 이상 {@code to} 미만인 예약 — 리뷰 작성 안내 대상. */
+    List<ReservationReminderInfo> findVisitedStandardByVisit(LocalDateTime from, LocalDateTime to);
+
     /**
      * 어드민 예약 상태 변경 — 유상 예약은 입금 대기를 거쳐 확정한다. CANCELED 진입 시 진행중이던 예약의
      * 사용 포인트를 복원하며(유저 취소와 동일 규칙, 같은 트랜잭션 §8), 이미 복원된 출처는 재복원하지 않는다.
