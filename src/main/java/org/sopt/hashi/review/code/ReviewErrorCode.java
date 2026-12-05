@@ -27,7 +27,9 @@ public enum ReviewErrorCode implements ErrorCode {
     REPORTER_NOT_FOUND(HttpStatus.NOT_FOUND, "REVIEW-012", "신고한 회원을 찾을 수 없습니다."),
     // 리뷰 작성자 차단(#334)
     CANNOT_BLOCK_SELF(HttpStatus.FORBIDDEN, "REVIEW-013", "본인은 차단할 수 없습니다."),
-    BLOCKER_NOT_FOUND(HttpStatus.NOT_FOUND, "REVIEW-014", "차단한 회원을 찾을 수 없습니다.");
+    BLOCKER_NOT_FOUND(HttpStatus.NOT_FOUND, "REVIEW-014", "차단한 회원을 찾을 수 없습니다."),
+    // 리뷰 사진 상세보기(#338)
+    REVIEW_PHOTO_NOT_FOUND(HttpStatus.NOT_FOUND, "REVIEW-015", "리뷰 사진을 찾을 수 없습니다.");
 
     private final HttpStatus status;
     private final String code;

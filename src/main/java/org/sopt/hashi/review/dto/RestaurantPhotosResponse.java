@@ -23,6 +23,16 @@ public record RestaurantPhotosResponse(
             @Schema(description = "표시 URL. 처리 중·실패·조회 결과가 없는 asset은 null이며 기본 이미지를 표시합니다", nullable = true)
             String imageUrl,
             @Schema(description = "asset의 상태·반응형 후보. legacy 또는 이미지 조회 결과가 없으면 null", nullable = true)
-            MediaImage image
-    ) { }
+            MediaImage image,
+            @Schema(description = "리뷰 사진이면 원본 리뷰 ID. 리뷰 사진 상세 조회에 사용합니다. 대표·메뉴 사진은 null",
+                    nullable = true, example = "55")
+            Long reviewId,
+            @Schema(description = "리뷰 사진이면 리뷰 사진 ID. 상세 조회의 selectedReviewImageId로 보냅니다. 대표·메뉴 사진은 null",
+                    nullable = true, example = "123")
+            Long reviewImageId
+    ) {
+        public Photo(String photoId, RestaurantPhotoFilter type, String imageUrl, MediaImage image) {
+            this(photoId, type, imageUrl, image, null, null);
+        }
+    }
 }
