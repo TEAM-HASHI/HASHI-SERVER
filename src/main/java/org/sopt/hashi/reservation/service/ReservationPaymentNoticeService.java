@@ -12,7 +12,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 입금 안내 성공 시각으로 입금 기한을 정한다(후불 결제 정책: 결제 안내 시각부터 24시간).
+ * 입금 안내 성공 시각으로 입금 기한을 확정한다(후불 결제 정책: 결제 안내 시각부터 24시간).
  *
  * <p>알림 모듈이 입금 안내 알림을 저장하는 트랜잭션에 반드시 참여한다(MANDATORY) — 따로 커밋되면 안내 저장이 실패해도
  * 기한이 남는다. 어드민 상태 변경과 같은 예약 행 잠금으로 줄을 세워, 확정·취소와 동시에 와도 이미 끝난 예약에
@@ -40,7 +40,7 @@ class ReservationPaymentNoticeService {
             return Optional.empty();
         }
         Reservation reservation = found.get();
-        boolean firstNotice = reservation.getPaymentDeadline() == null;
+        boolean firstNotice = !reservation.paymentNoticeRecorded();
         Optional<Instant> deadline = reservation.recordPaymentNotice(clock.instant());
         if (deadline.isEmpty()) {
             log.info("입금 대기가 아니라 입금 기한을 정하지 않음. reservationId={}, status={}, paymentStatus={}",

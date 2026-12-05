@@ -271,9 +271,11 @@ public class Reservation extends BaseTimeEntity {
     }
 
     /**
-     * 어드민 상태 변경. 입금 대기로 바꾸면 그 시각만 남기고 입금 기한은 비워 둔다 — 기한은 입금 안내 앱 알림이
-     * 성공적으로 저장된 뒤 {@link #recordPaymentNotice(Instant)}가 정한다(후불 결제 정책: 결제 안내 시각부터 24시간).
-     * 같은 상태 요청은 재실행하지 않는다.
+     * 어드민 상태 변경. 같은 상태 요청은 재실행하지 않는다.
+     *
+     * <p>입금 대기로 바꾸면 전환 시각부터 24시간을 임시 입금 기한으로 둔다. 입금 안내 앱 알림이 저장되면
+     * {@link #recordPaymentNotice(Instant)}가 그 시각부터 24시간으로 한 번 확정한다(후불 결제 정책). 알림 모듈이 아직
+     * 확정 호출을 하지 않는 배포에서도 기존처럼 기한이 보이도록 임시 기한을 남기는 하위 호환 단계다.
      */
     public void changeStatusByAdmin(ReservationStatus targetStatus, Instant now) {
         if (reservationStatus == targetStatus) {
@@ -287,6 +289,7 @@ public class Reservation extends BaseTimeEntity {
                 requireTransition(reservationStatus.isInProgress() && paymentStatus == PaymentStatus.PENDING
                         && amount.signum() > 0);
                 paymentWaitStartedAt = now.truncatedTo(ChronoUnit.MICROS);
+                paymentDeadline = paymentWaitStartedAt.plus(PAYMENT_WINDOW);
             }
             case CONFIRMED -> {
                 boolean pendingConfirmation = paymentStatus == PaymentStatus.PENDING
@@ -310,14 +313,15 @@ public class Reservation extends BaseTimeEntity {
     }
 
     /**
-     * 입금 안내 앱 알림이 알림함에 처음 저장된 시각(결제 안내 시각)을 받아 입금 기한을 정한다.
+     * 입금 안내 앱 알림이 알림함에 처음 저장된 시각(결제 안내 시각)을 받아 입금 기한을 확정한다.
      *
-     * <p>기한은 한 번 정하면 바꾸지 않는다 — 알림 재제출·재발송·기한 임박 안내가 다시 불러도 처음 기한을 돌려준다.
-     * 입금 대기 중인 유상 예약이 아니면(이미 확정·취소·실패했거나 0원 예약) 기한을 만들지 않고 empty를 돌려준다.
-     * 안내 시각이 입금 대기 전환보다 앞서면 전환 시각을 쓴다 — 안내는 전환 뒤에만 나갈 수 있다.
+     * <p>입금 대기 전환 때 둔 임시 기한(전환 시각 + 24시간)을 안내 시각 + 24시간으로 한 번만 바꾼다. 확정한 뒤에는
+     * 알림 재제출·재발송·기한 임박 안내가 다시 불러도 처음 확정한 기한을 돌려주고 늘리지 않는다.
+     * 안내 시각은 전환 시각보다 늦게 맞춘다 — 안내는 전환 뒤에만 나갈 수 있고, 확정 기한이 임시 기한과 겹치지 않아야
+     * 확정 여부를 구분할 수 있다. 입금 대기 중인 유상 예약이 아니면(확정·취소·실패·0원) 아무것도 바꾸지 않고 empty다.
      *
      * @param noticedAt 입금 안내 알림을 알림함에 저장한 시각(푸시 발송 시각이 아니다)
-     * @return 이 예약의 입금 기한. 입금 대기 중이 아니면 empty
+     * @return 확정된 입금 기한. 입금 대기 중이 아니면 empty
      */
     public Optional<Instant> recordPaymentNotice(Instant noticedAt) {
         if (noticedAt == null) {
@@ -326,14 +330,18 @@ public class Reservation extends BaseTimeEntity {
         if (reservationStatus != ReservationStatus.AWAITING_PAYMENT || paymentStatus != PaymentStatus.PENDING) {
             return Optional.empty();
         }
-        if (paymentDeadline == null) {
+        if (!paymentNoticeRecorded()) {
             Instant noticed = noticedAt.truncatedTo(ChronoUnit.MICROS);
-            if (paymentWaitStartedAt != null && noticed.isBefore(paymentWaitStartedAt)) {
-                noticed = paymentWaitStartedAt;
-            }
-            paymentDeadline = noticed.plus(PAYMENT_WINDOW);
+            Instant earliest = paymentWaitStartedAt.plus(1, ChronoUnit.MICROS);
+            paymentDeadline = (noticed.isBefore(earliest) ? earliest : noticed).plus(PAYMENT_WINDOW);
         }
         return Optional.of(paymentDeadline);
+    }
+
+    /** 입금 안내 성공으로 기한을 확정했는지 — 기한이 아직 전환 시각 기준 임시 기한이면 false. */
+    public boolean paymentNoticeRecorded() {
+        return paymentDeadline != null && paymentWaitStartedAt != null
+                && !paymentDeadline.equals(paymentWaitStartedAt.plus(PAYMENT_WINDOW));
     }
 
     private void requireTransition(boolean allowed) {

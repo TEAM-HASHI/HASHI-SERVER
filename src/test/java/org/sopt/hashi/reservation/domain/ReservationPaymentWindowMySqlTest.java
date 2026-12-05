@@ -51,7 +51,6 @@ class ReservationPaymentWindowMySqlTest {
                 Reservation booking = Reservation.anywhere(1L, "예약자", "식당", "도쿄",
                         LocalDateTime.of(2041, 5, 2, 18, 0), 2, 0, 0, null, 0, Reservation.BASE_FEE);
                 booking.changeStatusByAdmin(ReservationStatus.AWAITING_PAYMENT, start);
-                booking.recordPaymentNotice(start);
                 reservations.saveAndFlush(booking);
                 assertThat(jdbc.queryForObject("""
                         select concat(payment_wait_started_at, '/', payment_deadline)
@@ -94,7 +93,6 @@ class ReservationPaymentWindowMySqlTest {
         Reservation booking = Reservation.anywhere(1L, "예약자", "식당", "도쿄",
                 LocalDateTime.of(2027, 1, 1, 18, 0), 2, 0, 0, null, 0, Reservation.BASE_FEE);
         booking.changeStatusByAdmin(ReservationStatus.AWAITING_PAYMENT, start);
-        booking.recordPaymentNotice(start);
         Long id = reservations.saveAndFlush(booking).getId();
 
         transactions.executeWithoutResult(tx -> {
@@ -114,7 +112,7 @@ class ReservationPaymentWindowMySqlTest {
             return transactions.execute(tx -> {
                 Reservation booking = reservations.findForUpdate(id).orElseThrow();
                 booking.changeStatusByAdmin(ReservationStatus.AWAITING_PAYMENT, now);
-                return booking.recordPaymentNotice(now).orElseThrow();
+                return booking.getPaymentDeadline();
             });
         };
     }

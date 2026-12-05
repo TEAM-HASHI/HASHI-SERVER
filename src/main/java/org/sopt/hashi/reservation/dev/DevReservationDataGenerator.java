@@ -84,7 +84,6 @@ public class DevReservationDataGenerator {
         if (status == ReservationStatus.AWAITING_PAYMENT || status == ReservationStatus.CONFIRMED
                 || status == ReservationStatus.VISITED) {
             reservation.changeStatusByAdmin(ReservationStatus.AWAITING_PAYMENT, now);
-            reservation.recordPaymentNotice(now);   // 입금 안내가 성공한 것으로 본다
         }
         switch (status) {
             case REQUESTED, AWAITING_PAYMENT -> {

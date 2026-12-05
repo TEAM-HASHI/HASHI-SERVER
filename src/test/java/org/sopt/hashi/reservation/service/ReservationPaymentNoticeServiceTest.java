@@ -38,13 +38,13 @@ class ReservationPaymentNoticeServiceTest {
     }
 
     @Test
-    void 입금_대기가_아닌_예약은_기한_없이_empty를_돌려준다() {
+    void 입금_대기가_아닌_예약은_기한을_바꾸지_않고_empty를_돌려준다() {
         Reservation booking = awaitingPayment();
         booking.changeStatusByAdmin(ReservationStatus.CANCELED, NOTICED);
         given(reservationRepository.findForUpdate(10L)).willReturn(Optional.of(booking));
 
         assertThat(serviceAt(NOTICED).record(10L)).isEmpty();
-        assertThat(booking.getPaymentDeadline()).isNull();
+        assertThat(booking.getPaymentDeadline()).isEqualTo(WAIT_START.plus(Reservation.PAYMENT_WINDOW));
     }
 
     @Test
