@@ -383,6 +383,43 @@ class FriendInviteMySqlTest {
                 .hasFieldOrPropertyWithValue("errorCode", UserErrorCode.PHONE_PROOF_REQUIRED);
     }
 
+    @Test
+    void 회원_인증_요청은_발급_5분_뒤_만료되고_재발급하면_이전_요청을_쓸_수_없다() {
+        long owner = existing(88);
+        authenticate(new MemberPrincipal(owner), AuthRoles.USER);
+        var expired = memberPhone.issue();
+        jdbc.update("UPDATE signup_phone_challenge SET expires_at=UTC_TIMESTAMP(6) - INTERVAL 1 SECOND WHERE challenge_id=?",
+                expired.challengeId().toString());
+        assertThatThrownBy(() -> memberPhone.confirm(expired.challengeId()))
+                .hasFieldOrPropertyWithValue("errorCode", UserErrorCode.PHONE_PROOF_REQUIRED);
+
+        var replaced = memberPhone.issue();
+        var latest = memberPhone.issue();
+        assertThatThrownBy(() -> memberPhone.confirm(replaced.challengeId()))
+                .hasFieldOrPropertyWithValue("errorCode", UserErrorCode.PHONE_PROOF_REQUIRED);
+        assertThat(profiles.getMyInfo().phoneVerified()).isFalse();
+        assertThat(memberPhone.confirm(latest.challengeId())).isTrue();
+        assertThat(profiles.getMyInfo().phoneVerified()).isTrue();
+    }
+
+    @Test
+    void 인증한_회원이_탈퇴하면_인증이_해제되고_같은_번호로_재가입하면_새로_인증한다() {
+        var signup = request(89, null);
+        authenticate(new OnboardingPrincipal(89L), AuthRoles.ONBOARDING);
+        prove(signup.phone());
+        long first = onboarding.completeOnboarding(signup).userId();
+        transactions.executeWithoutResult(tx -> {
+            users.findByIdForUpdate(first).orElseThrow().withdraw();
+            phoneStore.releaseOnWithdrawal(first);
+        });
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM member_phone_verification WHERE phone=?",
+                Integer.class, signup.phone())).isZero();
+
+        long rejoined = existing(89);
+        authenticate(new MemberPrincipal(rejoined), AuthRoles.USER);
+        assertThat(profiles.getMyInfo().phoneVerified()).isFalse();
+    }
+
     private MyInfoResponse changePhone(String number) {
         return profiles.updateMyInfo(new UpdateMyInfoRequest(null, null, null, number, null, null));
     }
