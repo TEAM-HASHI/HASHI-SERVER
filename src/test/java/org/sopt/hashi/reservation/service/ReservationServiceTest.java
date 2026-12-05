@@ -145,6 +145,38 @@ class ReservationServiceTest {
     }
 
     @Test
+    void 어디든_예약의_200자_식당명과_과거_200자_초과_주소를_목록_상세_어드민_응답에서_자르지_않는다() {
+        ReservationService service = createService();
+        String name = "名".repeat(200);
+        String legacyAddress = "住".repeat(255);
+        Reservation anywhere = Reservation.anywhere(7L, "예약자", name, legacyAddress,
+                LocalDateTime.of(2026, 9, 1, 18, 0), 1, 0, 0, null, 0L, Reservation.BASE_FEE);
+        ReflectionTestUtils.setField(anywhere, "id", 101L);
+        given(currentUserProvider.currentUserId()).willReturn(7L);
+        given(reservationRepository.findById(101L)).willReturn(Optional.of(anywhere));
+        given(reservationRepository.findByUserIdOrderByIdDesc(eq(7L), any(Pageable.class)))
+                .willReturn(List.of(anywhere));
+        given(reservationRepository.countByUserId(7L)).willReturn(1L);
+        given(reservationRepository.findAll(any(Pageable.class))).willReturn(new PageImpl<>(List.of(anywhere)));
+
+        assertThat(service.getMyReservation(101L))
+                .satisfies(detail -> {
+                    assertThat(detail.restaurantName()).isEqualTo(name);
+                    assertThat(detail.restaurantAddress()).isEqualTo(legacyAddress);
+                });
+        assertThat(service.getMyReservations(null, 10, null).reservations()).singleElement()
+                .satisfies(item -> {
+                    assertThat(item.restaurantName()).isEqualTo(name);
+                    assertThat(item.restaurantAddress()).isEqualTo(legacyAddress);
+                });
+        assertThat(service.findPageByAdmin(null, 0, 10).getContent()).singleElement()
+                .satisfies(info -> {
+                    assertThat(info.restaurantName()).isEqualTo(name);
+                    assertThat(info.restaurantAddress()).isEqualTo(legacyAddress);
+                });
+    }
+
+    @Test
     void 예약_상세의_PROCESSING_asset은_legacy_URL로_우회하지_않는다() {
         ReservationService service = createService();
         UUID assetId = UUID.randomUUID();
