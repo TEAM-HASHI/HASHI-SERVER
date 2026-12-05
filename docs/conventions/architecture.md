@@ -233,7 +233,7 @@
 
 ```text
 모든 도메인 → auth (CurrentUserProvider, CurrentActorProvider, AuthAccountPort; auth는 도메인 되참조 금지)
-review → restaurant, reservation, point, user   (작성자 닉네임·프사 enrich; 탈퇴 회원은 UserPort.findProfiles가 익명 닉네임·이미지 없음으로 내림)
+review → restaurant, reservation, point, user   (작성자 닉네임·프사 enrich; 탈퇴 회원은 UserPort.findProfiles가 익명 닉네임·이미지 없음으로 내림; 리뷰 작성자 차단은 UserPort.blockUser, 조회자 기준 양방향 차단 제외는 UserPort.findBlockRelatedUserIds — 차단 관계는 user/block 소유)
 reservation → restaurant, user, point           (user의 WithdrawalBlocker 구현 포함 — 탈퇴 조건)
 magazine → restaurant                (관련 식당 큐레이션, 매핑 테이블 + RestaurantPort)
 user → restaurant, media, auth       (식당 컬렉션 — 저장 식당 매핑 테이블 + RestaurantPort enrich, 대표 이미지 MediaPort; AuthAccountPort로 온보딩 계정 연결·탈퇴 계정 정리)
