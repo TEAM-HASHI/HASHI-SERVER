@@ -1,6 +1,7 @@
 package org.sopt.hashi.reservation.domain;
 
 import jakarta.persistence.LockModeType;
+import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -15,6 +16,30 @@ import org.springframework.data.repository.query.Param;
 public interface ReservationRepository extends JpaRepository<Reservation, Long> {
 
     Optional<Reservation> findByOriginalReservationId(Long reservationId);
+
+    /**
+     * 같은 재요청 흐름(원 예약 → 재요청 → 재요청 …)에서 실패 처리된 예약들의 방문 일시. 주어진 예약에서
+     * original_reservation_id를 따라 처음 예약까지 거슬러 올라간다. 거절된 정확한 날짜·시간 조합만 담는다.
+     */
+    default List<LocalDateTime> findRejectedTimesInRebookChain(Long id) {
+        List<Long> failedIds = findFailedIdsInRebookChain(id);
+        return failedIds.isEmpty() ? List.of() : findReservedAtByIdIn(failedIds);
+    }
+
+    /** 재요청 흐름을 원 예약 쪽으로 거슬러 올라가며 실패 상태인 예약 ID를 모은다(MySQL 8 재귀 CTE). */
+    @Query(value = """
+            with recursive chain (id, original_reservation_id, reservation_status) as (
+                select id, original_reservation_id, reservation_status from reservation where id = :id
+                union all
+                select r.id, r.original_reservation_id, r.reservation_status
+                from reservation r join chain c on r.id = c.original_reservation_id
+            )
+            select id from chain where reservation_status = 'FAILED'
+            """, nativeQuery = true)
+    List<Long> findFailedIdsInRebookChain(@Param("id") Long id);
+
+    @Query("select distinct r.reservedAt from Reservation r where r.id in :ids order by r.reservedAt")
+    List<LocalDateTime> findReservedAtByIdIn(@Param("ids") Collection<Long> ids);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select r from Reservation r where r.id = :id")

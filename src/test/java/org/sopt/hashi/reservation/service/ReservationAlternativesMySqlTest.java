@@ -7,19 +7,23 @@ import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.mock;
 
 import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.sopt.hashi.auth.ActorType;
 import org.sopt.hashi.auth.CurrentActor;
 import org.sopt.hashi.auth.CurrentActorProvider;
 import org.sopt.hashi.auth.CurrentUserProvider;
-import org.sopt.hashi.config.TimeConfig;
 import org.sopt.hashi.media.MediaPort;
 import org.sopt.hashi.point.PointPort;
 import org.sopt.hashi.point.PointSourceType;
@@ -29,6 +33,7 @@ import org.sopt.hashi.reservation.PaymentStatus;
 import org.sopt.hashi.reservation.ReservationStatus;
 import org.sopt.hashi.reservation.code.ReservationErrorCode;
 import org.sopt.hashi.reservation.domain.Reservation;
+import org.sopt.hashi.reservation.domain.ReservationRebookEntryRepository;
 import org.sopt.hashi.reservation.domain.ReservationRepository;
 import org.sopt.hashi.reservation.dto.RebookReservationRequest;
 import org.sopt.hashi.restaurant.RestaurantDetailInfo;
@@ -39,6 +44,7 @@ import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabas
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.ComponentScan;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.annotation.DirtiesContext;
@@ -50,18 +56,27 @@ import org.testcontainers.containers.MySQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+/** 예약 실패 후 재요청(같은 식당 재요청·대안 식당·24시간 유효기간)을 실제 MySQL 스키마와 잠금으로 검증한다. */
 @Testcontainers
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @TestPropertySource(properties = "spring.jpa.hibernate.ddl-auto=validate")
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
-@Import({ReservationService.class, TimeConfig.class, ReservationAlternativesMySqlTest.PointConfig.class})
+@Import({ReservationService.class, ReservationAlternativesMySqlTest.TestConfig.class})
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class ReservationAlternativesMySqlTest {
 
+    private static final Instant START = Instant.parse("2026-12-05T00:00:00Z");
+    private static final ZoneId JAPAN = ZoneId.of("Asia/Tokyo");
+
     @TestConfiguration
     @ComponentScan(basePackageClasses = PointService.class)
-    static class PointConfig {}
+    static class TestConfig {
+        @Bean("japanClock")
+        MutableClock japanClock() {
+            return new MutableClock(new AtomicReference<>(START), JAPAN);
+        }
+    }
 
     @Container @ServiceConnection
     static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.4");
@@ -70,7 +85,9 @@ class ReservationAlternativesMySqlTest {
     private static final LocalDateTime SEVEN = SIX.plusHours(1);
     @Autowired ReservationService service;
     @Autowired ReservationRepository reservations;
+    @Autowired ReservationRebookEntryRepository entries;
     @Autowired PointPort points;
+    @Autowired MutableClock clock;
     @MockitoBean UserPort users;
     @MockitoBean RestaurantPort restaurants;
     @MockitoBean CurrentUserProvider currentUser;
@@ -90,25 +107,41 @@ class ReservationAlternativesMySqlTest {
 
     @BeforeEach
     void setUp() {
+        clock.set(START);
         given(actor.currentActor()).willReturn(new CurrentActor(ActorType.ADMIN, 1L));
         given(users.lockActiveUser(any())).willReturn(true);
     }
 
+    private long anywhere(long user, LocalDateTime at, long usedPoint) {
+        return reservations.saveAndFlush(Reservation.anywhere(user, "예약자", "이자카야", "도쿄",
+                at, 2, 1, 1, "창가", usedPoint, Reservation.BASE_FEE - usedPoint)).getId();
+    }
+
+    private static RebookReservationRequest full(LocalDateTime at, long usedPoint, String name, String note) {
+        return new RebookReservationRequest(at, usedPoint, Reservation.BASE_FEE - usedPoint, name, 3, 0, 1, note);
+    }
+
     @Test
-    void 실패_복원과_재예약_차감은_재전송과_동시_요청에도_한번이다() throws Exception {
+    void 실패_복원과_재요청_차감은_재전송과_동시_요청에도_한번이다() throws Exception {
         long user = 1001L;
         given(currentUser.currentUserId()).willReturn(user);
-        Reservation original = reservations.saveAndFlush(Reservation.anywhere(user, "예약자", "이자카야", "도쿄",
-                SIX, 2, 1, 1, "창가", 2000, 2000));
-        long id = original.getId();
+        long id = anywhere(user, SIX, 2000);
         points.earn(user, 2000, "가입", PointSourceType.USER, user);
         points.use(user, 2000, "기존 예약", PointSourceType.RESERVATION, id);
-        service.setAlternativesByAdmin(id, List.of(SEVEN), List.of());
-        service.setAlternativesByAdmin(id, List.of(SEVEN), List.of());
+        service.setAlternativesByAdmin(id, List.of());
+        service.setAlternativesByAdmin(id, List.of());
         assertThat(points.getBalance(user)).isEqualTo(2000);
-        assertThat(service.getMyAlternatives(id).alternatives().times()).containsExactly(SEVEN);
+        var shown = service.getMyAlternatives(id);
+        assertThat(shown.alternatives().times()).isEmpty();
+        assertThat(shown.alternatives().restaurants()).isEmpty();
+        assertThat(shown.expired()).isFalse();
+        assertThat(shown.failedAt()).isEqualTo(START);
+        assertThat(shown.expiresAt()).isEqualTo(START.plus(Duration.ofHours(24)));
+        assertThat(shown.rejectedTimes()).containsExactly(SIX);
+        assertThat(shown.rebookStartedAt()).isNull();
+
         points.use(user, 1500, "다른 예약", PointSourceType.RESERVATION, id + 10000);
-        assertThatThrownBy(() -> service.rebook(id, new RebookReservationRequest(SEVEN, 2000L)))
+        assertThatThrownBy(() -> service.rebook(id, full(SEVEN, 2000, "새 예약자", null)))
                 .hasFieldOrPropertyWithValue("errorCode", PointErrorCode.INSUFFICIENT_BALANCE);
         assertThat(reservations.findByOriginalReservationId(id)).isEmpty();
         assertThat(points.getBalance(user)).isEqualTo(500);
@@ -116,7 +149,7 @@ class ReservationAlternativesMySqlTest {
         var start = new CyclicBarrier(2);
         Callable<Long> request = () -> {
             start.await(10, TimeUnit.SECONDS);
-            return service.rebook(id, new RebookReservationRequest(SEVEN, 500L)).reservationId();
+            return service.rebook(id, full(SEVEN, 500, "새 예약자", null)).reservationId();
         };
         var pool = Executors.newFixedThreadPool(2);
         try {
@@ -131,14 +164,172 @@ class ReservationAlternativesMySqlTest {
         assertThat(child.getUsedPoint()).isEqualTo(500);
         assertThat(child.getAmount()).isEqualByComparingTo("3500");
         assertThat(child.getReservedAt()).isEqualTo(SEVEN);
-        assertThat(child.getRequestNote()).isEqualTo("창가");
+        assertThat(child.getReserverName()).isEqualTo("새 예약자");
+        assertThat(child.getRequestNote()).isNull();
         assertThat(child.getRestaurantName()).isEqualTo("이자카야");
+        assertThat(child.getRestaurantAddress()).isEqualTo("도쿄");
+        assertThat(List.of(child.getAdultCount(), child.getTeenCount(), child.getChildCount()))
+                .containsExactly(3, 0, 1);
+        Reservation original = reservations.findById(id).orElseThrow();
+        assertThat(original.getPaymentStatus()).isEqualTo(PaymentStatus.CANCELED);
+        assertThat(original.getReservationStatus()).isEqualTo(ReservationStatus.FAILED);
+        assertThat(service.getMyAlternatives(id).alternatives().rebookedReservationId()).isEqualTo(child.getId());
+        assertThatThrownBy(() -> service.rebook(id, full(SEVEN, 0, "새 예약자", null)))
+                .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.REBOOKING_CONFLICT);
+        assertThatThrownBy(() -> service.rebook(id, full(SEVEN, 500, "새 예약자", "다른 요청")))
+                .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.REBOOKING_CONFLICT);
+        assertThat(points.getBalance(user)).isZero();
+    }
+
+    @Test
+    void 이전_버전_요청은_실패한_예약의_예약자명_인원_요청사항을_그대로_쓴다() {
+        long user = 1005L;
+        given(currentUser.currentUserId()).willReturn(user);
+        long id = anywhere(user, SIX, 0);
+        service.changeStatusByAdmin(id, ReservationStatus.FAILED);
+
+        var created = service.rebook(id, new RebookReservationRequest(SEVEN, 0L));
+        var child = reservations.findById(created.reservationId()).orElseThrow();
+        assertThat(child.getReserverName()).isEqualTo("예약자");
+        assertThat(child.getRequestNote()).isEqualTo("창가");
         assertThat(List.of(child.getAdultCount(), child.getTeenCount(), child.getChildCount()))
                 .containsExactly(2, 1, 1);
-        assertThat(reservations.findById(id).orElseThrow().getPaymentStatus()).isEqualTo(PaymentStatus.CANCELED);
-        assertThat(service.getMyAlternatives(id).alternatives().rebookedReservationId()).isEqualTo(child.getId());
-        assertThatThrownBy(() -> service.rebook(id, new RebookReservationRequest(SEVEN, 0L)))
+        assertThat(child.getOriginalReservationId()).isEqualTo(id);
+        assertThat(service.rebook(id, new RebookReservationRequest(SEVEN, 0L)).reservationId())
+                .isEqualTo(created.reservationId());
+    }
+
+    @Test
+    void 반복_실패해도_다시_요청할_수_있고_같은_흐름에서_거절된_날짜와_시간만_막는다() {
+        long user = 1006L;
+        given(currentUser.currentUserId()).willReturn(user);
+        points.earn(user, 3000, "가입", PointSourceType.USER, user);
+        long first = anywhere(user, SIX, 0);
+        service.setAlternativesByAdmin(first, List.of());
+        assertThatThrownBy(() -> service.rebook(first, full(SIX, 0, "예약자", null)))
+                .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.REJECTED_TIME);
+
+        long second = service.rebook(first, full(SEVEN, 1000, "예약자", null)).reservationId();
+        assertThat(points.getBalance(user)).isEqualTo(2000);
+        clock.advance(Duration.ofHours(30));   // 첫 실패의 유효기간이 지난 뒤 두 번째 요청도 실패
+        service.setAlternativesByAdmin(second, List.of());
+        assertThat(points.getBalance(user)).isEqualTo(3000);
+        service.setAlternativesByAdmin(second, List.of());
+        assertThat(points.getBalance(user)).isEqualTo(3000);
+
+        var shown = service.getMyAlternatives(second);
+        assertThat(shown.expired()).isFalse();
+        assertThat(shown.rejectedTimes()).containsExactly(SIX, SEVEN);
+        assertThat(service.startRebook(second).rejectedTimes()).containsExactly(SIX, SEVEN);
+        for (LocalDateTime rejected : List.of(SIX, SEVEN)) {
+            assertThatThrownBy(() -> service.rebook(second, full(rejected, 0, "예약자", null)))
+                    .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.REJECTED_TIME);
+        }
+        LocalDateTime sameTimeNextDay = SIX.plusDays(1);
+        long third = service.rebook(second, full(sameTimeNextDay, 3000, "예약자", null)).reservationId();
+        assertThat(points.getBalance(user)).isZero();
+        assertThat(reservations.findById(third).orElseThrow().getOriginalReservationId()).isEqualTo(second);
+        assertThat(reservations.findById(first).orElseThrow().getReservationStatus()).isEqualTo(ReservationStatus.FAILED);
+        assertThat(reservations.findById(second).orElseThrow().getReservationStatus()).isEqualTo(ReservationStatus.FAILED);
+        // 오래된 실패 예약에서 다른 조건으로 다시 요청하면 이미 접수된 재요청과 충돌한다
+        assertThatThrownBy(() -> service.rebook(first, full(SIX.plusDays(2), 0, "예약자", null)))
                 .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.REBOOKING_CONFLICT);
+    }
+
+    @Test
+    void 실패_처리_후_24시간이_지나면_만료되고_작성을_시작하지_않은_요청은_거절한다() {
+        long user = 1007L;
+        given(currentUser.currentUserId()).willReturn(user);
+        points.earn(user, 1000, "가입", PointSourceType.USER, user);
+        long id = anywhere(user, SIX, 1000);
+        points.use(user, 1000, "기존 예약", PointSourceType.RESERVATION, id);
+        var ids = List.of(5L);
+        given(restaurants.countActiveByIds(ids)).willReturn(1L);
+        given(restaurants.findActiveDetails(any())).willAnswer(call ->
+                call.<List<Long>>getArgument(0).stream().map(this::alternativeRestaurant).toList());
+        service.setAlternativesByAdmin(id, ids);
+        assertThat(points.getBalance(user)).isEqualTo(1000);
+
+        clock.advance(Duration.ofHours(24).minusNanos(1000));
+        var justBefore = service.getMyAlternatives(id);
+        assertThat(justBefore.expired()).isFalse();
+        assertThat(justBefore.alternatives().restaurants()).hasSize(1);
+
+        clock.advance(Duration.ofNanos(1000));   // 정각 = 만료
+        var expired = service.getMyAlternatives(id);
+        assertThat(expired.expired()).isTrue();
+        assertThat(expired.alternatives().restaurants()).isEmpty();
+        assertThatThrownBy(() -> service.startRebook(id))
+                .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.ALTERNATIVES_EXPIRED);
+        assertThatThrownBy(() -> service.rebook(id, full(SEVEN, 0, "예약자", null)))
+                .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.ALTERNATIVES_EXPIRED);
+        assertThat(entries.existsById(id)).isFalse();
+        assertThat(reservations.findByOriginalReservationId(id)).isEmpty();
+        Reservation original = reservations.findById(id).orElseThrow();
+        assertThat(original.getReservationStatus()).isEqualTo(ReservationStatus.FAILED);
+        assertThat(points.getBalance(user)).isEqualTo(1000);
+    }
+
+    @Test
+    void 유효기간_안에_작성을_시작했으면_만료_뒤에도_제출할_수_있다() throws Exception {
+        long user = 1008L;
+        given(currentUser.currentUserId()).willReturn(user);
+        long id = anywhere(user, SIX, 0);
+        service.changeStatusByAdmin(id, ReservationStatus.FAILED);
+        clock.advance(Duration.ofHours(23).plusMinutes(59));
+        assertThat(service.getMyAlternatives(id).rebookStartedAt()).isNull();   // 열람만으로는 시작이 아니다
+        assertThat(entries.existsById(id)).isFalse();
+
+        var start = new CyclicBarrier(2);
+        Callable<Instant> request = () -> {
+            start.await(10, TimeUnit.SECONDS);
+            return service.startRebook(id).startedAt();
+        };
+        var pool = Executors.newFixedThreadPool(2);
+        Instant startedAt;
+        try {
+            var a = pool.submit(request);
+            var b = pool.submit(request);
+            startedAt = a.get(15, TimeUnit.SECONDS);
+            assertThat(b.get(15, TimeUnit.SECONDS)).isEqualTo(startedAt);
+        } finally {
+            pool.shutdownNow();
+        }
+        assertThat(startedAt).isEqualTo(clock.instant());
+        var started = service.startRebook(id);
+        assertThat(started.reservation().reserverName()).isEqualTo("예약자");
+        assertThat(started.reservation().requestNote()).isEqualTo("창가");
+        assertThat(started.reservation().reservedAt()).isEqualTo(SIX);
+        assertThat(started.expiresAt()).isEqualTo(START.plus(Duration.ofHours(24)));
+
+        clock.advance(Duration.ofDays(2));
+        assertThat(service.startRebook(id).startedAt()).isEqualTo(startedAt);
+        var shown = service.getMyAlternatives(id);
+        assertThat(shown.expired()).isTrue();
+        assertThat(shown.rebookStartedAt()).isEqualTo(startedAt);
+        long child = service.rebook(id, full(SEVEN, 0, "예약자", "창가")).reservationId();
+        assertThat(service.startRebook(id).rebookedReservationId()).isEqualTo(child);
+    }
+
+    @Test
+    void 타인의_예약이나_실패하지_않은_예약은_재요청할_수_없다() {
+        long owner = 1009L;
+        long id = anywhere(owner, SIX, 0);
+        given(currentUser.currentUserId()).willReturn(owner);
+        assertThatThrownBy(() -> service.startRebook(id))
+                .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.INVALID_PAYMENT_TRANSITION);
+        assertThatThrownBy(() -> service.rebook(id, full(SEVEN, 0, "예약자", null)))
+                .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.INVALID_PAYMENT_TRANSITION);
+        service.changeStatusByAdmin(id, ReservationStatus.FAILED);
+
+        given(currentUser.currentUserId()).willReturn(1010L);
+        assertThatThrownBy(() -> service.getMyAlternatives(id))
+                .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.NOT_FOUND);
+        assertThatThrownBy(() -> service.startRebook(id))
+                .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.NOT_FOUND);
+        assertThatThrownBy(() -> service.rebook(id, full(SEVEN, 0, "예약자", null)))
+                .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.NOT_FOUND);
+        assertThat(entries.existsById(id)).isFalse();
     }
 
     @Test
@@ -151,17 +342,20 @@ class ReservationAlternativesMySqlTest {
         given(restaurants.countActiveByIds(ids)).willReturn(3L);
         given(restaurants.findActiveDetails(any())).willAnswer(call ->
                 call.<List<Long>>getArgument(0).stream().map(this::alternativeRestaurant).toList());
-        service.setAlternativesByAdmin(id, List.of(), ids);
+        service.setAlternativesByAdmin(id, ids);
         var cards = service.getMyAlternatives(id).alternatives().restaurants();
         assertThat(cards).extracting("restaurantId").containsExactly(3L, 2L, 1L);
         assertThat(cards.getFirst().rating()).isEqualByComparingTo("4.8");
         assertThat(cards.getFirst().foodCategory()).isEqualTo("교자");
 
+        clock.advance(Duration.ofHours(1));
         var reordered = List.of(1L, 3L, 2L);
         given(restaurants.countActiveByIds(reordered)).willReturn(3L);
-        service.setAlternativesByAdmin(id, List.of(), reordered);
+        service.setAlternativesByAdmin(id, reordered);
         assertThat(service.getAlternativesByAdmin(id).restaurants()).extracting("restaurantId")
                 .containsExactly(1L, 3L, 2L);
+        // 대안 재등록은 실패 시각(유효기간 기준)을 바꾸지 않는다
+        assertThat(reservations.findById(id).orElseThrow().getFailedAt()).isEqualTo(START);
         assertThatThrownBy(() -> service.cancel(id))
                 .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.CANNOT_CANCEL);
         assertThatThrownBy(() -> service.changeStatusByAdmin(id, ReservationStatus.CONFIRMED))
@@ -169,32 +363,64 @@ class ReservationAlternativesMySqlTest {
     }
 
     @Test
-    void 등록하지_않은_시간이나_삭제된_식당으로_재예약할_수_없고_타인은_접근할_수_없다() {
+    void 잘못된_대안_식당은_거절하고_삭제된_식당으로는_재요청할_수_없다() {
         long owner = 1002L;
         long id = reservations.saveAndFlush(Reservation.standard(owner, "예약자", 17L, SIX,
                 2, 0, 0, null, 0, 4000)).getId();
         given(currentUser.currentUserId()).willReturn(owner);
-        assertThatThrownBy(() -> service.setAlternativesByAdmin(id, List.of(SIX.plusMinutes(15)), List.of()))
+        assertThatThrownBy(() -> service.setAlternativesByAdmin(id, List.of(1L, 2L, 3L, 4L)))
                 .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.INVALID_ALTERNATIVES);
-        assertThatThrownBy(() -> service.setAlternativesByAdmin(id, List.of(), List.of(1L, 2L, 3L, 4L)))
+        assertThatThrownBy(() -> service.setAlternativesByAdmin(id, List.of(2L, 2L)))
                 .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.INVALID_ALTERNATIVES);
-        assertThatThrownBy(() -> service.setAlternativesByAdmin(id, List.of(), List.of(99L)))
+        assertThatThrownBy(() -> service.setAlternativesByAdmin(id, List.of(17L)))
                 .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.INVALID_ALTERNATIVES);
-        assertThat(reservations.findById(id).orElseThrow().getReservationStatus()).isEqualTo(ReservationStatus.REQUESTED);
-        service.changeStatusByAdmin(id, ReservationStatus.FAILED);
-        assertThat(service.getMyAlternatives(id).alternatives().times()).isEmpty();
-        service.setAlternativesByAdmin(id, List.of(SEVEN), List.of());
-        assertThatThrownBy(() -> service.rebook(id, new RebookReservationRequest(SIX.plusMinutes(30), 0L)))
+        assertThatThrownBy(() -> service.setAlternativesByAdmin(id, List.of(99L)))
                 .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.INVALID_ALTERNATIVES);
-        assertThatThrownBy(() -> service.rebook(id, new RebookReservationRequest(SEVEN, 0L)))
+        Reservation untouched = reservations.findById(id).orElseThrow();
+        assertThat(untouched.getReservationStatus()).isEqualTo(ReservationStatus.REQUESTED);
+        assertThat(untouched.getFailedAt()).isNull();
+
+        service.setAlternativesByAdmin(id, List.of());
+        assertThatThrownBy(() -> service.startRebook(id))
                 .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.RESTAURANT_NOT_FOUND);
-        given(currentUser.currentUserId()).willReturn(1003L);
-        assertThatThrownBy(() -> service.getMyAlternatives(id))
-                .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.NOT_FOUND);
-        assertThatThrownBy(() -> service.rebook(id, new RebookReservationRequest(SEVEN, 0L)))
-                .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.NOT_FOUND);
-        given(currentUser.currentUserId()).willReturn(owner);
+        assertThatThrownBy(() -> service.rebook(id, full(SEVEN, 0, "예약자", null)))
+                .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.RESTAURANT_NOT_FOUND);
+        assertThat(reservations.findByOriginalReservationId(id)).isEmpty();
         given(restaurants.existsActiveById(17L)).willReturn(true);
-        assertThat(service.rebook(id, new RebookReservationRequest(SEVEN, 0L)).restaurantId()).isEqualTo(17L);
+        assertThat(service.rebook(id, full(SEVEN, 0, "예약자", null)).restaurantId()).isEqualTo(17L);
+    }
+
+    static class MutableClock extends Clock {
+
+        private final AtomicReference<Instant> instant;
+        private final ZoneId zone;
+
+        MutableClock(AtomicReference<Instant> instant, ZoneId zone) {
+            this.instant = instant;
+            this.zone = zone;
+        }
+
+        void set(Instant value) {
+            instant.set(value);
+        }
+
+        void advance(Duration duration) {
+            instant.updateAndGet(value -> value.plus(duration));
+        }
+
+        @Override
+        public ZoneId getZone() {
+            return zone;
+        }
+
+        @Override
+        public Clock withZone(ZoneId zone) {
+            return new MutableClock(instant, zone);
+        }
+
+        @Override
+        public Instant instant() {
+            return instant.get();
+        }
     }
 }

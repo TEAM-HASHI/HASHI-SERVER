@@ -1,6 +1,38 @@
 package org.sopt.hashi.reservation.dto;
 
+import io.swagger.v3.oas.annotations.media.Schema;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.util.List;
 import org.sopt.hashi.reservation.ReservationAlternativesInfo;
 
-public record ReservationAlternativesResponse(ReservationDetailResponse reservation,
-                                             ReservationAlternativesInfo alternatives) {}
+/**
+ * 실패한 내 예약의 대안 화면 응답. {@code expired}가 true면 만료 안내 화면을 보여 주고 대안 식당은 비운다.
+ *
+ * @param rejectedTimes 같은 재요청 흐름에서 거절된 방문 일시(정확한 날짜·시간 조합). 예약하기 화면에서 비활성화한다
+ */
+public record ReservationAlternativesResponse(
+        ReservationDetailResponse reservation,
+        Alternatives alternatives,
+        @Schema(description = "실패 처리 시각") Instant failedAt,
+        @Schema(description = "대안 안내 만료 시각(실패 처리 + 24시간, 미포함). 실패 시각을 알 수 없으면 null")
+        Instant expiresAt,
+        @Schema(description = "대안 안내가 만료됐는지. 만료 후에도 이미 작성을 시작한 재요청은 제출할 수 있다")
+        boolean expired,
+        @Schema(description = "유효기간 안에 재요청 작성을 시작한 시각. 시작하지 않았으면 null")
+        Instant rebookStartedAt,
+        List<LocalDateTime> rejectedTimes) {
+
+    /**
+     * @param times 더 이상 쓰지 않는 어드민 대안 시간. 이전 버전 앱 호환을 위해 항상 빈 목록으로 내려준다
+     */
+    public record Alternatives(
+            @Deprecated @Schema(deprecated = true, description = "사용 중단. 항상 빈 목록") List<LocalDateTime> times,
+            List<ReservationAlternativesInfo.Restaurant> restaurants,
+            Long rebookedReservationId) {
+
+        public static Alternatives from(ReservationAlternativesInfo info) {
+            return new Alternatives(List.of(), info.restaurants(), info.rebookedReservationId());
+        }
+    }
+}

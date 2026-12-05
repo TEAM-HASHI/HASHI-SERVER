@@ -1,6 +1,5 @@
 package org.sopt.hashi.reservation.service;
 
-import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -75,8 +74,8 @@ class ReservationPortImpl implements ReservationPort {
     }
 
     @Override
-    public ReservationAlternativesInfo setAlternativesByAdmin(Long id, List<LocalDateTime> times, List<Long> ids) {
-        return reservationService.setAlternativesByAdmin(id, times, ids);
+    public ReservationAlternativesInfo setAlternativesByAdmin(Long id, List<Long> ids) {
+        return reservationService.setAlternativesByAdmin(id, ids);
     }
 
     @Override

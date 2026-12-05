@@ -1,6 +1,7 @@
 package org.sopt.hashi.reservation.service;
 
 import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
@@ -26,9 +27,12 @@ import org.sopt.hashi.reservation.ReservationStatus;
 import org.sopt.hashi.reservation.ReservationType;
 import org.sopt.hashi.reservation.code.ReservationErrorCode;
 import org.sopt.hashi.reservation.domain.Reservation;
+import org.sopt.hashi.reservation.domain.ReservationRebookEntry;
+import org.sopt.hashi.reservation.domain.ReservationRebookEntryRepository;
 import org.sopt.hashi.reservation.domain.ReservationRepository;
 import org.sopt.hashi.reservation.dto.CreateAnywhereReservationRequest;
 import org.sopt.hashi.reservation.dto.CreateReservationRequest;
+import org.sopt.hashi.reservation.dto.RebookStartResponse;
 import org.sopt.hashi.reservation.dto.ReservationAlternativesResponse;
 import org.sopt.hashi.reservation.dto.RebookReservationRequest;
 import org.sopt.hashi.reservation.dto.ReservationDetailResponse;
@@ -72,6 +76,7 @@ public class ReservationService {
     private static final String POINT_USE_REASON = "예약 결제 수수료";
 
     private final ReservationRepository reservationRepository;
+    private final ReservationRebookEntryRepository rebookEntryRepository;
     private final RestaurantPort restaurantPort;
     private final MediaPort mediaPort;
     private final PointPort pointPort;
@@ -82,6 +87,7 @@ public class ReservationService {
     private final Clock clock;
 
     public ReservationService(ReservationRepository reservationRepository,
+                              ReservationRebookEntryRepository rebookEntryRepository,
                               RestaurantPort restaurantPort,
                               MediaPort mediaPort,
                               PointPort pointPort,
@@ -91,6 +97,7 @@ public class ReservationService {
                               ApplicationEventPublisher eventPublisher,
                               @Qualifier("japanClock") Clock clock) {
         this.reservationRepository = reservationRepository;
+        this.rebookEntryRepository = rebookEntryRepository;
         this.restaurantPort = restaurantPort;
         this.mediaPort = mediaPort;
         this.pointPort = pointPort;
@@ -398,18 +405,21 @@ public class ReservationService {
         restoreUsedPointIfRefundable(reservation, refundable);
     }
 
-    /** 실패 처리와 기존 사용 포인트 복원, 대안 등록을 함께 커밋한다. */
+    /**
+     * [어드민] 실패 처리와 기존 사용 포인트 복원, 대안 식당(0~3곳) 등록을 함께 커밋한다. 이미 실패한 예약이면 대안 식당만
+     * 교체하고 실패 시각(대안 유효기간 기준)은 바꾸지 않는다.
+     */
     @Transactional
-    public ReservationAlternativesInfo setAlternativesByAdmin(Long id, List<LocalDateTime> times, List<Long> ids) {
+    public ReservationAlternativesInfo setAlternativesByAdmin(Long id, List<Long> ids) {
         Long adminId = currentActorProvider.currentActor().subjectId();
         Reservation original = reservationRepository.findForUpdate(id)
                 .orElseThrow(() -> new BusinessException(ReservationErrorCode.NOT_FOUND));
         applyAdminStatus(original, ReservationStatus.FAILED);
-        original.replaceAlternatives(times, ids, LocalDateTime.now(clock));
+        original.replaceAlternatives(ids);
         if (!ids.isEmpty() && restaurantPort.countActiveByIds(ids) != ids.size()) {
             throw new BusinessException(ReservationErrorCode.INVALID_ALTERNATIVES);
         }
-        log.info("예약 실패 대안 등록. adminId={}, reservationId={}", adminId, id);
+        log.info("예약 실패 대안 등록. adminId={}, reservationId={}, restaurantCount={}", adminId, id, ids.size());
         return alternatives(original);
     }
 
@@ -420,22 +430,69 @@ public class ReservationService {
         return alternatives(original);
     }
 
+    /**
+     * 실패한 내 예약의 대안 화면 정보. 실패 처리 후 24시간이 지났으면 만료로 표시하고 대안 식당을 비운다 — 예약 자체는
+     * 실패 상태로 남고 포인트도 다시 처리하지 않는다. 열람만으로는 작성 시작 기록을 남기지 않는다.
+     */
     @Transactional(readOnly = true)
     public ReservationAlternativesResponse getMyAlternatives(Long id) {
         Long userId = currentUserProvider.currentUserId();
         Reservation original = reservationRepository.findById(id).filter(row -> row.ownedBy(userId))
                 .orElseThrow(() -> new BusinessException(ReservationErrorCode.NOT_FOUND));
-        if (original.getReservationStatus() != ReservationStatus.FAILED) {
+        requireFailed(original);
+        boolean expired = !original.alternativesOpenAt(clock.instant());
+        ReservationAlternativesInfo registered = alternatives(original);
+        ReservationAlternativesInfo shown = expired
+                ? new ReservationAlternativesInfo(List.of(), registered.rebookedReservationId())
+                : registered;
+        Instant startedAt = rebookEntryRepository.findById(id).map(ReservationRebookEntry::getStartedAt).orElse(null);
+        return new ReservationAlternativesResponse(toDetailResponse(original),
+                ReservationAlternativesResponse.Alternatives.from(shown),
+                original.getFailedAt(), original.alternativesExpiresAt(), expired, startedAt,
+                reservationRepository.findRejectedTimesInRebookChain(id));
+    }
+
+    /**
+     * 같은 식당 재요청 작성을 시작한다(대안 화면의 `다른 시간으로 예약하기`). 유효기간 안이면 서버 시각으로 시작 기록을
+     * 남기고, 이후 만료돼도 이 실패 예약의 재요청은 제출할 수 있다. 다시 호출하면 처음 기록을 그대로 돌려준다.
+     * 기록이 없는데 유효기간이 지났으면 만료로 거절한다. 이미 재요청을 접수했으면 기록 없이 그 예약 ID를 알려 준다.
+     */
+    @Transactional
+    public RebookStartResponse startRebook(Long id) {
+        Long userId = currentUserProvider.currentUserId();
+        Reservation original = reservationRepository.findOwnedForUpdate(id, userId)
+                .orElseThrow(() -> new BusinessException(ReservationErrorCode.NOT_FOUND));
+        requireFailed(original);
+        Long rebookedId = reservationRepository.findByOriginalReservationId(id).map(Reservation::getId).orElse(null);
+        Instant startedAt = rebookEntryRepository.findById(id).map(ReservationRebookEntry::getStartedAt)
+                .orElseGet(() -> rebookedId == null ? recordRebookEntry(original) : null);
+        return new RebookStartResponse(toDetailResponse(original),
+                reservationRepository.findRejectedTimesInRebookChain(id), startedAt,
+                original.alternativesExpiresAt(), rebookedId);
+    }
+
+    private Instant recordRebookEntry(Reservation original) {
+        Instant now = clock.instant();
+        if (!original.alternativesOpenAt(now)) {
+            throw new BusinessException(ReservationErrorCode.ALTERNATIVES_EXPIRED);
+        }
+        requireRebookableRestaurant(original);
+        ReservationRebookEntry entry = rebookEntryRepository.save(ReservationRebookEntry.start(original, now));
+        log.info("예약 재요청 작성 시작. reservationId={}", original.getId());
+        return entry.getStartedAt();
+    }
+
+    private void requireFailed(Reservation reservation) {
+        if (reservation.getReservationStatus() != ReservationStatus.FAILED) {
             throw new BusinessException(ReservationErrorCode.INVALID_PAYMENT_TRANSITION);
         }
-        ReservationAlternativesInfo registered = alternatives(original);
-        LocalDateTime now = LocalDateTime.now(clock);
-        boolean available = original.getReservationType() == ReservationType.ANYWHERE
-                || restaurantPort.existsActiveById(original.getRestaurantId());
-        List<LocalDateTime> times = available ? registered.times().stream().filter(time -> time.isAfter(now)).toList()
-                : List.of();
-        return new ReservationAlternativesResponse(toDetailResponse(original),
-                new ReservationAlternativesInfo(times, registered.restaurants(), registered.rebookedReservationId()));
+    }
+
+    private void requireRebookableRestaurant(Reservation original) {
+        if (original.getReservationType() == ReservationType.STANDARD
+                && !restaurantPort.existsActiveById(original.getRestaurantId())) {
+            throw new BusinessException(ReservationErrorCode.RESTAURANT_NOT_FOUND);
+        }
     }
 
     private ReservationAlternativesInfo alternatives(Reservation original) {
@@ -444,29 +501,58 @@ public class ReservationService {
                 .map(r -> new ReservationAlternativesInfo.Restaurant(
                         r.id(), r.name(), r.area(), r.foodCategory(), r.rating(), r.imageUrls()))
                 .toList();
-        return new ReservationAlternativesInfo(original.getAlternativeTimes().stream().sorted().toList(), cards,
+        return new ReservationAlternativesInfo(cards,
                 reservationRepository.findByOriginalReservationId(original.getId()).map(Reservation::getId).orElse(null));
     }
 
+    /**
+     * 실패한 예약과 같은 식당에 새 예약을 요청한다. 실패한 예약 한 건에서 재요청은 한 건이며(원 예약 ID 유일), 같은 내용의
+     * 재전송은 이미 만든 예약을 돌려준다. 새 요청이 다시 실패하면 그 실패 예약에서 다음 재요청을 하므로 횟수 제한은 없다.
+     *
+     * <p>유효기간(실패 처리 후 24시간) 안이거나, 그 안에 작성을 시작한 기록이 있어야 한다. 같은 흐름에서 거절된 정확한
+     * 날짜·시간은 받지 않는다. 실패한 예약의 포인트는 실패 처리 때 이미 복원됐고, 이번 요청에는 사용자가 고른 포인트만
+     * 같은 트랜잭션에서 차감한다(잔액 부족이면 예약도 저장하지 않는다).
+     */
     @Transactional
     public ReservationResponse rebook(Long id, RebookReservationRequest request) {
         Long userId = currentUserProvider.currentUserId();
         lockActiveReserver(userId);
         Reservation original = reservationRepository.findOwnedForUpdate(id, userId)
                 .orElseThrow(() -> new BusinessException(ReservationErrorCode.NOT_FOUND));
+        requireFailed(original);
+        Reservation.RebookDraft draft = toDraft(original, request);
         Optional<Reservation> existing = reservationRepository.findByOriginalReservationId(id);
         if (existing.isPresent()) {
             Reservation child = existing.get();
-            if (!child.getReservedAt().equals(request.reservedAt()) || child.getUsedPoint() != request.usedPoint()) {
+            if (!child.sameRequestAs(draft)) {
                 throw new BusinessException(ReservationErrorCode.REBOOKING_CONFLICT);
             }
             return toResponse(child);
         }
-        Reservation child = original.rebook(request.reservedAt(), request.usedPoint(), LocalDateTime.now(clock));
-        if (child.getReservationType() == ReservationType.STANDARD && !restaurantPort.existsActiveById(child.getRestaurantId())) {
-            throw new BusinessException(ReservationErrorCode.RESTAURANT_NOT_FOUND);
+        if (!original.alternativesOpenAt(clock.instant()) && !rebookEntryRepository.existsById(id)) {
+            throw new BusinessException(ReservationErrorCode.ALTERNATIVES_EXPIRED);
         }
-        return completeCreation(userId, reservationRepository.save(child));
+        if (reservationRepository.findRejectedTimesInRebookChain(id).contains(draft.reservedAt())) {
+            throw new BusinessException(ReservationErrorCode.REJECTED_TIME);
+        }
+        Reservation child = original.rebook(draft, LocalDateTime.now(clock));
+        requireRebookableRestaurant(child);
+        Reservation saved = reservationRepository.save(child);
+        log.info("예약 재요청 접수. originalReservationId={}, reservationId={}", id, saved.getId());
+        return completeCreation(userId, saved);
+    }
+
+    /** 예약자명·인원을 생략한 이전 버전 요청은 실패한 예약의 값을 그대로 쓴다. */
+    private Reservation.RebookDraft toDraft(Reservation original, RebookReservationRequest request) {
+        long usedPoint = request.usedPoint();
+        long amount = (request.amount() == null) ? Reservation.BASE_FEE - usedPoint : request.amount();
+        if (!request.hasReservationInfo()) {
+            return new Reservation.RebookDraft(original.getReserverName(), request.reservedAt(),
+                    original.getAdultCount(), original.getTeenCount(), original.getChildCount(),
+                    original.getRequestNote(), usedPoint, amount);
+        }
+        return new Reservation.RebookDraft(request.reserverName(), request.reservedAt(), request.adultCount(),
+                request.teenCount(), request.childCount(), request.requestNote(), usedPoint, amount);
     }
 
     /** [어드민] 예약 목록 — 전체 사용자 대상 offset 페이지네이션(최신순). statusFilter가 null이면 전체(coding-style §4-2). */

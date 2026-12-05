@@ -14,6 +14,7 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -21,7 +22,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Set;
+import java.util.Objects;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -56,6 +57,12 @@ public class Reservation extends BaseTimeEntity {
 
     /** 예약 접수 후 확정 예정까지의 고정 리드타임(일) — 도메인 규칙. */
     private static final long CONFIRM_LEAD_DAYS = 2;
+
+    /** 실패 처리 후 대안 안내와 재요청 시작이 가능한 기간 — 도메인 규칙(RESERVATION_ALTERNATIVES). */
+    public static final Duration ALTERNATIVES_VALIDITY = Duration.ofHours(24);
+
+    /** 어드민이 제시할 수 있는 대안 식당 수 상한. */
+    public static final int MAX_ALTERNATIVE_RESTAURANTS = 3;
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -128,10 +135,11 @@ public class Reservation extends BaseTimeEntity {
     @Column(name = "original_reservation_id", updatable = false)
     private Long originalReservationId;
 
-    @ElementCollection
-    @CollectionTable(name = "reservation_alternative_time", joinColumns = @JoinColumn(name = "reservation_id"))
-    @Column(name = "reserved_at", nullable = false)
-    private Set<LocalDateTime> alternativeTimes = new HashSet<>();
+    /** 실패 처리 시각(UTC 기록). 대안 안내와 재요청의 유효기간은 이 시각부터 {@link #ALTERNATIVES_VALIDITY}다. */
+    @Convert(converter = PaymentInstantConverter.class)
+    @JdbcTypeCode(SqlTypes.LOCAL_DATE_TIME)
+    @Column(name = "failed_at")
+    private Instant failedAt;
 
     @ElementCollection
     @CollectionTable(name = "reservation_alternative_restaurant", joinColumns = @JoinColumn(name = "reservation_id"))
@@ -139,32 +147,56 @@ public class Reservation extends BaseTimeEntity {
     @Column(name = "restaurant_id", nullable = false)
     private List<Long> alternativeRestaurantIds = new ArrayList<>();
 
-    public void replaceAlternatives(List<LocalDateTime> times, List<Long> restaurantIds, LocalDateTime now) {
+    /** 실패한 예약의 대안 식당을 등록 순서대로 0~3곳으로 교체한다. 원래 식당과 중복 식당은 제시하지 않는다. */
+    public void replaceAlternatives(List<Long> restaurantIds) {
         requireTransition(reservationStatus == ReservationStatus.FAILED);
-        Set<LocalDateTime> candidates = Set.of(reservedAt.minusHours(1), reservedAt.minusMinutes(30),
-                reservedAt.plusMinutes(30), reservedAt.plusHours(1));
-        if (times.size() != new HashSet<>(times).size() || !candidates.containsAll(times)
-                || times.stream().anyMatch(time -> !time.isAfter(now) && !alternativeTimes.contains(time))
-                || restaurantIds.size() > 3 || new HashSet<>(restaurantIds).size() != restaurantIds.size()
+        if (restaurantIds.size() > MAX_ALTERNATIVE_RESTAURANTS
+                || new HashSet<>(restaurantIds).size() != restaurantIds.size()
                 || (restaurantId != null && restaurantIds.contains(restaurantId))) {
             throw new BusinessException(ReservationErrorCode.INVALID_ALTERNATIVES);
         }
-        alternativeTimes.clear();
-        alternativeTimes.addAll(times);
         alternativeRestaurantIds.clear();
         alternativeRestaurantIds.addAll(restaurantIds);
     }
 
-    public Reservation rebook(LocalDateTime time, long points, LocalDateTime now) {
+    /** 대안 안내·재요청 시작이 가능한 마지막 시각(미포함). 실패 시각이 없으면 null. */
+    public Instant alternativesExpiresAt() {
+        return failedAt == null ? null : failedAt.plus(ALTERNATIVES_VALIDITY);
+    }
+
+    /** 실패 예약의 대안 안내가 아직 유효한지 — 실패 처리 후 24시간 미만. 실패 시각을 모르면 만료로 본다. */
+    public boolean alternativesOpenAt(Instant now) {
+        return reservationStatus == ReservationStatus.FAILED && failedAt != null
+                && now.isBefore(alternativesExpiresAt());
+    }
+
+    /**
+     * 실패한 예약과 같은 식당에 새 예약 요청을 만든다. 식당·유형은 그대로 두고 예약자명·인원·일시·요청사항·사용 포인트는
+     * 사용자가 다시 입력한 값을 쓴다. 유효기간·거절 시간 검증은 재요청 흐름 전체를 아는 서비스가 먼저 수행한다.
+     */
+    public Reservation rebook(RebookDraft draft, LocalDateTime now) {
         requireTransition(reservationStatus == ReservationStatus.FAILED);
-        if (!alternativeTimes.contains(time) || !time.isAfter(now)) {
+        if (!draft.reservedAt().isAfter(now)) {
             throw new BusinessException(ReservationErrorCode.INVALID_ALTERNATIVES);
         }
-        Reservation child = new Reservation(reservationType, userId, reserverName, restaurantId, restaurantName,
-                restaurantAddress, time, adultCount, teenCount, childCount, requestNote, points, BASE_FEE - points);
+        Reservation child = new Reservation(reservationType, userId, draft.reserverName(), restaurantId,
+                restaurantName, restaurantAddress, draft.reservedAt(), draft.adultCount(), draft.teenCount(),
+                draft.childCount(), draft.requestNote(), draft.usedPoint(), draft.amount());
         child.originalReservationId = id;
         return child;
     }
+
+    /** 재요청으로 이미 만든 예약이 이번 요청과 같은 내용인지 — 중복 클릭·재전송 판별용. */
+    public boolean sameRequestAs(RebookDraft draft) {
+        return reservedAt.equals(draft.reservedAt()) && reserverName.equals(draft.reserverName())
+                && adultCount == draft.adultCount() && teenCount == draft.teenCount()
+                && childCount == draft.childCount() && Objects.equals(requestNote, draft.requestNote())
+                && usedPoint == draft.usedPoint();
+    }
+
+    /** 재요청 입력값. amount는 기본 수수료 − 사용 포인트와 일치해야 한다(생성자가 검증). */
+    public record RebookDraft(String reserverName, LocalDateTime reservedAt, int adultCount, int teenCount,
+                              int childCount, String requestNote, long usedPoint, long amount) {}
 
     private Reservation(ReservationType reservationType, Long userId, String reserverName,
                         Long restaurantId, String restaurantName, String restaurantAddress,
@@ -295,6 +327,7 @@ public class Reservation extends BaseTimeEntity {
             case FAILED -> {
                 requireTransition(reservationStatus.isInProgress() && paymentStatus == PaymentStatus.PENDING);
                 paymentStatus = PaymentStatus.CANCELED;
+                failedAt = now.truncatedTo(ChronoUnit.MICROS);
             }
             case CANCELED -> paymentStatus = PaymentStatus.CANCELED;
         }
