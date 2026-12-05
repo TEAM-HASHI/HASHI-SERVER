@@ -9,6 +9,7 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -28,6 +29,7 @@ import org.sopt.hashi.review.domain.Review;
 import org.sopt.hashi.review.domain.ReviewImage;
 import org.sopt.hashi.review.domain.ReviewRepository;
 import org.sopt.hashi.review.dto.RestaurantReviewResponse;
+import org.sopt.hashi.user.block.service.UserBlockService;
 import org.sopt.hashi.user.domain.User;
 import org.sopt.hashi.user.domain.UserRepository;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -40,6 +42,7 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.MySQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -64,6 +67,8 @@ class ReviewAuthorBlockMySqlTest {
     @Autowired RestaurantRepository restaurants;
     @Autowired UserRepository users;
     @Autowired JdbcTemplate jdbc;
+    @Autowired UserBlockService userBlocks;
+    @Autowired TransactionTemplate transactions;
 
     private static long sequence = 0;
     private long restaurantId;
@@ -124,6 +129,37 @@ class ReviewAuthorBlockMySqlTest {
             assertThat(jdbc.queryForObject("select count(*) from user_block where blocker_user_id in (?, ?)",
                     Integer.class, first, second)).isEqualTo(2);
         }
+    }
+
+    @Test
+    void 회원이_겹치지_않는_차단은_같은_인덱스_갭이어도_서로_기다리지_않는다() throws Exception {
+        // 새 회원은 기존 차단 관계보다 ID가 커서 두 관계 모두 유니크 인덱스의 같은 마지막 갭에 들어간다.
+        // 존재 확인을 잠금 읽기로 하면 첫 트랜잭션의 갭 잠금 때문에 두 번째 INSERT가 기다리거나 교착된다.
+        long a = member();
+        long b = member();
+        long c = member();
+        long d = member();
+        var firstInserted = new CountDownLatch(1);
+        var releaseFirst = new CountDownLatch(1);
+        var pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<?> first = pool.submit(() -> transactions.executeWithoutResult(status -> {
+                assertThat(userBlocks.block(a, b)).isTrue();
+                firstInserted.countDown();
+                await(releaseFirst);
+            }));
+            assertThat(firstInserted.await(10, TimeUnit.SECONDS)).isTrue();
+            Future<?> second = pool.submit(() -> transactions.executeWithoutResult(status ->
+                    assertThat(userBlocks.block(c, d)).isTrue()));
+            second.get(5, TimeUnit.SECONDS);
+            releaseFirst.countDown();
+            first.get(10, TimeUnit.SECONDS);
+        } finally {
+            releaseFirst.countDown();
+            pool.shutdownNow();
+        }
+        assertThat(jdbc.queryForObject("select count(*) from user_block where blocker_user_id in (?, ?)",
+                Integer.class, a, c)).isEqualTo(2);
     }
 
     @Test
@@ -247,6 +283,17 @@ class ReviewAuthorBlockMySqlTest {
             cursor = response.nextCursor();
         }
         throw new AssertionError("pagination did not finish");
+    }
+
+    private static void await(CountDownLatch latch) {
+        try {
+            if (!latch.await(10, TimeUnit.SECONDS)) {
+                throw new AssertionError("latch timed out");
+            }
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError(exception);
+        }
     }
 
     private Callable<Void> blockAs(long viewer, long reviewId, CyclicBarrier start) {
