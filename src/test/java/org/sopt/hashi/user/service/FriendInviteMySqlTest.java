@@ -293,6 +293,51 @@ class FriendInviteMySqlTest {
     }
 
     @Test
+    void 확인_전_5분이_지나면_만료되고_확인_후에는_5분이_지나도_같은_세션에서_한번만_가입한다() {
+        authenticate(new OnboardingPrincipal(62L), AuthRoles.ONBOARDING);
+        var signup = request(62, null);
+        var stale = phone.issue(signup.phone());
+        elapse(stale.challengeId(), 6);
+        assertThatThrownBy(() -> phone.confirm(signup.phone(), stale.challengeId()))
+                .hasFieldOrPropertyWithValue("errorCode", UserErrorCode.PHONE_PROOF_REQUIRED);
+
+        var issued = phone.issue(signup.phone());
+        assertThat(phone.confirm(signup.phone(), issued.challengeId())).isTrue();
+        elapse(issued.challengeId(), 6);
+        assertThat(phone.confirm(signup.phone(), issued.challengeId())).isTrue();
+        var otherNumber = new CompleteOnboardingRequest(signup.nickname(), signup.nameEng(), signup.birthDate(),
+                request(63, null).phone(), signup.email(), null, null, null);
+        assertThatThrownBy(() -> onboarding.completeOnboarding(otherNumber))
+                .hasFieldOrPropertyWithValue("errorCode", UserErrorCode.PHONE_PROOF_REQUIRED);
+
+        long userId = onboarding.completeOnboarding(signup).userId();
+        assertThat(users.findById(userId)).isPresent();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM signup_phone_challenge WHERE challenge_id=?",
+                Integer.class, issued.challengeId().toString())).isZero();
+    }
+
+    @Test
+    void 확인한_인증도_재발급하거나_세션이_바뀌면_가입에_쓸_수_없다() {
+        authenticate(new OnboardingPrincipal(64L), AuthRoles.ONBOARDING);
+        var signup = request(64, null);
+        prove(signup.phone());
+        phone.issue(signup.phone());
+        assertThatThrownBy(() -> onboarding.completeOnboarding(signup))
+                .hasFieldOrPropertyWithValue("errorCode", UserErrorCode.PHONE_PROOF_REQUIRED);
+
+        prove(signup.phone());
+        authenticate(new OnboardingPrincipal(64L), AuthRoles.ONBOARDING);
+        assertThatThrownBy(() -> onboarding.completeOnboarding(signup))
+                .hasFieldOrPropertyWithValue("errorCode", UserErrorCode.PHONE_PROOF_REQUIRED);
+    }
+
+    /** 이 테스트의 인증 요청 시각을 지정한 분만큼 과거로 옮긴다. */
+    private void elapse(java.util.UUID challengeId, int minutes) {
+        jdbc.update("UPDATE signup_phone_challenge SET expires_at=expires_at - INTERVAL ? MINUTE WHERE challenge_id=?",
+                minutes, challengeId.toString());
+    }
+
+    @Test
     void 동일_번호를_서로_다른_트랜잭션에서_동시에_선점해도_한_건만_통과한다() throws Exception {
         byte[] digest = policy.digest("reward-phone-v1", request(71, null).phone());
         var start = new CyclicBarrier(2);
