@@ -67,7 +67,7 @@ public class OnboardingService {
             mediaPort.claimOnboardingProfile(request.profileImageAssetId(), user.getId());
             user.assignOnboardingProfileImage(request.profileImageAssetId());
         }
-        if (inviterId != null && phoneProof.claimReward(verifiedPhone)) {
+        if (inviterId != null && phoneProof.claimReward(verifiedPhone, user.getId())) {
             inviteReward.grant(inviterId, user.getId());
         }
         // 회원 생성 시점 기록 — 프로필 값은 개인정보라 ID만 남긴다

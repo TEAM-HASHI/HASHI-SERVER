@@ -25,7 +25,8 @@
 - **MUST NOT**: 엔티티(테이블) 1개당 모듈 1개로 매핑하지 않는다. "함께 바뀌고 함께 커밋되는 단위"로 묶는다.
 - **MUST**: 자식 엔티티(메뉴·사진·카드 등)는 별도 모듈이 아니라 애그리거트 루트가 소유하는 자식으로 둔다.
 
-도메인 컨텍스트(7): `restaurant` · `review` · `reservation` · `point` · `magazine` · `user` · `support`
+도메인 컨텍스트(9): `restaurant` · `review` · `reservation` · `point` · `magazine` · `user` · `support` · `exchangerate` · `notification`
+`exchangerate`는 보정 요청의 관리자 유형과 식별자를 `CurrentActorProvider`로 확인한다.
 횡단: `auth` / 진입점: `admin` / 지원: `upload`(legacy 업로드 자격 발급), `media`(이미지 asset과 파생본) / 공유 커널: `shared`
 
 ---
@@ -126,7 +127,7 @@
 - 판단 기준: **"그 작업의 성공이 상대 모듈 응답에 즉시 달려 있는가?"**
     - 예 → **포트(동기 직접 호출)**. 즉시 일관성·1:1 의존.
     - 아니오(알리고 각자 처리) → **이벤트(비동기)**. 결과적 일관성·1:N 팬아웃.
-- **SHOULD**: 이벤트는 보수적으로 최소화한다(현재 `UserWithdrawnEvent` 1건).
+- **SHOULD**: 이벤트는 보수적으로 최소화한다(현재 `UserWithdrawnEvent`·`UserLoggedOutEvent` 2건).
 
 ### 5-2. 타 도메인 목록 참조 (매핑 테이블 + 포트 enrich)
 한 모듈이 **타 도메인 엔티티 목록**을 보유해야 할 때의 표준 패턴이다. 우리 아키텍처의 사례:
@@ -160,6 +161,7 @@
 ## 6. 이벤트
 
 - **MUST**: 일반적인 모듈 이벤트 구독은 `@ApplicationModuleListener`로 처리한다.
+- 식당 상세 GET의 `RestaurantViewedEvent`는 조회가 끝난 뒤 요청 스레드에서 `@EventListener`로 처리한다. 바로 다음 최근 목록에 반영하기 위해 로그인 회원의 이력만 별도 트랜잭션에 저장하며, 저장 실패 시 상세 응답은 반환한다. 이 조회 신호는 영속 발행·재시도 대상에서 제외한다.
 - **MUST**: 외부 broker publisher처럼 DB commit 뒤 listener transaction 밖에서 network I/O를
   수행해야 하는 adapter는 관련 ADR에 근거를 남긴 경우에만 예외로 고정 ID의 `@Async`
   `@TransactionalEventListener`를 사용한다. 이 listener에는 `@Transactional`을 붙이지 않고,
@@ -214,6 +216,7 @@
   기존 URL 허용 여부와 READY URL 선택을 공유한다. 이 타입은 DB·외부 호출이 없는 순수 변환이며
   추가 Service facade가 아니다. role·정렬·개수와 `MediaPort` bulk 조회는 호출 Service가 소유한다.
 - **MUST**: 원본 확인, 변환과 삭제 같은 S3 작업은 DB 트랜잭션 안에서 실행하지 않는다. 외부 변환 요청은 commit 이후 재시도 가능한 event publication 또는 outbox로 전달한다.
+- 소식 알림의 푸시 발송(커밋 후 비동기 리스너 예외, 재제출과 발송 기한, 운영 설정)은 [`ADR 0006`](../adr/0006-notification-push-delivery.md)을 따른다.
 - 상세 결정과 외부 계약은 [`ADR 0001`](../adr/0001-media-module-and-image-pipeline.md)과 [`Image Delivery Contract v1`](../media/image-delivery-contract-v1.md)을 따른다.
 
 ---
@@ -234,12 +237,16 @@ review → restaurant, reservation, point, user   (작성자 닉네임·프사 e
 reservation → restaurant, user, point           (user의 WithdrawalBlocker 구현 포함 — 탈퇴 조건)
 magazine → restaurant                (관련 식당 큐레이션, 매핑 테이블 + RestaurantPort)
 user → restaurant, media, auth       (식당 컬렉션 — 저장 식당 매핑 테이블 + RestaurantPort enrich, 대표 이미지 MediaPort; AuthAccountPort로 온보딩 계정 연결·탈퇴 계정 정리)
-admin → restaurant, magazine, reservation, user, auth (AdminAccountPort로 확인자 표시용 로그인 ID 일괄 조회)
+restaurant → exchangerate            (메뉴 엔화 가격의 원화 환산)
+exchangerate → auth                  (수동 보정 입력자 확인)
+admin → exchangerate, restaurant, magazine, reservation, user, auth (AdminAccountPort로 확인자 표시용 로그인 ID 일괄 조회)
 upload → shared (FileStorage)         (지원 모듈; 도메인 모듈 의존 없음)
 콘텐츠 도메인 → media (MediaPort)    (일반 요청의 asset 검증, claim, role별 bulk 조회)
 도메인 backfill runner → media (MediaBackfillPort) (migration 전용 READY asset 연결)
 media → auth, shared                  (actor 조회와 인프라 공통 계약; 콘텐츠 도메인 되참조 금지)
 모든 도메인 → shared (OPEN)
 point → user                         (UserWithdrawnEvent 구독 — 포인트 소멸, FriendInviteReward 구현 — 가입 보상)
-user ⇢ point                         (UserWithdrawnEvent 발행 — 탈퇴 후속 정리는 이벤트, 토큰 무효화·계정 정리는 AuthAccountPort)
+notification → user                  (UserPort.lockActiveUser로 기기 연결·소식 알림 생성 시 활성 회원 확인, UserWithdrawnEvent 구독 — 탈퇴 회원의 기기 연결 해제와 소식 알림 삭제. 어떤 모듈도 notification을 의존하지 않는다)
+notification → auth                  (CurrentUserProvider로 로그인 사용자 확인, UserLoggedOutEvent 구독 — 로그아웃한 기기의 연결 해제와 미완료 publication 재제출; auth는 발행만 하고 notification을 알지 못한다)
+user ⇢ point, notification           (UserWithdrawnEvent 발행 — 탈퇴 후속 정리는 이벤트, 토큰 무효화·계정 정리는 AuthAccountPort)
 ```

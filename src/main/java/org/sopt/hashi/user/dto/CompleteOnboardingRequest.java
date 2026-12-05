@@ -19,7 +19,7 @@ public record CompleteOnboardingRequest(
         @Size(max = 20) String nameEng,
         @Schema(description = "생년월일", example = "1998-01-01")
         @NotNull(message = "생년월일은 필수입니다") @Past(message = "생년월일은 과거 날짜여야 합니다") LocalDate birthDate,
-        @Schema(description = "연락처 — 하이픈 없이 숫자 10~11자리", example = "01078757856")
+        @Schema(description = "연락처 — 인증 활성 시 인증한 010 번호 11자리. 비활성 시 하이픈 없이 숫자 10~11자리", example = "01078757856")
         @NotBlank(message = "연락처는 필수입니다")
         @Pattern(regexp = "^0\\d{9,10}$", message = "연락처는 하이픈 없이 숫자 10~11자리로 입력해주세요") String phone,
         @Schema(description = "이메일", example = "hashi@example.com")

@@ -5,6 +5,7 @@ import org.sopt.hashi.auth.internal.kakao.KakaoLoginResponse;
 import org.sopt.hashi.auth.internal.kakao.KakaoLoginRequest;
 import org.sopt.hashi.auth.internal.jwt.MemberPrincipal;
 import org.sopt.hashi.auth.internal.UserAuthService;
+import org.sopt.hashi.auth.internal.LogoutEventPublisher;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -83,19 +84,24 @@ public class AuthController {
         return SuccessResponse.of(AuthSuccessCode.TOKEN_REISSUED);
     }
 
-    /** 로그아웃 — 리프레시 토큰을 폐기(Redis 삭제)하고 쿠키를 만료시킨다. */
+    /**
+     * 로그아웃 — 리프레시 토큰을 폐기(Redis 삭제)하고 쿠키를 만료시킨다.
+     * {@code X-Installation-Id} 헤더를 보내면 그 기기로 가던 이 회원의 알림 연결도 끊는다.
+     */
     @ApiException(value = AuthErrorCode.class,
             codes = {"INVALID_TOKEN", "EXPIRED_TOKEN", "REFRESH_TOKEN_NOT_FOUND"})
     @ApiException(value = CommonErrorCode.class, codes = {"FORBIDDEN"})
     @ApiSuccess(value = AuthSuccessCode.class, codes = {"LOGOUT_SUCCESS"})
     @PostMapping("/logout")
     public SuccessResponse<Void> logout(@RequestHeader(value = HttpHeaders.ORIGIN, required = false) String origin,
+                                        @RequestHeader(value = LogoutEventPublisher.INSTALLATION_ID_HEADER,
+                                                required = false) String installationId,
                                         HttpServletRequest request,
                                         HttpServletResponse response) {
         validateOrigin(origin);
         String presentedRefreshToken = cookieUtil.extractRefreshToken(request)
                 .orElseThrow(() -> new BusinessException(AuthErrorCode.REFRESH_TOKEN_NOT_FOUND));
-        userAuthService.logout(presentedRefreshToken);
+        userAuthService.logout(presentedRefreshToken, installationId);
         response.addHeader(HttpHeaders.SET_COOKIE, cookieUtil.expireRefreshTokenCookie().toString());
         return SuccessResponse.of(AuthSuccessCode.LOGOUT_SUCCESS);
     }

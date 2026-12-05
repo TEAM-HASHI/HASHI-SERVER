@@ -84,19 +84,33 @@ public class SignupPhoneStore {
         }
     }
 
+    /** 이미 지급한 번호는 건너뛴다. 보상을 받은 회원이 탈퇴한 지 90일이 지난 번호만 다시 지급한다. */
     @Transactional(propagation = Propagation.MANDATORY)
-    public boolean claimReward(byte[] phone) {
+    public boolean claimReward(byte[] phone, long userId) {
         try {
-            db.update("INSERT INTO invite_rewarded_phone(phone_digest) VALUES (?)", phone);
+            db.update("INSERT INTO invite_rewarded_phone(phone_digest,user_id) VALUES (?,?)", phone, userId);
             return true;
         } catch (DuplicateKeyException alreadyRewarded) {
-            return false;
+            return db.update("""
+                    UPDATE invite_rewarded_phone SET user_id=?, withdrawn_at=NULL
+                    WHERE phone_digest=? AND withdrawn_at<UTC_TIMESTAMP(6) - INTERVAL 90 DAY
+                    """, userId, phone) == 1;
         }
+    }
+
+    /** 보상을 받은 회원이 탈퇴하면 회원 ID를 지우고 재지급 제한 기간의 시작 시각을 남긴다. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void releaseOnWithdrawal(long userId) {
+        db.update("UPDATE invite_rewarded_phone SET user_id=NULL, withdrawn_at=UTC_TIMESTAMP(6) WHERE user_id=?", userId);
     }
 
     public void purgeExpired() {
         db.update("DELETE FROM member_phone_verification WHERE phone IS NULL ORDER BY id LIMIT 1000");
         db.update("DELETE FROM signup_phone_challenge WHERE expires_at<=UTC_TIMESTAMP(6) ORDER BY expires_at LIMIT 1000");
         db.update("DELETE FROM signup_phone_rate_limit WHERE expires_at<=UTC_TIMESTAMP(6) ORDER BY expires_at LIMIT 1000");
+        db.update("""
+                DELETE FROM invite_rewarded_phone WHERE withdrawn_at<UTC_TIMESTAMP(6) - INTERVAL 90 DAY
+                ORDER BY withdrawn_at LIMIT 1000
+                """);
     }
 }

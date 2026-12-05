@@ -49,6 +49,14 @@ public class SecurityConfig {
      */
     static final String[] TERMS_PUBLIC_GET_PATHS = {"/api/v1/terms", "/api/v1/terms/*"};
     static final String[] NOTICE_PUBLIC_GET_PATHS = {"/api/v1/notices", "/api/v1/notices/*"};
+    /**
+     * 기기별 알림 수신 설정(#311) — 비로그인 기기도 설정을 등록·조회·변경한다. 요청 주체는 토큰이 아니라
+     * 설치 ID 헤더로 식별하며, 로그인 사용자 연결은 notification Service가 판정한다.
+     */
+    static final String[] NOTIFICATION_DEVICE_PUBLIC_PATHS = {
+            "/api/v1/notification-devices/me",
+            "/api/v1/notification-devices/me/**"
+    };
     static final String[] COLLECTION_PUBLIC_GET_PATHS = {
             "/api/v1/collections/*",
             "/api/v1/collections/*/restaurants",
@@ -92,6 +100,7 @@ public class SecurityConfig {
                         // 매거진 조회는 공개지만 좋아요는 회원만 — permitAll(/api/v1/magazines/**)보다 먼저 매칭한다.
                         .requestMatchers(MAGAZINE_LIKE_PATH).hasRole("USER")
                         .requestMatchers(PUBLIC_PATHS).permitAll()
+                        .requestMatchers(NOTIFICATION_DEVICE_PUBLIC_PATHS).permitAll()
                         .requestMatchers(HttpMethod.GET, COLLECTION_PUBLIC_GET_PATHS).permitAll()
                         .requestMatchers(HttpMethod.GET, NOTICE_PUBLIC_GET_PATHS).permitAll()
                         .requestMatchers(HttpMethod.GET, TERMS_PUBLIC_GET_PATHS).permitAll()

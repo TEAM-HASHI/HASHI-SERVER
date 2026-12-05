@@ -41,9 +41,11 @@ class UserAuthServiceTest {
     private final org.sopt.hashi.auth.internal.token.SessionTokenStore sessions =
             Mockito.mock(org.sopt.hashi.auth.internal.token.SessionTokenStore.class);
 
+    private final org.sopt.hashi.auth.internal.LogoutEventPublisher logoutEvents = Mockito.mock(org.sopt.hashi.auth.internal.LogoutEventPublisher.class);
+
     private final UserAuthService service = new UserAuthService(
             kakaoOAuthClient, authAccountService, jwtProvider, refreshTokenStore, onboardingTokenStore,
-            tokenBlacklist, sessions);
+            tokenBlacklist, sessions, logoutEvents);
 
     @Test
     void 새_웹_토큰은_자기_세션만_회전한다() {
@@ -53,7 +55,7 @@ class UserAuthServiceTest {
         given(jwtProvider.createSessionAccessToken(7L, "sid", "web")).willReturn("access");
         service.reissue("old");
         verify(sessions).rotate(7L, "sid", "web", "old", "new");
-        service.logout("old");
+        service.logout("old", null);
         verify(sessions).revoke(7L, "sid", "web", "old");
     }
 
@@ -62,7 +64,7 @@ class UserAuthServiceTest {
         given(jwtProvider.parse("app")).willReturn(new JwtClaims(7L, AuthRoles.USER,
                 JwtProvider.TYPE_REFRESH, "sid", "app"));
         assertThatThrownBy(() -> service.reissue("app")).isInstanceOf(BusinessException.class);
-        assertThatThrownBy(() -> service.logout("app")).isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> service.logout("app", null)).isInstanceOf(BusinessException.class);
         Mockito.verifyNoInteractions(sessions, refreshTokenStore);
     }
 
@@ -127,9 +129,34 @@ class UserAuthServiceTest {
         given(jwtProvider.parse("userRefresh"))
                 .willReturn(new JwtClaims(7L, AuthRoles.USER, JwtProvider.TYPE_REFRESH));
 
-        service.logout("userRefresh");
+        service.logout("userRefresh", null);
 
         verify(refreshTokenStore).revoke(AuthRoles.USER, 7L);
+    }
+
+    @Test
+    @DisplayName("로그아웃 시 세션을 폐기한 뒤 로그아웃한 회원과 기기를 이벤트 발행기로 넘긴다")
+    void 로그아웃_이벤트_발행() {
+        given(jwtProvider.parse("userRefresh"))
+                .willReturn(new JwtClaims(7L, AuthRoles.USER, JwtProvider.TYPE_REFRESH));
+
+        service.logout("userRefresh", "11111111-1111-4111-8111-111111111111");
+
+        org.mockito.InOrder order = Mockito.inOrder(refreshTokenStore, logoutEvents);
+        order.verify(refreshTokenStore).revoke(AuthRoles.USER, 7L);
+        order.verify(logoutEvents).publish(7L, "11111111-1111-4111-8111-111111111111");
+    }
+
+    @Test
+    @DisplayName("거부된 로그아웃은 이벤트를 발행하지 않는다")
+    void 거부된_로그아웃_이벤트_미발행() {
+        given(jwtProvider.parse("adminRefresh"))
+                .willReturn(new JwtClaims(1L, AuthRoles.ADMIN, JwtProvider.TYPE_REFRESH));
+
+        assertThatThrownBy(() -> service.logout("adminRefresh", "11111111-1111-4111-8111-111111111111"))
+                .isInstanceOf(BusinessException.class);
+
+        Mockito.verifyNoInteractions(logoutEvents);
     }
 
     @Test
@@ -138,7 +165,7 @@ class UserAuthServiceTest {
         given(jwtProvider.parse("adminRefresh"))
                 .willReturn(new JwtClaims(7L, AuthRoles.ADMIN, JwtProvider.TYPE_REFRESH));
 
-        assertThatThrownBy(() -> service.logout("adminRefresh"))
+        assertThatThrownBy(() -> service.logout("adminRefresh", null))
                 .isInstanceOf(BusinessException.class)
                 .hasFieldOrPropertyWithValue("errorCode", AuthErrorCode.INVALID_TOKEN);
         verify(refreshTokenStore, never()).revoke(any(), any());
@@ -150,7 +177,7 @@ class UserAuthServiceTest {
         given(jwtProvider.parse("accessToken"))
                 .willReturn(new JwtClaims(7L, AuthRoles.USER, JwtProvider.TYPE_ACCESS));
 
-        assertThatThrownBy(() -> service.logout("accessToken"))
+        assertThatThrownBy(() -> service.logout("accessToken", null))
                 .isInstanceOf(BusinessException.class)
                 .hasFieldOrPropertyWithValue("errorCode", AuthErrorCode.INVALID_TOKEN);
         verify(refreshTokenStore, never()).revoke(any(), any());

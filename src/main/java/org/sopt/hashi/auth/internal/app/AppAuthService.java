@@ -4,6 +4,7 @@ import java.security.SecureRandom;
 import java.util.Base64;
 import java.util.UUID;
 import org.sopt.hashi.auth.code.AuthErrorCode;
+import org.sopt.hashi.auth.internal.LogoutEventPublisher;
 import org.sopt.hashi.auth.internal.UserAuthService.TokenPair;
 import org.sopt.hashi.auth.internal.account.AuthAccountService;
 import org.sopt.hashi.auth.internal.account.AuthProvider;
@@ -25,15 +26,18 @@ public class AppAuthService {
     private final JwtProperties properties;
     private final SessionTokenStore sessions;
     private final TokenBlacklist blacklist;
+    private final LogoutEventPublisher logoutEvents;
 
     public AppAuthService(KakaoAppClient kakao, AuthAccountService accounts, JwtProvider jwt,
-                          JwtProperties properties, SessionTokenStore sessions, TokenBlacklist blacklist) {
+                          JwtProperties properties, SessionTokenStore sessions, TokenBlacklist blacklist,
+                          LogoutEventPublisher logoutEvents) {
         this.kakao = kakao;
         this.accounts = accounts;
         this.jwt = jwt;
         this.properties = properties;
         this.sessions = sessions;
         this.blacklist = blacklist;
+        this.logoutEvents = logoutEvents;
     }
 
     public AppLoginResponse login(String kakaoAccessToken) {
@@ -56,9 +60,11 @@ public class AppAuthService {
         return response(tokens);
     }
 
-    public void logout(String refreshToken) {
+    /** 앱 세션을 폐기한다. 설치 ID가 있으면 폐기 후 로그아웃 이벤트로 알리고, 없으면(null) 알리지 않는다. */
+    public void logout(String refreshToken, String installationId) {
         var claims = appClaims(refreshToken, false);
         sessions.revoke(claims.subjectId(), claims.sid(), "app", refreshToken);
+        logoutEvents.publish(claims.subjectId(), installationId);
     }
 
     public WebviewCodeResponse issueCode(String accessToken, String challenge) {

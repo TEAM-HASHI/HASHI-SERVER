@@ -60,7 +60,16 @@ class AppAuthControllerTest {
                         .content("{\"refreshToken\":\"refresh\"}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.code").value("AUTH-205"))
                 .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE));
-        org.mockito.Mockito.verify(service).logout("refresh");
+        org.mockito.Mockito.verify(service).logout("refresh", null);
+    }
+
+    @Test
+    void 앱_로그아웃_요청의_설치_ID_헤더를_서비스로_넘긴다() throws Exception {
+        mvc.perform(post("/api/v1/auth/app/logout").contentType(MediaType.APPLICATION_JSON)
+                        .header("X-Installation-Id", "11111111-1111-4111-8111-111111111111")
+                        .content("{\"refreshToken\":\"refresh\"}"))
+                .andExpect(status().isOk());
+        org.mockito.Mockito.verify(service).logout("refresh", "11111111-1111-4111-8111-111111111111");
     }
 
     @Test

@@ -29,13 +29,15 @@ public class UserAuthService {
     private final OnboardingTokenStore onboardingTokenStore;
     private final TokenBlacklist tokenBlacklist;
     private final SessionTokenStore sessionTokenStore;
+    private final LogoutEventPublisher logoutEventPublisher;
 
     public UserAuthService(KakaoOAuthClient kakaoOAuthClient,
                            AuthAccountService authAccountService,
                            JwtProvider jwtProvider,
                            RefreshTokenStore refreshTokenStore,
                            OnboardingTokenStore onboardingTokenStore,
-                           TokenBlacklist tokenBlacklist, SessionTokenStore sessionTokenStore) {
+                           TokenBlacklist tokenBlacklist, SessionTokenStore sessionTokenStore,
+                           LogoutEventPublisher logoutEventPublisher) {
         this.kakaoOAuthClient = kakaoOAuthClient;
         this.authAccountService = authAccountService;
         this.jwtProvider = jwtProvider;
@@ -43,6 +45,7 @@ public class UserAuthService {
         this.onboardingTokenStore = onboardingTokenStore;
         this.tokenBlacklist = tokenBlacklist;
         this.sessionTokenStore = sessionTokenStore;
+        this.logoutEventPublisher = logoutEventPublisher;
     }
 
     /** 카카오 인가코드로 로그인한다. 회원이면 정식 토큰, 비회원이면 온보딩 임시 토큰을 발급한다. */
@@ -79,8 +82,10 @@ public class UserAuthService {
     /**
      * 리프레시 쿠키로 로그아웃한다 — 유저 리프레시 토큰만 수용하고 세션(리프레시)을 폐기한다.
      * 액세스 토큰은 무상태 JWT라 만료까지 유효하다(블랙리스트는 탈퇴 소관 — auth.md §3).
+     *
+     * @param installationId 로그아웃한 기기의 설치 ID. 있으면 세션 폐기 후 로그아웃 이벤트로 알리고, 없으면(null) 알리지 않는다
      */
-    public void logout(String presentedRefreshToken) {
+    public void logout(String presentedRefreshToken, String installationId) {
         JwtProvider.JwtClaims claims = jwtProvider.parse(presentedRefreshToken);
         if (!claims.isRefreshToken() || !AuthRoles.USER.equals(claims.role()) || claims.isApp()) {
             throw new BusinessException(AuthErrorCode.INVALID_TOKEN);
@@ -90,6 +95,7 @@ public class UserAuthService {
         } else {
             sessionTokenStore.revoke(claims.subjectId(), claims.sid(), "web", presentedRefreshToken);
         }
+        logoutEventPublisher.publish(claims.subjectId(), installationId);
     }
 
     /**
