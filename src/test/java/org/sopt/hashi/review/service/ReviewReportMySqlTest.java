@@ -3,6 +3,7 @@ package org.sopt.hashi.review.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.sql.SQLException;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
@@ -18,6 +19,9 @@ import org.sopt.hashi.auth.internal.jwt.AuthRoles;
 import org.sopt.hashi.auth.internal.jwt.MemberPrincipal;
 import org.sopt.hashi.review.code.ReviewErrorCode;
 import org.sopt.hashi.review.domain.Review;
+import org.sopt.hashi.review.domain.ReviewReport;
+import org.sopt.hashi.review.domain.ReviewReportReason;
+import org.sopt.hashi.review.domain.ReviewReportRepository;
 import org.sopt.hashi.review.domain.ReviewRepository;
 import org.sopt.hashi.review.dto.ReportReviewRequest;
 import org.sopt.hashi.shared.error.BusinessException;
@@ -51,6 +55,7 @@ class ReviewReportMySqlTest {
 
     @Autowired ReviewReportService reports;
     @Autowired ReviewRepository reviews;
+    @Autowired ReviewReportRepository reportRepository;
     @Autowired UserRepository users;
     @Autowired JdbcTemplate jdbc;
 
@@ -124,6 +129,46 @@ class ReviewReportMySqlTest {
                 insert into review_report (review_id, reporter_user_id, reason, created_at, updated_at)
                 values (?, ?, 'PAID_REVIEW', now(6), now(6))
                 """, reviewId, reporter)).isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void JPA_저장의_중복_예외는_MySQL_중복키_오류코드를_원인으로_가진다() {
+        long author = member();
+        long reporter = member();
+        long reviewId = review(author);
+        reportNow(reporter, reviewId, "PAID_REVIEW", null);
+
+        // 서비스는 이 오류코드(1062)일 때만 이미 신고함으로 바꾼다. 실제 드라이버 예외 체인이 그 가정과 맞는지 확인한다.
+        assertThatThrownBy(() -> reportRepository.saveAndFlush(
+                ReviewReport.create(reviewId, reporter, ReviewReportReason.PAID_REVIEW, null)))
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .satisfies(error -> assertThat(sqlErrorCodes(error)).contains(1062));
+    }
+
+    @Test
+    void 신고한_리뷰_조회는_조회자_본인의_신고만_돌려준다() {
+        long author = member();
+        long reporter = member();
+        long other = member();
+        long reported = review(author);
+        long notReported = review(author);
+        long reportedByOther = review(author);
+        reportNow(reporter, reported, "PAID_REVIEW", null);
+        reportNow(other, reportedByOther, "PAID_REVIEW", null);
+        List<Long> page = List.of(reported, notReported, reportedByOther);
+
+        assertThat(reportRepository.findReportedReviewIds(reporter, page)).containsExactly(reported);
+        assertThat(reportRepository.findReportedReviewIds(other, page)).containsExactly(reportedByOther);
+    }
+
+    private static List<Integer> sqlErrorCodes(Throwable error) {
+        List<Integer> codes = new ArrayList<>();
+        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            if (cause instanceof SQLException sqlException) {
+                codes.add(sqlException.getErrorCode());
+            }
+        }
+        return codes;
     }
 
     @Test

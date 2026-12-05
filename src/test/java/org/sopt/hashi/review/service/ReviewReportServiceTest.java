@@ -8,6 +8,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
+import java.sql.SQLException;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -128,10 +129,23 @@ class ReviewReportServiceTest {
     void 사전_확인_뒤_유니크_제약에_걸리면_이미_신고함으로_변환한다() {
         givenReporter();
         given(reviewRepository.findByIdAndDeletedFalse(REVIEW_ID)).willReturn(Optional.of(review(AUTHOR_ID)));
-        given(reviewReportRepository.saveAndFlush(any())).willThrow(new DataIntegrityViolationException("duplicate"));
+        given(reviewReportRepository.saveAndFlush(any())).willThrow(new DataIntegrityViolationException("duplicate",
+                new SQLException("Duplicate entry", "23000", 1062)));
 
         assertError(() -> service.report(REVIEW_ID, new ReportReviewRequest("PAID_REVIEW", null)),
                 ReviewErrorCode.ALREADY_REPORTED);
+    }
+
+    @Test
+    void 유니크_충돌이_아닌_무결성_오류는_이미_신고함으로_숨기지_않는다() {
+        givenReporter();
+        given(reviewRepository.findByIdAndDeletedFalse(REVIEW_ID)).willReturn(Optional.of(review(AUTHOR_ID)));
+        DataIntegrityViolationException dataTooLong = new DataIntegrityViolationException("too long",
+                new SQLException("Data too long", "22001", 1406));
+        given(reviewReportRepository.saveAndFlush(any())).willThrow(dataTooLong);
+
+        assertThatThrownBy(() -> service.report(REVIEW_ID, new ReportReviewRequest("PAID_REVIEW", null)))
+                .isSameAs(dataTooLong);
     }
 
     private void givenReporter() {
