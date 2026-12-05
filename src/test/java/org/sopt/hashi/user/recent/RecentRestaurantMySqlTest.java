@@ -17,9 +17,11 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.stream.LongStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -31,8 +33,8 @@ import org.sopt.hashi.restaurant.service.RestaurantService;
 import org.sopt.hashi.restaurant.web.RestaurantController;
 import org.sopt.hashi.shared.error.BusinessException;
 import org.sopt.hashi.shared.error.CommonErrorCode;
-import org.sopt.hashi.user.domain.User;
 import org.sopt.hashi.user.code.UserErrorCode;
+import org.sopt.hashi.user.domain.User;
 import org.sopt.hashi.user.domain.UserRepository;
 import org.sopt.hashi.user.recent.domain.RecentRestaurant;
 import org.sopt.hashi.user.recent.domain.RecentRestaurantRepository;
@@ -221,11 +223,46 @@ class RecentRestaurantMySqlTest {
     }
 
     @Test
-    void 탈퇴로_회원이_없으면_삭제는_USER_NOT_FOUND로_거절한다() {
-        given(currentUser.currentUserId()).willReturn(userId + 100_000);
+    void 탈퇴한_회원의_삭제는_USER_NOT_FOUND로_거절한다() {
+        service.merge(visits(1, 3));
+        transactions.executeWithoutResult(tx -> users.findByIdForUpdate(userId).orElseThrow().withdraw());
         assertThatThrownBy(() -> service.delete(1L)).isInstanceOf(BusinessException.class)
                 .extracting(ex -> ((BusinessException) ex).getErrorCode()).isEqualTo(UserErrorCode.NOT_FOUND);
-        assertThatThrownBy(service::deleteAll).isInstanceOf(BusinessException.class);
+        assertThatThrownBy(service::deleteAll).isInstanceOf(BusinessException.class)
+                .extracting(ex -> ((BusinessException) ex).getErrorCode()).isEqualTo(UserErrorCode.NOT_FOUND);
+    }
+
+    @Test
+    void 전체_삭제는_같은_회원의_잠금이_풀릴_때까지_기다린다() throws Exception {
+        service.merge(visits(1, 20));
+        var locked = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var pool = Executors.newFixedThreadPool(2);
+        try {
+            var holder = pool.submit(() -> transactions.executeWithoutResult(tx -> {
+                users.findByIdForUpdate(userId).orElseThrow();
+                locked.countDown();
+                try {
+                    release.await(15, TimeUnit.SECONDS);
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                }
+            }));
+            assertThat(locked.await(15, TimeUnit.SECONDS)).isTrue();
+            var clear = pool.submit(() -> {
+                service.deleteAll();
+                return null;
+            });
+            assertThatThrownBy(() -> clear.get(1, TimeUnit.SECONDS)).isInstanceOf(TimeoutException.class);
+            assertThat(history.findByUserId(userId)).hasSize(20);
+            release.countDown();
+            holder.get(30, TimeUnit.SECONDS);
+            clear.get(30, TimeUnit.SECONDS);
+        } finally {
+            release.countDown();
+            pool.shutdownNow();
+        }
+        assertThat(history.findByUserId(userId)).isEmpty();
     }
 
     @Test
@@ -245,7 +282,7 @@ class RecentRestaurantMySqlTest {
         } finally {
             pool.shutdownNow();
         }
-        // 병합이 먼저면 전부 지워지고, 삭제가 먼저면 새로 병합한 10곳만 남는다. 이전 이력이 섞여 남지 않는다.
+        // 병합이 먼저면 전부 지워지고, 삭제가 먼저면 새로 병합한 10곳만 남는다. 잠금 대기 자체는 위 테스트에서 확인한다.
         List<Long> left = history.findByUserId(userId).stream().map(RecentRestaurant::getRestaurantId).toList();
         List<Long> merged = LongStream.rangeClosed(51, 60).boxed().toList();
         assertThat(left.isEmpty() || (left.size() == merged.size() && left.containsAll(merged)))

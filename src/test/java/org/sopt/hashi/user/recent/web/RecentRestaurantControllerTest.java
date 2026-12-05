@@ -69,8 +69,11 @@ class RecentRestaurantControllerTest {
     }
 
     @Test
-    void 양수가_아닌_식당_ID는_400으로_거부한다() throws Exception {
+    void 양수가_아니거나_숫자가_아닌_식당_ID는_400으로_거부한다() throws Exception {
         mvc.perform(as("ROLE_USER", delete(PATH + "/0")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("COMMON-400"));
+        mvc.perform(as("ROLE_USER", delete(PATH + "/abc")))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("COMMON-400"));
 
