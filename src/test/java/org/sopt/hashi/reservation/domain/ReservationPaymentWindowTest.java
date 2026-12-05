@@ -15,6 +15,7 @@ import org.sopt.hashi.reservation.PaymentStatus;
 import org.sopt.hashi.reservation.dto.ReservationDetailResponse;
 import org.sopt.hashi.reservation.dto.ReservationResponse;
 import org.sopt.hashi.shared.error.BusinessException;
+import org.springframework.test.util.ReflectionTestUtils;
 
 class ReservationPaymentWindowTest {
 
@@ -140,6 +141,33 @@ class ReservationPaymentWindowTest {
         Reservation booking = standard(2000);
         booking.changeStatusByAdmin(AWAITING_PAYMENT, START);
         assertThatThrownBy(() -> booking.recordPaymentNotice(null)).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void 임시_기한_3시간_전_이후에_성공한_안내로는_기한을_옮기지_않는다() {
+        Instant cutoff = DEADLINE.minus(Reservation.LATE_NOTICE_CUTOFF);
+
+        Reservation late = standard(2000);
+        late.changeStatusByAdmin(AWAITING_PAYMENT, START);
+        assertThat(late.recordPaymentNotice(cutoff)).contains(DEADLINE);
+        assertThat(late.recordPaymentNotice(DEADLINE.plusSeconds(60))).contains(DEADLINE);
+        assertThat(late.paymentNoticeRecorded()).isFalse();
+
+        Reservation justInTime = standard(2000);
+        justInTime.changeStatusByAdmin(AWAITING_PAYMENT, START);
+        Instant lastMoment = cutoff.minusNanos(1_000);
+        assertThat(justInTime.recordPaymentNotice(lastMoment)).contains(lastMoment.plusSeconds(86_400));
+        assertThat(justInTime.paymentNoticeRecorded()).isTrue();
+    }
+
+    @Test
+    void 전환_시각이_없는_비정상_행은_예외_없이_그대로_둔다() {
+        Reservation broken = standard(2000);
+        broken.changeStatusByAdmin(AWAITING_PAYMENT, START);
+        ReflectionTestUtils.setField(broken, "paymentWaitStartedAt", null);
+
+        assertThat(broken.recordPaymentNotice(START.plusSeconds(300))).contains(DEADLINE);
+        assertThat(broken.getPaymentDeadline()).isEqualTo(DEADLINE);
     }
 
     private Reservation standard(long points) {

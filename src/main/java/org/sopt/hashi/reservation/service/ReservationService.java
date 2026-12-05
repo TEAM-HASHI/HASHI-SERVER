@@ -710,8 +710,8 @@ public class ReservationService {
         if (deadline.isEmpty()) {
             log.info("입금 대기가 아니라 입금 기한을 확정하지 않음. reservationId={}, status={}, paymentStatus={}",
                     reservationId, reservation.getReservationStatus(), reservation.getPaymentStatus());
-        } else if (firstNotice) {
-            log.info("입금 안내 성공으로 입금 기한 확정. reservationId={}, deadline={}", reservationId, deadline.get());
+        } else if (firstNotice && reservation.paymentNoticeRecorded()) {
+            log.info("입금 안내 기준 입금 기한 기록(호출자 커밋 전). reservationId={}, deadline={}", reservationId, deadline.get());
         }
         return deadline;
     }

@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.Optional;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CyclicBarrier;
@@ -143,13 +144,17 @@ class ReservationPaymentNoticeMySqlTest {
 
     @Test
     void 입금_기한_확정은_호출자_트랜잭션_밖에서_부르면_거부하고_안에서는_기한을_확정한다() {
-        Long id = awaitingPayment();
+        // 서비스는 서버 시계를 쓰므로 방금 입금 대기로 바꾼 예약으로 확인한다
+        Instant waitStart = Instant.now().truncatedTo(ChronoUnit.MICROS);
+        Long id = awaitingPayment(waitStart);
+        Instant provisional = waitStart.plus(Reservation.PAYMENT_WINDOW);
 
-        assertThatThrownBy(() -> reservationService.recordPaymentNotice(id)).isInstanceOf(IllegalTransactionStateException.class);
-        assertThat(reservations.findById(id).orElseThrow().getPaymentDeadline()).isEqualTo(PROVISIONAL);
+        assertThatThrownBy(() -> reservationService.recordPaymentNotice(id))
+                .isInstanceOf(IllegalTransactionStateException.class);
+        assertThat(reservations.findById(id).orElseThrow().getPaymentDeadline()).isEqualTo(provisional);
 
         Instant deadline = transactions.execute(tx -> reservationService.recordPaymentNotice(id).orElseThrow());
-        assertThat(deadline).isAfter(PROVISIONAL);
+        assertThat(deadline).isAfter(provisional);
         assertThat(reservations.findById(id).orElseThrow().getPaymentDeadline()).isEqualTo(deadline);
         Optional<Instant> again = transactions.execute(tx -> reservationService.recordPaymentNotice(id));
         assertThat(again).contains(deadline);
@@ -158,9 +163,13 @@ class ReservationPaymentNoticeMySqlTest {
     }
 
     private Long awaitingPayment() {
+        return awaitingPayment(WAIT_START);
+    }
+
+    private Long awaitingPayment(Instant waitStart) {
         Reservation booking = Reservation.anywhere(1L, "예약자", "식당", "도쿄",
                 LocalDateTime.of(2027, 1, 1, 18, 0), 2, 0, 0, null, 0, Reservation.BASE_FEE);
-        booking.changeStatusByAdmin(ReservationStatus.AWAITING_PAYMENT, WAIT_START);
+        booking.changeStatusByAdmin(ReservationStatus.AWAITING_PAYMENT, waitStart);
         return reservations.saveAndFlush(booking).getId();
     }
 
