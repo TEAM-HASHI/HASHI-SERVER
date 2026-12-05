@@ -128,6 +128,13 @@ public class Reservation extends BaseTimeEntity {
     @Column(name = "original_reservation_id", updatable = false)
     private Long originalReservationId;
 
+    /**
+     * 실패한 예약에서 대안으로 제시한 식당에 새로 낸 예약이면 그 실패한 예약. 대안 시간 재예약이 쓰는
+     * {@code originalReservationId}와 달리 예약자가 일반 예약 화면으로 만든 예약을 서버가 연결한 것이다.
+     */
+    @Column(name = "alternative_source_reservation_id", updatable = false)
+    private Long alternativeSourceReservationId;
+
     @ElementCollection
     @CollectionTable(name = "reservation_alternative_time", joinColumns = @JoinColumn(name = "reservation_id"))
     @Column(name = "reserved_at", nullable = false)
@@ -164,6 +171,21 @@ public class Reservation extends BaseTimeEntity {
                 restaurantAddress, time, adultCount, teenCount, childCount, requestNote, points, BASE_FEE - points);
         child.originalReservationId = id;
         return child;
+    }
+
+    /** 저장 전의 새 예약을, 이 식당을 대안으로 제시한 실패 예약에 연결한다. */
+    public void linkAlternativeSource(Long failedReservationId) {
+        this.alternativeSourceReservationId = failedReservationId;
+    }
+
+    /** 이 예약에 어드민이 제시한 대안(시간이나 식당)이 있는지. */
+    public boolean hasAlternatives() {
+        return !alternativeTimes.isEmpty() || !alternativeRestaurantIds.isEmpty();
+    }
+
+    /** 대안으로 제시받은 식당에 낸 예약인지. */
+    public boolean bookedFromAlternative() {
+        return alternativeSourceReservationId != null;
     }
 
     private Reservation(ReservationType reservationType, Long userId, String reserverName,
