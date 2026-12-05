@@ -3,6 +3,7 @@ package org.sopt.hashi.reservation.service;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
@@ -446,10 +447,12 @@ public class ReservationService {
                 ? new ReservationAlternativesInfo(List.of(), registered.rebookedReservationId())
                 : registered;
         Instant startedAt = rebookEntryRepository.findById(id).map(ReservationRebookEntry::getStartedAt).orElse(null);
+        boolean sameRestaurantAvailable = original.getReservationType() == ReservationType.ANYWHERE
+                || restaurantPort.existsActiveById(original.getRestaurantId());
         return new ReservationAlternativesResponse(toDetailResponse(original),
                 ReservationAlternativesResponse.Alternatives.from(shown),
                 original.getFailedAt(), original.alternativesExpiresAt(), expired, startedAt,
-                reservationRepository.findRejectedTimesInRebookChain(id));
+                sameRestaurantAvailable, reservationRepository.findRejectedTimesInRebookChain(id));
     }
 
     /**
@@ -460,6 +463,7 @@ public class ReservationService {
     @Transactional
     public RebookStartResponse startRebook(Long id) {
         Long userId = currentUserProvider.currentUserId();
+        lockActiveReserver(userId);   // 재요청 제출과 같은 순서(회원 → 실패 예약)로 잠근다
         Reservation original = reservationRepository.findOwnedForUpdate(id, userId)
                 .orElseThrow(() -> new BusinessException(ReservationErrorCode.NOT_FOUND));
         requireFailed(original);
@@ -523,8 +527,9 @@ public class ReservationService {
         Reservation.RebookDraft draft = toDraft(original, request);
         Optional<Reservation> existing = reservationRepository.findByOriginalReservationId(id);
         if (existing.isPresent()) {
+            // 같은 내용의 재전송만 이미 만든 예약을 돌려준다. 그 예약도 실패했다면 그 예약에서 다시 요청해야 한다
             Reservation child = existing.get();
-            if (!child.sameRequestAs(draft)) {
+            if (child.getReservationStatus() == ReservationStatus.FAILED || !child.sameRequestAs(draft)) {
                 throw new BusinessException(ReservationErrorCode.REBOOKING_CONFLICT);
             }
             return toResponse(child);
@@ -532,7 +537,7 @@ public class ReservationService {
         if (!original.alternativesOpenAt(clock.instant()) && !rebookEntryRepository.existsById(id)) {
             throw new BusinessException(ReservationErrorCode.ALTERNATIVES_EXPIRED);
         }
-        if (reservationRepository.findRejectedTimesInRebookChain(id).contains(draft.reservedAt())) {
+        if (isRejected(reservationRepository.findRejectedTimesInRebookChain(id), draft.reservedAt())) {
             throw new BusinessException(ReservationErrorCode.REJECTED_TIME);
         }
         Reservation child = original.rebook(draft, LocalDateTime.now(clock));
@@ -542,17 +547,31 @@ public class ReservationService {
         return completeCreation(userId, saved);
     }
 
-    /** 예약자명·인원을 생략한 이전 버전 요청은 실패한 예약의 값을 그대로 쓴다. */
+    /** 방문 일시는 분 단위로 비교한다 — 초·소수 초만 바꿔 거절된 시간을 다시 요청하지 못하게 한다. */
+    private static boolean isRejected(List<LocalDateTime> rejectedTimes, LocalDateTime reservedAt) {
+        LocalDateTime minute = reservedAt.truncatedTo(ChronoUnit.MINUTES);
+        return rejectedTimes.stream().anyMatch(time -> time.truncatedTo(ChronoUnit.MINUTES).equals(minute));
+    }
+
+    /**
+     * 예약자명·인원을 생략한 이전 버전 요청은 실패한 예약의 값을 그대로 쓴다. 금액은 재전송 판별 전에 검증해
+     * 조작된 금액이 성공 응답을 받지 않게 하고, 재전송 비교가 흔들리지 않도록 이름은 앞뒤 공백을, 빈 요청사항은 없음으로 맞춘다.
+     */
     private Reservation.RebookDraft toDraft(Reservation original, RebookReservationRequest request) {
         long usedPoint = request.usedPoint();
-        long amount = (request.amount() == null) ? Reservation.BASE_FEE - usedPoint : request.amount();
+        long amount = Reservation.BASE_FEE - usedPoint;
+        if (request.amount() != null && request.amount() != amount) {
+            throw new BusinessException(ReservationErrorCode.AMOUNT_MISMATCH);
+        }
         if (!request.hasReservationInfo()) {
             return new Reservation.RebookDraft(original.getReserverName(), request.reservedAt(),
                     original.getAdultCount(), original.getTeenCount(), original.getChildCount(),
                     original.getRequestNote(), usedPoint, amount);
         }
-        return new Reservation.RebookDraft(request.reserverName(), request.reservedAt(), request.adultCount(),
-                request.teenCount(), request.childCount(), request.requestNote(), usedPoint, amount);
+        String note = request.requestNote();
+        return new Reservation.RebookDraft(request.reserverName().strip(), request.reservedAt(),
+                request.adultCount(), request.teenCount(), request.childCount(),
+                (note == null || note.isBlank()) ? null : note, usedPoint, amount);
     }
 
     /** [어드민] 예약 목록 — 전체 사용자 대상 offset 페이지네이션(최신순). statusFilter가 null이면 전체(coding-style §4-2). */

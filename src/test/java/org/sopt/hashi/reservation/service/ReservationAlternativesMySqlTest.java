@@ -178,6 +178,12 @@ class ReservationAlternativesMySqlTest {
                 .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.REBOOKING_CONFLICT);
         assertThatThrownBy(() -> service.rebook(id, full(SEVEN, 500, "새 예약자", "다른 요청")))
                 .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.REBOOKING_CONFLICT);
+        // 같은 내용이라도 금액을 조작한 재전송은 성공 응답을 받지 못한다
+        assertThatThrownBy(() -> service.rebook(id,
+                new RebookReservationRequest(SEVEN, 500L, 4000L, "새 예약자", 3, 0, 1, null)))
+                .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.AMOUNT_MISMATCH);
+        // 이름 앞뒤 공백과 빈 요청사항은 같은 요청으로 본다
+        assertThat(service.rebook(id, full(SEVEN, 500, " 새 예약자 ", "  ")).reservationId()).isEqualTo(child.getId());
         assertThat(points.getBalance(user)).isZero();
     }
 
@@ -221,7 +227,7 @@ class ReservationAlternativesMySqlTest {
         assertThat(shown.expired()).isFalse();
         assertThat(shown.rejectedTimes()).containsExactly(SIX, SEVEN);
         assertThat(service.startRebook(second).rejectedTimes()).containsExactly(SIX, SEVEN);
-        for (LocalDateTime rejected : List.of(SIX, SEVEN)) {
+        for (LocalDateTime rejected : List.of(SIX, SEVEN, SIX.plusSeconds(30), SEVEN.plusNanos(1000))) {
             assertThatThrownBy(() -> service.rebook(second, full(rejected, 0, "예약자", null)))
                     .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.REJECTED_TIME);
         }
@@ -231,6 +237,9 @@ class ReservationAlternativesMySqlTest {
         assertThat(reservations.findById(third).orElseThrow().getOriginalReservationId()).isEqualTo(second);
         assertThat(reservations.findById(first).orElseThrow().getReservationStatus()).isEqualTo(ReservationStatus.FAILED);
         assertThat(reservations.findById(second).orElseThrow().getReservationStatus()).isEqualTo(ReservationStatus.FAILED);
+        // 실패한 재요청과 같은 내용을 오래된 실패 예약에서 다시 보내면 실패한 예약을 성공으로 돌려주지 않는다
+        assertThatThrownBy(() -> service.rebook(first, full(SEVEN, 1000, "예약자", null)))
+                .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.REBOOKING_CONFLICT);
         // 오래된 실패 예약에서 다른 조건으로 다시 요청하면 이미 접수된 재요청과 충돌한다
         assertThatThrownBy(() -> service.rebook(first, full(SIX.plusDays(2), 0, "예약자", null)))
                 .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.REBOOKING_CONFLICT);
@@ -330,6 +339,14 @@ class ReservationAlternativesMySqlTest {
         assertThatThrownBy(() -> service.rebook(id, full(SEVEN, 0, "예약자", null)))
                 .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.NOT_FOUND);
         assertThat(entries.existsById(id)).isFalse();
+
+        given(currentUser.currentUserId()).willReturn(owner);
+        given(users.lockActiveUser(owner)).willReturn(false);   // 탈퇴한 회원
+        assertThatThrownBy(() -> service.startRebook(id))
+                .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.RESERVER_NOT_FOUND);
+        assertThatThrownBy(() -> service.rebook(id, full(SEVEN, 0, "예약자", null)))
+                .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.RESERVER_NOT_FOUND);
+        assertThat(entries.existsById(id)).isFalse();
     }
 
     @Test
@@ -381,13 +398,19 @@ class ReservationAlternativesMySqlTest {
         assertThat(untouched.getFailedAt()).isNull();
 
         service.setAlternativesByAdmin(id, List.of());
+        assertThat(service.getMyAlternatives(id).sameRestaurantAvailable()).isFalse();
         assertThatThrownBy(() -> service.startRebook(id))
                 .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.RESTAURANT_NOT_FOUND);
         assertThatThrownBy(() -> service.rebook(id, full(SEVEN, 0, "예약자", null)))
                 .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.RESTAURANT_NOT_FOUND);
         assertThat(reservations.findByOriginalReservationId(id)).isEmpty();
         given(restaurants.existsActiveById(17L)).willReturn(true);
-        assertThat(service.rebook(id, full(SEVEN, 0, "예약자", null)).restaurantId()).isEqualTo(17L);
+        assertThat(service.getMyAlternatives(id).sameRestaurantAvailable()).isTrue();
+        assertThat(service.startRebook(id).startedAt()).isNotNull();
+        var created = service.rebook(id, full(SEVEN, 0, "예약자", null));
+        assertThat(created.restaurantId()).isEqualTo(17L);
+        assertThat(reservations.findById(created.reservationId()).orElseThrow().getReservationStatus())
+                .isEqualTo(ReservationStatus.REQUESTED);
     }
 
     static class MutableClock extends Clock {

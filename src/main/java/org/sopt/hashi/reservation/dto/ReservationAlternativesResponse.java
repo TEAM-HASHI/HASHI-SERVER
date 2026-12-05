@@ -9,7 +9,7 @@ import org.sopt.hashi.reservation.ReservationAlternativesInfo;
 /**
  * 실패한 내 예약의 대안 화면 응답. {@code expired}가 true면 만료 안내 화면을 보여 주고 대안 식당은 비운다.
  *
- * @param rejectedTimes 같은 재요청 흐름에서 거절된 방문 일시(정확한 날짜·시간 조합). 예약하기 화면에서 비활성화한다
+ * @param rejectedTimes 같은 재요청 흐름에서 거절된 방문 일시(정확한 날짜·시간 조합, 분 단위로 비교). 예약하기 화면에서 비활성화한다
  */
 public record ReservationAlternativesResponse(
         ReservationDetailResponse reservation,
@@ -21,6 +21,8 @@ public record ReservationAlternativesResponse(
         boolean expired,
         @Schema(description = "유효기간 안에 재요청 작성을 시작한 시각. 시작하지 않았으면 null")
         Instant rebookStartedAt,
+        @Schema(description = "같은 식당에 다시 요청할 수 있는지. 등록 식당이 삭제·비활성화되면 false")
+        boolean sameRestaurantAvailable,
         List<LocalDateTime> rejectedTimes) {
 
     /**

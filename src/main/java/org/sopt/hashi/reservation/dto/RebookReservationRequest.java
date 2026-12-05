@@ -14,7 +14,8 @@ import org.sopt.hashi.reservation.domain.Reservation;
 
 /**
  * 실패한 예약과 같은 식당에 다시 요청한다. 예약자명·인원·요청사항을 함께 보내면 그 값으로 접수하고, 넷 다 생략하면
- * (이전 버전 앱) 실패한 예약의 값을 그대로 쓴다. 예약자명과 세 인원은 함께 보내거나 함께 생략해야 한다.
+ * (이전 버전 앱) 실패한 예약의 값을 그대로 쓴다. 예약자명과 세 인원은 함께 보내거나 함께 생략해야 하고,
+ * 생략할 때는 요청사항도 보내지 않는다.
  */
 public record RebookReservationRequest(
         @Schema(description = "새 방문 일시(미래). 같은 재요청 흐름에서 거절된 날짜·시간은 불가", example = "2030-08-01T19:00:00")
@@ -28,7 +29,7 @@ public record RebookReservationRequest(
         @Min(value = 0, message = "결제 금액은 0 이상이어야 합니다")
         @Max(value = Reservation.BASE_FEE, message = "결제 금액은 기본 수수료를 초과할 수 없습니다") Long amount,
         @Schema(description = "예약자 이름(선택, 생략 시 실패한 예약의 값)", example = "김하람")
-        @Size(max = 50) String reserverName,
+        @Size(max = 50, message = "예약자 이름은 50자 이내입니다") String reserverName,
         @Schema(description = "성인 인원(선택)", example = "2")
         @Min(value = 0, message = "인원은 0명 이상입니다")
         @Max(value = 100, message = "인원은 최대 100명입니다") Integer adultCount,
@@ -53,10 +54,11 @@ public record RebookReservationRequest(
     }
 
     @JsonIgnore
-    @AssertTrue(message = "예약자 이름과 인원은 함께 보내거나 함께 생략해야 합니다")
+    @AssertTrue(message = "예약자 이름·인원·요청사항은 함께 보내거나 함께 생략해야 합니다")
     public boolean isReservationInfoComplete() {
         long present = Stream.of(reserverName, adultCount, teenCount, childCount).filter(v -> v != null).count();
-        return present == 0 || present == 4;
+        // 요청사항만 보내면 실패한 예약의 값으로 조용히 바뀌므로 거절한다
+        return present == 4 || (present == 0 && requestNote == null);
     }
 
     @JsonIgnore

@@ -26,7 +26,10 @@ public interface ReservationRepository extends JpaRepository<Reservation, Long> 
         return failedIds.isEmpty() ? List.of() : findReservedAtByIdIn(failedIds);
     }
 
-    /** 재요청 흐름을 원 예약 쪽으로 거슬러 올라가며 실패 상태인 예약 ID를 모은다(MySQL 8 재귀 CTE). */
+    /**
+     * 재요청 흐름을 원 예약 쪽으로 거슬러 올라가며 실패 상태인 예약 ID를 모은다(MySQL 8 재귀 CTE). original_reservation_id는
+     * 수정 불가·FK이고 항상 더 오래된 예약을 가리켜 순환이 없다. 깊이는 cte_max_recursion_depth(기본 1000)까지다.
+     */
     @Query(value = """
             with recursive chain (id, original_reservation_id, reservation_status) as (
                 select id, original_reservation_id, reservation_status from reservation where id = :id
