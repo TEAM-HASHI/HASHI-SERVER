@@ -81,6 +81,14 @@ class ReviewPhotoDetailMySqlTest {
         long author = member();
         long reviewId = review(restaurantId, author, List.of("open-c", "open-a", "open-b"));
         review(restaurantId, author, List.of("open-other"));
+        // 이미지 ID 순서와 다른 표시 순서로 바꿔, 응답이 ID가 아니라 displayOrder를 따르는지 확인한다
+        // (review_id, display_order) 유니크와 0~9 CHECK 때문에 먼저 겹치지 않는 범위(5~7)로 옮긴다
+        jdbc.update("update review_image set display_order = display_order + 5 where review_id = ?", reviewId);
+        jdbc.update("""
+                update review_image set display_order = case file_key
+                    when 'open-b' then 0 when 'open-c' then 1 when 'open-a' then 2 end
+                where review_id = ?
+                """, reviewId);
 
         RestaurantPhotosResponse tab = photos.getPhotos(restaurantId, RestaurantPhotoFilter.REVIEW, null);
         RestaurantPhotosResponse.Photo selected = tab.photos().stream()
@@ -97,8 +105,8 @@ class ReviewPhotoDetailMySqlTest {
         assertThat(detail.photos()).extracting(PhotoResponse::imageUrl)
                 .allSatisfy(url -> assertThat(url).startsWith("https://cdn.hashi.test/"))
                 .extracting(url -> url.substring(url.lastIndexOf('/') + 1))
-                .containsExactly("open-c", "open-a", "open-b");
-        assertThat(detail.selectedIndex()).isEqualTo(1);
+                .containsExactly("open-b", "open-c", "open-a");
+        assertThat(detail.selectedIndex()).isEqualTo(2);
         assertThat(detail.photos().get(detail.selectedIndex()).reviewImageId()).isEqualTo(selected.reviewImageId());
     }
 

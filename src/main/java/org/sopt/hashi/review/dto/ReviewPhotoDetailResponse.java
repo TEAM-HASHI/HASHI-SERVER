@@ -11,7 +11,7 @@ import org.sopt.hashi.media.MediaImage;
 public record ReviewPhotoDetailResponse(
         Long reviewId,
         Long restaurantId,
-        @Schema(description = "작성자 닉네임. 탈퇴 회원은 `탈퇴한 회원`") String reviewerNickname,
+        @Schema(description = "작성자 닉네임. 탈퇴 회원은 익명 닉네임(프로필 이미지 없음)") String reviewerNickname,
         @Schema(description = "작성자 프로필 URL. 없으면 생략", nullable = true) String reviewerProfileImageUrl,
         @Schema(description = "작성자 프로필 asset 상태·반응형 후보. 없으면 생략", nullable = true)
         MediaImage reviewerProfileImage,

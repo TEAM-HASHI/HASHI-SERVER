@@ -22,8 +22,8 @@ import org.sopt.hashi.restaurant.RestaurantPhotoSourceInfo;
 import org.sopt.hashi.restaurant.RestaurantPort;
 import org.sopt.hashi.review.domain.RestaurantPhotoFilter;
 import org.sopt.hashi.review.domain.ReviewPhotoRepository;
-import org.sopt.hashi.shared.error.BusinessException;
 import org.sopt.hashi.review.dto.RestaurantPhotosResponse;
+import org.sopt.hashi.shared.error.BusinessException;
 import org.sopt.hashi.shared.storage.FileStorage;
 
 class RestaurantPhotoServiceTest {
