@@ -150,7 +150,7 @@ class ReviewAuthorBlockMySqlTest {
         assertThat(seenByViewer).doesNotContainAnyElementsOf(blockedReviews)
                 .containsAll(otherReviews).contains(viewerReview).doesNotHaveDuplicates()
                 .hasSize(otherReviews.size() + 1);
-        for (String sort : List.of("rating_high", "rating_low")) {
+        for (String sort : List.of("rating-high", "rating-low")) {
             assertThat(readAll(sort)).doesNotContainAnyElementsOf(blockedReviews).doesNotHaveDuplicates()
                     .hasSize(otherReviews.size() + 1);
         }
