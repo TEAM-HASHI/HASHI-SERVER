@@ -105,6 +105,7 @@ public class SignupPhoneStore {
     }
 
     public void purgeExpired() {
+        db.update("DELETE FROM member_phone_verification WHERE phone IS NULL ORDER BY id LIMIT 1000");
         db.update("DELETE FROM signup_phone_challenge WHERE expires_at<=UTC_TIMESTAMP(6) ORDER BY expires_at LIMIT 1000");
         db.update("DELETE FROM signup_phone_rate_limit WHERE expires_at<=UTC_TIMESTAMP(6) ORDER BY expires_at LIMIT 1000");
         db.update("""

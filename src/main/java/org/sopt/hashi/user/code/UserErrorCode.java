@@ -34,10 +34,11 @@ public enum UserErrorCode implements ErrorCode {
     COLLECTION_MAP_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "USER-017", "컬렉션 지도를 조회할 수 없습니다"),
     INVALID_INVITE_CODE(HttpStatus.BAD_REQUEST, "USER-018", "존재하지 않는 코드 입니다."),
     INVITE_CODE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "USER-019", "초대 코드를 발급하지 못했습니다"),
-    PHONE_PROOF_REQUIRED(HttpStatus.BAD_REQUEST, "USER-020", "가입할 휴대폰 번호를 인증해주세요"),
+    PHONE_PROOF_REQUIRED(HttpStatus.BAD_REQUEST, "USER-020", "휴대폰 번호를 다시 인증해주세요"),
     PHONE_PROOF_LIMIT(HttpStatus.TOO_MANY_REQUESTS, "USER-021", "잠시 후 번호 인증을 다시 시도해주세요"),
     PHONE_PROOF_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "USER-022", "현재 번호 인증을 이용할 수 없습니다"),
-    INVITE_REWARD_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "USER-023", "현재 친구 초대 보상을 이용할 수 없습니다");
+    INVITE_REWARD_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "USER-023", "현재 친구 초대 보상을 이용할 수 없습니다"),
+    UNSUPPORTED_MEMBER_PHONE(HttpStatus.BAD_REQUEST, "USER-024", "연락처를 인증 가능한 010 휴대폰 번호로 변경해주세요");
 
     private final HttpStatus status;
     private final String code;
