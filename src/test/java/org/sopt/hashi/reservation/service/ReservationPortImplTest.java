@@ -29,14 +29,11 @@ class ReservationPortImplTest {
     @Mock
     private ReservationService reservationService;
 
-    @Mock
-    private ReservationPaymentNoticeService paymentNoticeService;
-
     private ReservationPortImpl reservationPort;
 
     @BeforeEach
     void setUp() {
-        reservationPort = new ReservationPortImpl(reservationRepository, reservationService, paymentNoticeService);
+        reservationPort = new ReservationPortImpl(reservationRepository, reservationService);
     }
 
     @Test
@@ -91,9 +88,9 @@ class ReservationPortImplTest {
     }
 
     @Test
-    void 입금_안내_기록은_입금_안내_서비스에_그대로_위임한다() {
+    void 입금_안내_기록은_예약_서비스에_그대로_위임한다() {
         Instant deadline = Instant.parse("2026-12-06T01:05:00Z");
-        given(paymentNoticeService.record(100L)).willReturn(Optional.of(deadline));
+        given(reservationService.recordPaymentNotice(100L)).willReturn(Optional.of(deadline));
 
         assertThat(reservationPort.recordPaymentNotice(100L)).contains(deadline);
     }

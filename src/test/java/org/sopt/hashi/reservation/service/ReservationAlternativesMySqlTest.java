@@ -55,8 +55,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @TestPropertySource(properties = "spring.jpa.hibernate.ddl-auto=validate")
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
-@Import({ReservationService.class, ReservationPaymentNoticeService.class, TimeConfig.class,
-        ReservationAlternativesMySqlTest.PointConfig.class})
+@Import({ReservationService.class, TimeConfig.class, ReservationAlternativesMySqlTest.PointConfig.class})
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class ReservationAlternativesMySqlTest {
 

@@ -30,14 +30,11 @@ class ReservationPortImpl implements ReservationPort {
 
     private final ReservationRepository reservationRepository;
     private final ReservationService reservationService;
-    private final ReservationPaymentNoticeService paymentNoticeService;
 
     ReservationPortImpl(ReservationRepository reservationRepository,
-                        ReservationService reservationService,
-                        ReservationPaymentNoticeService paymentNoticeService) {
+                        ReservationService reservationService) {
         this.reservationRepository = reservationRepository;
         this.reservationService = reservationService;
-        this.paymentNoticeService = paymentNoticeService;
     }
 
     @Override
@@ -137,6 +134,6 @@ class ReservationPortImpl implements ReservationPort {
 
     @Override
     public Optional<Instant> recordPaymentNotice(Long reservationId) {
-        return paymentNoticeService.record(reservationId);
+        return reservationService.recordPaymentNotice(reservationId);
     }
 }
