@@ -30,12 +30,13 @@ class RestaurantCursorTest {
     }
 
     @Test
-    void 별점순_커서는_별점과_id를_가진다() {
+    void 별점순_커서는_별점과_리뷰수와_id를_가진다() {
         RestaurantCursor cursor = new RestaurantCursor(
-                RestaurantSort.RATING, BigDecimal.valueOf(4.8), null, 1L);
+                RestaurantSort.RATING, BigDecimal.valueOf(4.8), 100L, 1L);
 
         assertThat(cursor.sort()).isEqualTo(RestaurantSort.RATING);
         assertThat(cursor.rating()).isEqualByComparingTo("4.8");
+        assertThat(cursor.reviewCount()).isEqualTo(100L);
         assertThat(cursor.id()).isEqualTo(1L);
     }
 
@@ -47,6 +48,8 @@ class RestaurantCursorTest {
         assertThatThrownBy(() -> new RestaurantCursor(RestaurantSort.POPULAR, null, null, 1L))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new RestaurantCursor(RestaurantSort.RATING, null, 100L, 1L))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new RestaurantCursor(RestaurantSort.RATING, BigDecimal.ONE, null, 1L))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
