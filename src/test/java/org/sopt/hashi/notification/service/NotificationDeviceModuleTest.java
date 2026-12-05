@@ -34,6 +34,8 @@ import org.sopt.hashi.notification.dto.NotificationSettingsResponse;
 import org.sopt.hashi.notification.dto.RegisterNotificationDeviceRequest;
 import org.sopt.hashi.notification.dto.UpdateNotificationSettingsRequest;
 import org.sopt.hashi.shared.error.BusinessException;
+import org.sopt.hashi.reservation.ReservationPort;
+import org.sopt.hashi.review.ReviewPort;
 import org.sopt.hashi.user.UserPort;
 import org.sopt.hashi.user.UserWithdrawnEvent;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -106,6 +108,13 @@ class NotificationDeviceModuleTest {
 
     @MockitoBean
     private UserPort userPort;
+
+    // 예정된 안내 스케줄러가 요구한다 — 대상 예약 조회는 테스트가 정한다
+    @MockitoBean
+    private ReservationPort reservationPort;
+
+    @MockitoBean
+    private ReviewPort reviewPort;
 
     // 공유 모듈 auth의 토큰 저장소가 요구한다 — 이 테스트는 Redis를 쓰지 않는다
     @MockitoBean

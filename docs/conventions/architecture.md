@@ -127,7 +127,7 @@
 - 판단 기준: **"그 작업의 성공이 상대 모듈 응답에 즉시 달려 있는가?"**
     - 예 → **포트(동기 직접 호출)**. 즉시 일관성·1:1 의존.
     - 아니오(알리고 각자 처리) → **이벤트(비동기)**. 결과적 일관성·1:N 팬아웃.
-- **SHOULD**: 이벤트는 보수적으로 최소화한다(현재 `UserWithdrawnEvent`·`UserLoggedOutEvent` 2건).
+- **SHOULD**: 이벤트는 보수적으로 최소화한다(현재 `UserWithdrawnEvent`·`UserLoggedOutEvent`·`ReservationProgressEvent`·`ReviewRewardedEvent` 4건).
 
 ### 5-2. 타 도메인 목록 참조 (매핑 테이블 + 포트 enrich)
 한 모듈이 **타 도메인 엔티티 목록**을 보유해야 할 때의 표준 패턴이다. 우리 아키텍처의 사례:
@@ -248,5 +248,7 @@ media → auth, shared                  (actor 조회와 인프라 공통 계약
 point → user                         (UserWithdrawnEvent 구독 — 포인트 소멸, FriendInviteReward 구현 — 가입 보상)
 notification → user                  (UserPort.lockActiveUser로 기기 연결·소식 알림 생성 시 활성 회원 확인, UserWithdrawnEvent 구독 — 탈퇴 회원의 기기 연결 해제와 소식 알림 삭제. 어떤 모듈도 notification을 의존하지 않는다)
 notification → auth                  (CurrentUserProvider로 로그인 사용자 확인, UserLoggedOutEvent 구독 — 로그아웃한 기기의 연결 해제와 미완료 publication 재제출; auth는 발행만 하고 notification을 알지 못한다)
+notification → reservation           (ReservationProgressEvent 구독 — 예약 진행 소식 알림 생성, ReservationPort로 입금 기한 임박·방문 전날·리뷰 작성 안내의 대상 예약 조회; reservation은 발행만 하고 notification을 알지 못한다)
+notification → review                (ReviewRewardedEvent 구독 — 포인트 지급 소식 알림 생성, ReviewPort로 리뷰 작성 여부 확인; review는 발행만 하고 notification을 알지 못한다)
 user ⇢ point, notification           (UserWithdrawnEvent 발행 — 탈퇴 후속 정리는 이벤트, 토큰 무효화·계정 정리는 AuthAccountPort)
 ```
