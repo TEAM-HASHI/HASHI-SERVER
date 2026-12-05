@@ -10,7 +10,8 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 회원 차단. 차단한 회원의 users 행을 잠가 같은 회원의 동시 요청과 탈퇴 정리를 직렬화하고,
+ * 회원 차단. 두 회원의 users 행을 ID 오름차순으로 잠가 같은 요청, 맞차단, 탈퇴 정리와 직렬화한다.
+ * 확인은 모두 잠금 읽기라 호출 트랜잭션이 먼저 만든 스냅샷과 무관하게 최신 커밋을 본다.
  * 이미 있는 관계는 그대로 성공으로 본다(멱등).
  */
 @Service
@@ -30,10 +31,12 @@ public class UserBlockService {
         if (blockerUserId.equals(blockedUserId)) {
             throw new IllegalArgumentException("a member cannot block themselves");
         }
+        userBlockRepository.lockUsersInOrder(
+                Math.min(blockerUserId, blockedUserId), Math.max(blockerUserId, blockedUserId));
         if (userRepository.findByIdForUpdate(blockerUserId).isEmpty()) {
             return false;
         }
-        if (!userBlockRepository.existsByBlockerUserIdAndBlockedUserId(blockerUserId, blockedUserId)) {
+        if (!userBlockRepository.existsForUpdate(blockerUserId, blockedUserId)) {
             userBlockRepository.saveAndFlush(UserBlock.of(blockerUserId, blockedUserId));
         }
         return true;
