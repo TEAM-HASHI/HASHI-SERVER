@@ -96,6 +96,22 @@ class RestaurantMenuSortMySqlTest {
     }
 
     @Test
+    void 대소문자나_뒤공백만_다른_메뉴명은_같은_이름으로_보고_ID_내림차순으로_이어간다() {
+        Restaurant restaurant = restaurant();
+        Long lowerRamen = menu(restaurant, "ramen", false);
+        Long upperRamen = menu(restaurant, "Ramen", false);
+        Long ga = menu(restaurant, "가", false);
+        Long gaSpace = menu(restaurant, "가 ", false);
+        Long beer = menu(restaurant, "Beer", false);
+        em.clear();
+
+        for (int size = 1; size <= 5; size++) {
+            assertThat(traverse(restaurant.getId(), null, size)).as("size=%d", size)
+                    .containsExactly(beer, upperRamen, lowerRamen, gaSpace, ga);
+        }
+    }
+
+    @Test
     void 정렬을_바꿔도_엔화_가격과_원화_환산값을_유지한다() {
         Restaurant restaurant = restaurant();
         menu(restaurant, "나 메뉴", false);
