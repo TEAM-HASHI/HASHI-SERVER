@@ -26,6 +26,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.NullSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.sopt.hashi.auth.CurrentUserProvider;
 import org.sopt.hashi.restaurant.RestaurantPort;
 import org.sopt.hashi.media.ImageReference;
 import org.sopt.hashi.media.MediaImage;
@@ -39,9 +40,11 @@ import org.sopt.hashi.media.MediaPort;
 import org.sopt.hashi.review.code.ReviewErrorCode;
 import org.sopt.hashi.review.domain.Review;
 import org.sopt.hashi.review.domain.ReviewImage;
+import org.sopt.hashi.review.domain.ReviewReportRepository;
 import org.sopt.hashi.review.domain.ReviewRepository;
 import org.sopt.hashi.review.domain.ReviewRepository.RatingCount;
 import org.sopt.hashi.review.dto.RestaurantReviewResponse;
+import org.sopt.hashi.review.dto.RestaurantReviewResponse.ReviewSummaryResponse;
 import org.sopt.hashi.shared.error.BusinessException;
 import org.sopt.hashi.shared.error.CommonErrorCode;
 import org.sopt.hashi.shared.storage.FileStorage;
@@ -70,6 +73,12 @@ class ReviewServiceTest {
     @Mock
     private MediaPort mediaPort;
 
+    @Mock
+    private ReviewReportRepository reviewReportRepository;
+
+    @Mock
+    private CurrentUserProvider currentUserProvider;
+
     private ReviewService reviewService;
 
     @BeforeEach
@@ -79,7 +88,9 @@ class ReviewServiceTest {
                 restaurantPort,
                 userPort,
                 fileStorage,
-                mediaPort);
+                mediaPort,
+                reviewReportRepository,
+                currentUserProvider);
     }
 
     @Test
@@ -308,6 +319,47 @@ class ReviewServiceTest {
         verify(mediaPort).findImages(argThat(requests -> requests.size() == 2
                 && requests.containsAll(List.of(firstRequest, secondRequest))));
         verifyNoMoreInteractions(mediaPort);
+    }
+
+    @Test
+    void 로그인_회원에게는_본인_리뷰와_신고한_리뷰를_표시한다() {
+        LocalDateTime createdAt = LocalDateTime.of(2026, 7, 1, 12, 0);
+        given(restaurantPort.existsById(RESTAURANT_ID)).willReturn(true);
+        given(reviewRepository.findLatestPage(RESTAURANT_ID, null, null, PageRequest.of(0, 6)))
+                .willReturn(List.of(
+                        createReview(1L, 7L, 5, createdAt),
+                        createReview(2L, 8L, 4, createdAt),
+                        createReview(3L, 9L, 3, createdAt)));
+        given(userPort.findProfiles(anyCollection())).willReturn(List.of());
+        given(fileStorage.resolveFileUrl(anyString())).willAnswer(invocation -> invocation.getArgument(0));
+        given(currentUserProvider.isAuthenticatedUser()).willReturn(true);
+        given(currentUserProvider.currentUserId()).willReturn(7L);
+        given(reviewReportRepository.findReportedReviewIds(7L, List.of(1L, 2L, 3L))).willReturn(List.of(2L));
+
+        var response = reviewService.getRestaurantReviews(RESTAURANT_ID, null, null, null);
+
+        assertThat(response.content()).extracting(ReviewSummaryResponse::mine)
+                .containsExactly(true, false, false);
+        assertThat(response.content()).extracting(ReviewSummaryResponse::reported)
+                .containsExactly(false, true, false);
+        verify(reviewReportRepository).findReportedReviewIds(7L, List.of(1L, 2L, 3L));
+    }
+
+    @Test
+    void 비회원에게는_조회자_기준_값을_계산하지_않는다() {
+        given(restaurantPort.existsById(RESTAURANT_ID)).willReturn(true);
+        given(reviewRepository.findLatestPage(RESTAURANT_ID, null, null, PageRequest.of(0, 6)))
+                .willReturn(List.of(createReview(1L, 7L, 5, LocalDateTime.of(2026, 7, 1, 12, 0))));
+        given(userPort.findProfiles(anyCollection())).willReturn(List.of());
+        given(fileStorage.resolveFileUrl(anyString())).willAnswer(invocation -> invocation.getArgument(0));
+        given(currentUserProvider.isAuthenticatedUser()).willReturn(false);
+
+        var response = reviewService.getRestaurantReviews(RESTAURANT_ID, null, null, null);
+
+        assertThat(response.content().getFirst().mine()).isFalse();
+        assertThat(response.content().getFirst().reported()).isFalse();
+        verifyNoInteractions(reviewReportRepository);
+        verify(currentUserProvider, never()).currentUserId();
     }
 
     private Review createReview(Long id, Long reviewerId, int rating, LocalDateTime createdAt) {
