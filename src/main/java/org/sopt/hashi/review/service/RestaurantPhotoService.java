@@ -38,13 +38,15 @@ public class RestaurantPhotoService {
     private final ReviewPhotoRepository reviews;
     private final MediaPort media;
     private final FileStorage storage;
+    private final ReviewViewerScope viewerScope;
 
     public RestaurantPhotoService(RestaurantPort restaurants, ReviewPhotoRepository reviews,
-                                  MediaPort media, FileStorage storage) {
+                                  MediaPort media, FileStorage storage, ReviewViewerScope viewerScope) {
         this.restaurants = restaurants;
         this.reviews = reviews;
         this.media = media;
         this.storage = storage;
+        this.viewerScope = viewerScope;
     }
 
     public RestaurantPhotosResponse getPhotos(long restaurantId, RestaurantPhotoFilter filter, String cursor) {
@@ -58,6 +60,8 @@ public class RestaurantPhotoService {
         List<RestaurantPhotoSourceInfo> representative = restaurants.findRepresentativePhotoSources(restaurantId);
         List<RestaurantPhotoSourceInfo> menu = restaurants.findMenuPhotoSources(restaurantId);
         Map<MediaImageRequest, MediaImage> images = loadImages(representative, menu);
+        // 차단 관계인 작성자의 리뷰 사진은 개수·중복 판별·페이지 모두에서 제외한다(양방향).
+        Set<Long> hiddenAuthors = viewerScope.current().hiddenAuthorIds();
         representative = visible(representative, MediaImageRole.PHOTO_DETAIL, images);
         menu = visible(menu, MediaImageRole.PHOTO_DETAIL, images);
 
@@ -65,10 +69,10 @@ public class RestaurantPhotoService {
         List<RestaurantPhotoSourceInfo> uniqueRepresentative = unique(representative, seen);
         List<String> excludedReviewKeys = representative.stream().map(RestaurantPhotoSourceInfo::fileKey)
                 .filter(Objects::nonNull).distinct().toList();
-        long reviewCount = reviews.count(restaurantId, false, List.of());
-        long uniqueReviewCount = reviews.count(restaurantId, true, excludedReviewKeys);
+        long reviewCount = reviews.count(restaurantId, hiddenAuthors, false, List.of());
+        long uniqueReviewCount = reviews.count(restaurantId, hiddenAuthors, true, excludedReviewKeys);
         List<RestaurantPhotoSourceInfo> uniqueMenu = unique(menu, seen);
-        Set<String> reviewMenuKeys = reviews.findExistingKeys(restaurantId,
+        Set<String> reviewMenuKeys = reviews.findExistingKeys(restaurantId, hiddenAuthors,
                 uniqueMenu.stream().map(RestaurantPhotoSourceInfo::fileKey)
                         .filter(Objects::nonNull).distinct().toList());
         uniqueMenu = uniqueMenu.stream().filter(photo -> !reviewMenuKeys.contains(photo.fileKey())).toList();
@@ -92,7 +96,7 @@ public class RestaurantPhotoService {
         boolean includeReviews = filter == RestaurantPhotoFilter.REVIEW
                 || (filter == RestaurantPhotoFilter.ALL && !position.menuStarted());
         List<ReviewPhotoRepository.Photo> reviewPhotos = includeReviews
-                ? reviews.find(restaurantId, filter == RestaurantPhotoFilter.ALL,
+                ? reviews.find(restaurantId, hiddenAuthors, filter == RestaurantPhotoFilter.ALL,
                         filter == RestaurantPhotoFilter.ALL ? excludedReviewKeys : List.of(),
                         position.review(), PAGE_SIZE + 1)
                 : List.of();

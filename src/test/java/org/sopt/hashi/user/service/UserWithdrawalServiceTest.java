@@ -75,13 +75,16 @@ class UserWithdrawalServiceTest {
     @Mock
     private org.sopt.hashi.user.domain.SignupPhoneStore signupPhoneStore;
 
+    @Mock
+    private org.sopt.hashi.user.block.domain.UserBlockRepository userBlockRepository;
+
     private UserWithdrawalService service;
 
     @BeforeEach
     void setUp() {
         service = new UserWithdrawalService(userRepository, recentRestaurants, restaurantCollectionRepository,
                 savedRestaurantRepository, restaurantPort, List.of(withdrawalBlocker), mediaPort,
-                authAccountPort, eventPublisher, currentUserProvider, signupPhoneStore);
+                authAccountPort, eventPublisher, currentUserProvider, signupPhoneStore, userBlockRepository);
         given(currentUserProvider.currentUserId()).willReturn(7L);
     }
 
@@ -99,6 +102,7 @@ class UserWithdrawalServiceTest {
         assertThat(user.isDeleted()).isTrue();
         assertThat(user.getNickname()).isEqualTo("탈퇴회원#7");
         verify(signupPhoneStore).releaseOnWithdrawal(7L);
+        verify(userBlockRepository).deleteByBlockerUserId(7L);
         InOrder order = inOrder(withdrawalBlocker, savedRestaurantRepository, restaurantCollectionRepository,
                 restaurantPort, mediaPort, authAccountPort, eventPublisher);
         order.verify(withdrawalBlocker).validateWithdrawable(7L);
@@ -125,7 +129,8 @@ class UserWithdrawalServiceTest {
                 .hasFieldOrPropertyWithValue("errorCode", CommonErrorCode.FORBIDDEN);
 
         assertThat(user.isDeleted()).isFalse();
-        verifyNoInteractions(restaurantCollectionRepository, mediaPort, authAccountPort, eventPublisher, signupPhoneStore);
+        verifyNoInteractions(restaurantCollectionRepository, mediaPort, authAccountPort, eventPublisher, signupPhoneStore,
+                userBlockRepository);
     }
 
     @Test

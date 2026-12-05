@@ -17,6 +17,7 @@ import org.sopt.hashi.user.collection.domain.RestaurantCollectionRepository;
 import org.sopt.hashi.user.collection.domain.SavedRestaurantRepository;
 import org.sopt.hashi.user.domain.SignupPhoneStore;
 import org.sopt.hashi.user.domain.User;
+import org.sopt.hashi.user.block.domain.UserBlockRepository;
 import org.sopt.hashi.user.domain.UserRepository;
 import org.sopt.hashi.user.recent.domain.RecentRestaurantRepository;
 import org.springframework.context.ApplicationEventPublisher;
@@ -45,6 +46,7 @@ public class UserWithdrawalService {
     private final ApplicationEventPublisher eventPublisher;
     private final CurrentUserProvider currentUserProvider;
     private final SignupPhoneStore signupPhoneStore;
+    private final UserBlockRepository userBlockRepository;
 
     public UserWithdrawalService(UserRepository userRepository, RecentRestaurantRepository recentRestaurants,
                                  RestaurantCollectionRepository restaurantCollectionRepository,
@@ -55,7 +57,8 @@ public class UserWithdrawalService {
                                  AuthAccountPort authAccountPort,
                                  ApplicationEventPublisher eventPublisher,
                                  CurrentUserProvider currentUserProvider,
-                                 SignupPhoneStore signupPhoneStore) {
+                                 SignupPhoneStore signupPhoneStore,
+                                 UserBlockRepository userBlockRepository) {
         this.userRepository = userRepository;
         this.recentRestaurants = recentRestaurants;
         this.restaurantCollectionRepository = restaurantCollectionRepository;
@@ -67,6 +70,7 @@ public class UserWithdrawalService {
         this.eventPublisher = eventPublisher;
         this.currentUserProvider = currentUserProvider;
         this.signupPhoneStore = signupPhoneStore;
+        this.userBlockRepository = userBlockRepository;
     }
 
     /** 탈퇴 — 이미 탈퇴한 회원(잠금 조회에서 제외)은 NOT_FOUND, 조건에 걸리면 구현 모듈의 에러(예: RESERVATION-008)가 그대로 나간다. */
@@ -83,6 +87,8 @@ public class UserWithdrawalService {
         // 친구 초대 보상을 받은 번호는 탈퇴 시각부터 90일 동안 재지급하지 않는다
         signupPhoneStore.releaseOnWithdrawal(userId);
         recentRestaurants.deleteByUserId(userId);
+        // 탈퇴 회원이 건 차단만 지운다. 다른 회원이 탈퇴 회원을 차단한 기록은 그 회원의 선택이라 남긴다.
+        userBlockRepository.deleteByBlockerUserId(userId);
         deleteCollections(userId);
         retireProfileImage(profileImageAssetId);
         authAccountPort.unlinkWithdrawnAccount(userId);

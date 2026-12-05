@@ -25,21 +25,28 @@ public class ReviewPhotoRepository {
         this.jdbc = jdbc;
     }
 
-    public long count(long restaurantId, boolean distinct, Collection<String> excludedKeys) {
+    /**
+     * excludedUserIds는 조회자와 차단 관계인 작성자다. 집계·중복 순위·seek 전에 제외해 페이지 누락·중복이 없게 한다.
+     */
+    public long count(long restaurantId, Collection<Long> excludedUserIds, boolean distinct,
+                      Collection<String> excludedKeys) {
         String expression = distinct ? "count(distinct " + IDENTITY + ")" : "count(*)";
-        return jdbc.queryForObject("select " + expression + " " + FROM + exclusions(excludedKeys),
-                parameters(restaurantId, excludedKeys), Long.class);
+        return jdbc.queryForObject("select " + expression + " " + FROM + authorExclusions(excludedUserIds)
+                        + exclusions(excludedKeys),
+                parameters(restaurantId, excludedUserIds, excludedKeys), Long.class);
     }
 
-    public List<Photo> find(long restaurantId, boolean distinct, Collection<String> excludedKeys,
-                            Position after, int limit) {
+    public List<Photo> find(long restaurantId, Collection<Long> excludedUserIds, boolean distinct,
+                            Collection<String> excludedKeys, Position after, int limit) {
         String projection = "i.id, i.file_key, i.image_asset_id, r.created_at, r.id as review_id, i.display_order";
+        String where = FROM + authorExclusions(excludedUserIds) + exclusions(excludedKeys);
         String inner = distinct
                 ? "select " + projection + ", row_number() over(partition by " + IDENTITY + " order by "
-                        + ORDER + ") as duplicate_rank " + FROM + exclusions(excludedKeys)
-                : "select " + projection + ", 1 as duplicate_rank " + FROM + exclusions(excludedKeys);
+                        + ORDER + ") as duplicate_rank " + where
+                : "select " + projection + ", 1 as duplicate_rank " + where;
         String seek = seekAfter(after);
-        MapSqlParameterSource parameters = parameters(restaurantId, excludedKeys).addValue("limit", limit);
+        MapSqlParameterSource parameters = parameters(restaurantId, excludedUserIds, excludedKeys)
+                .addValue("limit", limit);
         if (after != null) {
             parameters.addValue("createdAt", after.createdAt()).addValue("reviewId", after.reviewId())
                     .addValue("displayOrder", after.displayOrder()).addValue("imageId", after.imageId());
@@ -77,13 +84,13 @@ public class ReviewPhotoRepository {
                 """;
     }
 
-    public Set<String> findExistingKeys(long restaurantId, List<String> keys) {
+    public Set<String> findExistingKeys(long restaurantId, Collection<Long> excludedUserIds, List<String> keys) {
         Set<String> result = new HashSet<>();
         for (int start = 0; start < keys.size(); start += 500) {
             List<String> batch = keys.subList(start, Math.min(start + 500, keys.size()));
             result.addAll(jdbc.query("select distinct cast(i.file_key as binary) as file_key " + FROM
-                            + " and cast(i.file_key as binary) in (:keys)",
-                    new MapSqlParameterSource("restaurantId", restaurantId).addValue("keys", batch),
+                            + authorExclusions(excludedUserIds) + " and cast(i.file_key as binary) in (:keys)",
+                    parameters(restaurantId, excludedUserIds, List.of()).addValue("keys", batch),
                     (rs, row) -> rs.getString("file_key")));
         }
         return result;
@@ -93,8 +100,14 @@ public class ReviewPhotoRepository {
         return keys.isEmpty() ? "" : " and (i.file_key is null or cast(i.file_key as binary) not in (:excludedKeys))";
     }
 
-    private static MapSqlParameterSource parameters(long restaurantId, Collection<String> keys) {
-        return new MapSqlParameterSource("restaurantId", restaurantId).addValue("excludedKeys", keys);
+    private static String authorExclusions(Collection<Long> userIds) {
+        return userIds.isEmpty() ? "" : " and r.user_id not in (:excludedUserIds)";
+    }
+
+    private static MapSqlParameterSource parameters(long restaurantId, Collection<Long> excludedUserIds,
+                                                    Collection<String> keys) {
+        return new MapSqlParameterSource("restaurantId", restaurantId).addValue("excludedKeys", keys)
+                .addValue("excludedUserIds", excludedUserIds);
     }
 
     public record Position(java.time.LocalDateTime createdAt, long reviewId, int displayOrder, long imageId) { }

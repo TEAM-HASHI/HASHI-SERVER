@@ -28,6 +28,7 @@ import org.sopt.hashi.reservation.ReservationStatus;
 import org.sopt.hashi.reservation.ReservationType;
 import org.sopt.hashi.review.dto.CreateReviewRequest;
 import org.sopt.hashi.review.service.ReviewWriteService;
+import org.sopt.hashi.user.block.service.UserBlockService;
 import org.sopt.hashi.user.domain.User;
 import org.sopt.hashi.user.domain.UserRepository;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -52,7 +53,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 @Import({ReviewWriteService.class, MyReviewService.class, PointService.class, PointPortImpl.class, JpaAuditingConfig.class,
-        ReviewRewardReclaimTest.Adapters.class})
+        UserBlockService.class, ReviewRewardReclaimTest.Adapters.class})
 class ReviewRewardReclaimTest {
     @Container @ServiceConnection
     static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.4");
