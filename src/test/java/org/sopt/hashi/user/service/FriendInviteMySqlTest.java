@@ -331,31 +331,6 @@ class FriendInviteMySqlTest {
                 .hasFieldOrPropertyWithValue("errorCode", UserErrorCode.PHONE_PROOF_REQUIRED);
     }
 
-    /** 이 테스트의 인증 요청 시각을 지정한 분만큼 과거로 옮긴다. */
-    private void elapse(java.util.UUID challengeId, int minutes) {
-        jdbc.update("UPDATE signup_phone_challenge SET expires_at=expires_at - INTERVAL ? MINUTE WHERE challenge_id=?",
-                minutes, challengeId.toString());
-    }
-
-    @Test
-    void 동일_번호를_서로_다른_트랜잭션에서_동시에_선점해도_한_건만_통과한다() throws Exception {
-        byte[] digest = policy.digest("reward-phone-v1", request(71, null).phone());
-        var start = new CyclicBarrier(2);
-        var pool = Executors.newFixedThreadPool(2);
-        Callable<Boolean> claim = () -> {
-            start.await(10, TimeUnit.SECONDS);
-            return transactions.execute(tx -> phoneStore.claimReward(digest, 71L));
-        };
-        try {
-            var one = pool.submit(claim);
-            var two = pool.submit(claim);
-            assertThat(List.of(one.get(10, TimeUnit.SECONDS), two.get(10, TimeUnit.SECONDS)))
-                    .containsExactlyInAnyOrder(true, false);
-        } finally {
-            pool.shutdownNow();
-        }
-    }
-
     @Test
     void 확인한_인증을_두_트랜잭션이_동시에_소비해도_한_번만_성공한다() throws Exception {
         authenticate(new OnboardingPrincipal(65L), AuthRoles.ONBOARDING);
@@ -379,6 +354,31 @@ class FriendInviteMySqlTest {
         try {
             var one = pool.submit(consume);
             var two = pool.submit(consume);
+            assertThat(List.of(one.get(10, TimeUnit.SECONDS), two.get(10, TimeUnit.SECONDS)))
+                    .containsExactlyInAnyOrder(true, false);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    /** 이 테스트의 인증 요청 시각을 지정한 분만큼 과거로 옮긴다. */
+    private void elapse(java.util.UUID challengeId, int minutes) {
+        jdbc.update("UPDATE signup_phone_challenge SET expires_at=expires_at - INTERVAL ? MINUTE WHERE challenge_id=?",
+                minutes, challengeId.toString());
+    }
+
+    @Test
+    void 동일_번호를_서로_다른_트랜잭션에서_동시에_선점해도_한_건만_통과한다() throws Exception {
+        byte[] digest = policy.digest("reward-phone-v1", request(71, null).phone());
+        var start = new CyclicBarrier(2);
+        var pool = Executors.newFixedThreadPool(2);
+        Callable<Boolean> claim = () -> {
+            start.await(10, TimeUnit.SECONDS);
+            return transactions.execute(tx -> phoneStore.claimReward(digest, 71L));
+        };
+        try {
+            var one = pool.submit(claim);
+            var two = pool.submit(claim);
             assertThat(List.of(one.get(10, TimeUnit.SECONDS), two.get(10, TimeUnit.SECONDS)))
                     .containsExactlyInAnyOrder(true, false);
         } finally {
