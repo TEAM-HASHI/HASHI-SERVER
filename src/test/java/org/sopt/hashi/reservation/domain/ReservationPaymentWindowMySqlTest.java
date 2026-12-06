@@ -141,24 +141,27 @@ class ReservationPaymentWindowMySqlTest {
 
     @Test
     void 대안_식당_출처_조회는_그_회원이_기간_안에_실패한_예약_중_그_식당을_제시한_최근_예약을_찾는다() {
-        LocalDateTime failedAt = LocalDateTime.of(2047, 5, 1, 12, 0);
-        Long newer = failedWithAlternatives(9_001L, List.of(77L), failedAt.plusHours(1));
+        Instant failedAt = Instant.parse("2047-05-01T03:00:00Z");
+        Long newer = failedWithAlternatives(9_001L, List.of(77L), failedAt.plusSeconds(3600));
         Long older = failedWithAlternatives(9_001L, List.of(77L, 78L), failedAt);
-        failedWithAlternatives(9_002L, List.of(77L), failedAt.plusHours(2));
+        failedWithAlternatives(9_002L, List.of(77L), failedAt.plusSeconds(7200));
+        // 수정 시각이 실패 시각보다 늦게 바뀌어도(대안 재등록·탈퇴 익명화 등) 실패 시각으로만 판정한다
+        jdbc.update("update reservation set updated_at = ? where id = ?", LocalDateTime.of(2047, 5, 9, 0, 0), older);
 
-        assertThat(reservations.findAlternativeSourceIds(9_001L, 77L, failedAt, PageRequest.of(0, 1)))
+        assertThat(reservations.findAlternativeSourceIds(9_001L, 77L, failedAt.minusNanos(1000), PageRequest.of(0, 1)))
                 .containsExactly(newer);
-        assertThat(reservations.findAlternativeSourceIds(9_001L, 78L, failedAt, PageRequest.of(0, 1)))
+        assertThat(reservations.findAlternativeSourceIds(9_001L, 78L, failedAt.minusNanos(1000), PageRequest.of(0, 1)))
                 .containsExactly(older);
-        assertThat(reservations.findAlternativeSourceIds(9_001L, 78L, failedAt.plusSeconds(1), PageRequest.of(0, 1)))
+        // 경계: 기준 시각과 같은 실패 시각은 만료(대안 화면의 정각 = 만료와 같은 규칙)
+        assertThat(reservations.findAlternativeSourceIds(9_001L, 78L, failedAt, PageRequest.of(0, 1)))
                 .isEmpty();
-        assertThat(reservations.findAlternativeSourceIds(9_001L, 79L, failedAt, PageRequest.of(0, 1)))
+        assertThat(reservations.findAlternativeSourceIds(9_001L, 79L, failedAt.minusSeconds(1), PageRequest.of(0, 1)))
                 .isEmpty();
     }
 
     @Test
     void 대안_식당_출처는_새_예약에_저장되고_다시_읽힌다() {
-        Long source = failedWithAlternatives(9_003L, List.of(77L), LocalDateTime.of(2047, 5, 2, 12, 0));
+        Long source = failedWithAlternatives(9_003L, List.of(77L), Instant.parse("2047-05-02T03:00:00Z"));
         Reservation booking = Reservation.anywhere(9_003L, "예약자", "식당", "도쿄",
                 LocalDateTime.of(2047, 6, 2, 18, 0), 2, 0, 0, null, 0, Reservation.BASE_FEE);
         booking.linkAlternativeSource(source);
@@ -168,15 +171,12 @@ class ReservationPaymentWindowMySqlTest {
         assertThat(reservations.findById(id).orElseThrow().getAlternativeSourceReservationId()).isEqualTo(source);
     }
 
-    /** 실패 처리 시각은 수정 시각 컬럼으로 판정하므로 직접 맞춘다. */
-    private Long failedWithAlternatives(Long userId, List<Long> restaurantIds, LocalDateTime failedAt) {
+    private Long failedWithAlternatives(Long userId, List<Long> restaurantIds, Instant failedAt) {
         Reservation booking = Reservation.anywhere(userId, "예약자", "식당", "도쿄",
                 LocalDateTime.of(2047, 6, 1, 18, 0), 2, 0, 0, null, 0, Reservation.BASE_FEE);
-        booking.changeStatusByAdmin(ReservationStatus.FAILED, Instant.parse("2047-05-01T00:00:00Z"));
-        booking.replaceAlternatives(List.of(), restaurantIds, LocalDateTime.of(2047, 5, 1, 0, 0));
-        Long id = reservations.saveAndFlush(booking).getId();
-        jdbc.update("update reservation set updated_at = ? where id = ?", failedAt, id);
-        return id;
+        booking.changeStatusByAdmin(ReservationStatus.FAILED, failedAt);
+        booking.replaceAlternatives(restaurantIds);
+        return reservations.saveAndFlush(booking).getId();
     }
 
     private Reservation awaitingPayment(Instant start) {

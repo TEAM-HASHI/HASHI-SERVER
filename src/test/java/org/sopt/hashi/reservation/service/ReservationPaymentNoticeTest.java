@@ -16,6 +16,7 @@ import org.sopt.hashi.media.MediaPort;
 import org.sopt.hashi.point.PointPort;
 import org.sopt.hashi.reservation.ReservationStatus;
 import org.sopt.hashi.reservation.domain.Reservation;
+import org.sopt.hashi.reservation.domain.ReservationRebookEntryRepository;
 import org.sopt.hashi.reservation.domain.ReservationRepository;
 import org.sopt.hashi.restaurant.RestaurantPort;
 import org.sopt.hashi.user.UserPort;
@@ -58,7 +59,8 @@ class ReservationPaymentNoticeTest {
     }
 
     private ReservationService serviceAt(Instant now) {
-        return new ReservationService(reservationRepository, mock(RestaurantPort.class), mock(MediaPort.class),
+        return new ReservationService(reservationRepository, mock(ReservationRebookEntryRepository.class),
+                mock(RestaurantPort.class), mock(MediaPort.class),
                 mock(PointPort.class), mock(UserPort.class), mock(CurrentUserProvider.class),
                 mock(CurrentActorProvider.class), mock(ApplicationEventPublisher.class),
                 Clock.fixed(now, ZoneId.of("Asia/Tokyo")));

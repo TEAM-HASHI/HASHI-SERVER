@@ -18,6 +18,33 @@ public interface ReservationRepository extends JpaRepository<Reservation, Long>,
 
     Optional<Reservation> findByOriginalReservationId(Long reservationId);
 
+    /**
+     * 같은 재요청 흐름(원 예약 → 재요청 → 재요청 …)에서 실패 처리된 예약들의 방문 일시. 주어진 예약에서
+     * original_reservation_id를 따라 처음 예약까지 거슬러 올라간다. 거절된 정확한 날짜·시간 조합만 담는다.
+     */
+    default List<LocalDateTime> findRejectedTimesInRebookChain(Long id) {
+        List<Long> failedIds = findFailedIdsInRebookChain(id);
+        return failedIds.isEmpty() ? List.of() : findReservedAtByIdIn(failedIds);
+    }
+
+    /**
+     * 재요청 흐름을 원 예약 쪽으로 거슬러 올라가며 실패 상태인 예약 ID를 모은다(MySQL 8 재귀 CTE). original_reservation_id는
+     * 수정 불가·FK이고 항상 더 오래된 예약을 가리켜 순환이 없다. 깊이는 cte_max_recursion_depth(기본 1000)까지다.
+     */
+    @Query(value = """
+            with recursive chain (id, original_reservation_id, reservation_status) as (
+                select id, original_reservation_id, reservation_status from reservation where id = :id
+                union all
+                select r.id, r.original_reservation_id, r.reservation_status
+                from reservation r join chain c on r.id = c.original_reservation_id
+            )
+            select id from chain where reservation_status = 'FAILED'
+            """, nativeQuery = true)
+    List<Long> findFailedIdsInRebookChain(@Param("id") Long id);
+
+    @Query("select distinct r.reservedAt from Reservation r where r.id in :ids order by r.reservedAt")
+    List<LocalDateTime> findReservedAtByIdIn(@Param("ids") Collection<Long> ids);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select r from Reservation r where r.id = :id")
     Optional<Reservation> findForUpdate(@Param("id") Long id);
@@ -77,17 +104,18 @@ public interface ReservationRepository extends JpaRepository<Reservation, Long>,
                                                 @Param("to") LocalDateTime to);
 
     /**
-     * 이 회원의 실패한 예약 중 {@code restaurantId}를 대안 식당으로 제시했고 {@code since} 이후에 실패 처리된 예약의 ID.
-     * 최근에 실패한 것부터 준다. 실패 처리 뒤에는 예약 행이 바뀌지 않아(대안 재등록은 컬렉션만 바꾼다) 수정 시각이 실패 시각이다.
+     * 이 회원의 실패한 예약 중 {@code restaurantId}를 대안 식당으로 제시했고 실패 처리 시각({@code failedAt})이
+     * {@code since}보다 뒤인 예약의 ID. 최근에 실패한 것부터 준다. 대안 화면 만료 판정({@link Reservation#alternativesOpenAt})과
+     * 같은 기준·경계(정각 = 만료)를 쓴다 — 수정 시각은 실패 뒤 다른 변경(대안 재등록·탈퇴 익명화)으로 움직일 수 있다.
      */
     @Query("""
             select r.id from Reservation r
             where r.userId = :userId and r.reservationStatus = org.sopt.hashi.reservation.ReservationStatus.FAILED
-              and :restaurantId member of r.alternativeRestaurantIds and r.updatedAt >= :since
-            order by r.updatedAt desc, r.id desc
+              and :restaurantId member of r.alternativeRestaurantIds and r.failedAt > :since
+            order by r.failedAt desc, r.id desc
             """)
     List<Long> findAlternativeSourceIds(@Param("userId") Long userId, @Param("restaurantId") Long restaurantId,
-                                        @Param("since") LocalDateTime since, Pageable pageable);
+                                        @Param("since") Instant since, Pageable pageable);
 
     /** 탈퇴 조건 — 아직 끝나지 않은(방문 완료·취소가 아닌) 예약이 있는지. */
     boolean existsByUserIdAndReservationStatusIn(Long userId, Collection<ReservationStatus> statuses);
