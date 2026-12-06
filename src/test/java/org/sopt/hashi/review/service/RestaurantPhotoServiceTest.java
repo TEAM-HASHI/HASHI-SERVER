@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.verifyNoInteractions;
 
@@ -130,6 +131,10 @@ class RestaurantPhotoServiceTest {
 
         assertThat(result.totalCount()).isZero();
         assertThat(result.photos()).isEmpty();
+        // 기본값 응답과 구분되도록 모든 리뷰 사진 조회가 차단 집합을 받았는지 직접 확인한다
+        verify(reviews).count(1L, Set.of(9L), false, List.of());
+        verify(reviews).count(1L, Set.of(9L), true, List.of());
+        verify(reviews).find(1L, Set.of(9L), false, List.of(), null, 21);
     }
 
     @Test
