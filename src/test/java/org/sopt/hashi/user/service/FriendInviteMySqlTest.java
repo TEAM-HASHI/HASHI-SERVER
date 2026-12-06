@@ -356,6 +356,36 @@ class FriendInviteMySqlTest {
         }
     }
 
+    @Test
+    void 확인한_인증을_두_트랜잭션이_동시에_소비해도_한_번만_성공한다() throws Exception {
+        authenticate(new OnboardingPrincipal(65L), AuthRoles.ONBOARDING);
+        String number = request(65, null).phone();
+        prove(number);
+        byte[] session = policy.digest("onboarding-session",
+                (String) SecurityContextHolder.getContext().getAuthentication().getDetails());
+        byte[] digest = policy.digest("reward-phone-v1", number);
+        var start = new CyclicBarrier(2);
+        var pool = Executors.newFixedThreadPool(2);
+        Callable<Boolean> consume = () -> {
+            start.await(10, TimeUnit.SECONDS);
+            try {
+                transactions.executeWithoutResult(tx -> phoneStore.consume(session, digest));
+                return true;
+            } catch (BusinessException e) {
+                assertThat(e.getErrorCode()).isEqualTo(UserErrorCode.PHONE_PROOF_REQUIRED);
+                return false;
+            }
+        };
+        try {
+            var one = pool.submit(consume);
+            var two = pool.submit(consume);
+            assertThat(List.of(one.get(10, TimeUnit.SECONDS), two.get(10, TimeUnit.SECONDS)))
+                    .containsExactlyInAnyOrder(true, false);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
     private long existing(long id) {
         var request = request(id, null);
         return users.saveAndFlush(User.onboard(request.nickname(), null, request.birthDate(), request.phone(),
