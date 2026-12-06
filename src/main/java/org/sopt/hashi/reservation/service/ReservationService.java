@@ -137,7 +137,8 @@ public class ReservationService {
      * 기준)만 연결한다.
      */
     private Optional<Long> findAlternativeSourceId(Long userId, Long restaurantId) {
-        Instant since = clock.instant().minus(Reservation.ALTERNATIVES_VALIDITY);
+        // 실패 시각은 마이크로초로 저장되므로 같은 정밀도로 맞춰 DB 비교와 alternativesOpenAt의 경계를 일치시킨다
+        Instant since = clock.instant().minus(Reservation.ALTERNATIVES_VALIDITY).truncatedTo(ChronoUnit.MICROS);
         return reservationRepository.findAlternativeSourceIds(userId, restaurantId, since, PageRequest.of(0, 1))
                 .stream().findFirst();
     }
@@ -534,9 +535,10 @@ public class ReservationService {
     }
 
     /**
-     * 같은 식당 재요청 작성을 시작한다(대안 화면의 `다른 시간으로 예약하기`). 유효기간 안이면 서버 시각으로 시작 기록을
-     * 남기고, 이후 만료돼도 이 실패 예약의 재요청은 제출할 수 있다. 다시 호출하면 처음 기록을 그대로 돌려준다.
-     * 기록이 없는데 유효기간이 지났으면 만료로 거절한다. 이미 재요청을 접수했으면 기록 없이 그 예약 ID를 알려 준다.
+     * 같은 식당 재요청 작성을 시작한다(대안 화면의 `다른 시간으로 예약하기`). 유효기간 안에서만 시작할 수 있고, 서버
+     * 시각으로 시작 기록을 남기며 작성 증명(rebookToken)을 준다. 이 증명을 가진 작성 화면은 작성 중 만료돼도 제출할 수 있다.
+     * 유효기간 안에 다시 호출하면 같은 기록과 증명을 주고, 만료 뒤에는 이전 기록이 있어도 항상 만료로 거절한다.
+     * 이미 재요청을 접수했으면 증명 없이 그 예약 ID를 알려 준다.
      */
     @Transactional
     public RebookStartResponse startRebook(Long id) {

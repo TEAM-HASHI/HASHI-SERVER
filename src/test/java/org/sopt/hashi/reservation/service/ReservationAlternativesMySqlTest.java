@@ -358,6 +358,25 @@ class ReservationAlternativesMySqlTest {
     }
 
     @Test
+    void 만료_직전에_시작한_작성은_만료_직후에_증명으로_제출하고_증명_없는_제출은_거절한다() {
+        long user = 1012L;
+        given(currentUser.currentUserId()).willReturn(user);
+        long id = anywhere(user, SIX, 0);
+        service.changeStatusByAdmin(id, ReservationStatus.FAILED);
+        clock.advance(Duration.ofHours(24).minusNanos(1000));   // 만료 1µs 전 진입
+        String token = service.startRebook(id).rebookToken();
+        assertThat(token).isNotNull();
+
+        clock.advance(Duration.ofNanos(2000));   // 만료 1µs 뒤 제출
+        assertThatThrownBy(() -> service.startRebook(id))
+                .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.ALTERNATIVES_EXPIRED);
+        assertThatThrownBy(() -> service.rebook(id, full(SEVEN, 0, "예약자", null)))
+                .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.ALTERNATIVES_EXPIRED);
+        long child = service.rebook(id, proven(full(SEVEN, 0, "예약자", null), token)).reservationId();
+        assertThat(reservations.findById(child).orElseThrow().getOriginalReservationId()).isEqualTo(id);
+    }
+
+    @Test
     void 대안_식당_예약은_대안_화면과_같은_기준으로_실패_뒤_24시간_전까지만_실패_예약에_연결한다() {
         long user = 1011L;
         given(currentUser.currentUserId()).willReturn(user);
