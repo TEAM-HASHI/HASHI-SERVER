@@ -3,10 +3,12 @@ package org.sopt.hashi.review.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import jakarta.persistence.EntityManagerFactory;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import org.hibernate.SessionFactory;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -45,7 +47,8 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 @SpringBootTest(properties = {"spring.jpa.hibernate.ddl-auto=validate",
         "jwt.secret=test-secret-key-must-be-at-least-32-bytes-long",
         "kakao.client-id=test-client-id", "kakao.redirect-uri=https://app.hashi.test/callback",
-        "hashi.storage.cloudfront-domain=https://cdn.hashi.test"})
+        "hashi.storage.cloudfront-domain=https://cdn.hashi.test",
+        "spring.jpa.properties.hibernate.generate_statistics=true"})
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class ReviewPhotoDetailMySqlTest {
 
@@ -60,6 +63,7 @@ class ReviewPhotoDetailMySqlTest {
     @Autowired RestaurantRepository restaurants;
     @Autowired UserRepository users;
     @Autowired JdbcTemplate jdbc;
+    @Autowired EntityManagerFactory entityManagerFactory;
 
     private static long sequence = 0;
     private long restaurantId;
@@ -152,6 +156,23 @@ class ReviewPhotoDetailMySqlTest {
         assertThat(details.getReviewPhotos(restaurantId, viewerReview, null).photos()).hasSize(1);
     }
 
+    @Test
+    void 상세보기_SQL_수는_사진_수와_무관하게_고정된다() {
+        // 식당 확인 1, 리뷰 1, 차단 관계 2(내가 차단·나를 차단), 사진 1, 키워드 1, 작성자 프로필 1 = 7개로 고정되어야 한다.
+        // (테스트 사진은 media asset이 없어 media 조회가 생략된다. media 조회 1회는 단위 테스트가 고정한다)
+        long viewer = member();
+        long onePhotoReview = review(restaurantId, member(), List.of("count-1"));
+        long manyPhotoReview = review(restaurantId, member(),
+                List.of("count-a", "count-b", "count-c", "count-d", "count-e"));
+        authenticate(viewer);
+
+        long onePhotoSql = sqlCount(() -> details.getReviewPhotos(restaurantId, onePhotoReview, null));
+        long manyPhotoSql = sqlCount(() -> details.getReviewPhotos(restaurantId, manyPhotoReview, null));
+
+        assertThat(manyPhotoSql).isEqualTo(onePhotoSql);
+        assertThat(onePhotoSql).isEqualTo(7);
+    }
+
     private long restaurant() {
         return restaurants.saveAndFlush(Restaurant.create("detail fixture", "fixture", "fixture", "fixture",
                 "synthetic address", "Tokyo", RestaurantGenre.NOODLE, "fixture", RestaurantPlaceType.RESTAURANT,
@@ -181,6 +202,13 @@ class ReviewPhotoDetailMySqlTest {
                 List.of(new SimpleGrantedAuthority(AuthRoles.USER)));
         authentication.setDetails(java.util.UUID.randomUUID().toString());
         SecurityContextHolder.getContext().setAuthentication(authentication);
+    }
+
+    private long sqlCount(Runnable call) {
+        var statistics = entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
+        statistics.clear();
+        call.run();
+        return statistics.getPrepareStatementCount();
     }
 
     private void assertError(Runnable call, ErrorCode expected) {
