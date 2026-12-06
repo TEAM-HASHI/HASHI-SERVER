@@ -176,7 +176,7 @@ public class RestaurantPhotoService {
         MediaImageSelection selected = MediaImageSelection.from(
                 new ImageReference(photo.imageAssetId(), legacyUrl), rendition);
         return new Photo("REVIEW:" + photo.id(), RestaurantPhotoFilter.REVIEW,
-                selected.url(), selected.image());
+                selected.url(), selected.image(), photo.position().reviewId(), photo.id());
     }
 
     private Map<MediaImageRequest, MediaImage> loadImages(List<RestaurantPhotoSourceInfo> representative,
