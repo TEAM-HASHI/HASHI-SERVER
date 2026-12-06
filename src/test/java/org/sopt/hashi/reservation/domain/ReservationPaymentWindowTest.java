@@ -143,21 +143,33 @@ class ReservationPaymentWindowTest {
         assertThatThrownBy(() -> booking.recordPaymentNotice(null)).isInstanceOf(IllegalArgumentException.class);
     }
 
+    @ParameterizedTest
+    @ValueSource(longs = {600, 75_600, 75_601, 82_800, 86_400, 108_000})
+    void 안내가_늦게_성공해도_최초_성공_시각부터_24시간으로_확정한다(long secondsAfterStart) {
+        // 10분, 21시간(경계)과 그 직후, 23시간, 임시 기한 정각, 임시 기한이 지난 뒤(30시간)
+        Reservation booking = standard(2000);
+        booking.changeStatusByAdmin(AWAITING_PAYMENT, START);
+        Instant noticed = START.plusSeconds(secondsAfterStart);
+        Instant confirmed = noticed.plusSeconds(86_400);
+
+        assertThat(booking.recordPaymentNotice(noticed)).contains(confirmed);
+        assertThat(booking.paymentNoticeRecorded()).isTrue();
+        // 중복 전달·재시도·기한 임박 안내가 다시 불러도 바뀌지 않는다
+        assertThat(booking.recordPaymentNotice(noticed.plusSeconds(3_600))).contains(confirmed);
+        assertThat(booking.getPaymentDeadline()).isEqualTo(confirmed);
+    }
+
     @Test
-    void 임시_기한_3시간_전_이후에_성공한_안내로는_기한을_옮기지_않는다() {
-        Instant cutoff = DEADLINE.minus(Reservation.LATE_NOTICE_CUTOFF);
+    void 확정_기한이_지난_뒤에도_관리자가_입금을_확인해_확정할_수_있다() {
+        Reservation booking = standard(2000);
+        booking.changeStatusByAdmin(AWAITING_PAYMENT, START);
+        Instant confirmed = booking.recordPaymentNotice(START.plusSeconds(600)).orElseThrow();
 
-        Reservation late = standard(2000);
-        late.changeStatusByAdmin(AWAITING_PAYMENT, START);
-        assertThat(late.recordPaymentNotice(cutoff)).contains(DEADLINE);
-        assertThat(late.recordPaymentNotice(DEADLINE.plusSeconds(60))).contains(DEADLINE);
-        assertThat(late.paymentNoticeRecorded()).isFalse();
+        booking.changeStatusByAdmin(CONFIRMED, confirmed.plusSeconds(7_200));
 
-        Reservation justInTime = standard(2000);
-        justInTime.changeStatusByAdmin(AWAITING_PAYMENT, START);
-        Instant lastMoment = cutoff.minusNanos(1_000);
-        assertThat(justInTime.recordPaymentNotice(lastMoment)).contains(lastMoment.plusSeconds(86_400));
-        assertThat(justInTime.paymentNoticeRecorded()).isTrue();
+        assertThat(booking.getReservationStatus()).isEqualTo(CONFIRMED);
+        assertThat(booking.getPaymentStatus()).isEqualTo(PaymentStatus.PAID);
+        assertThat(booking.getPaymentDeadline()).isEqualTo(confirmed);
     }
 
     @Test

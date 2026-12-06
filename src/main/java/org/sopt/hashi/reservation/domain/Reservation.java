@@ -62,12 +62,6 @@ public class Reservation extends BaseTimeEntity {
     /** 결제 안내 시각부터 입금 기한까지의 기간 — 후불 결제 정책. */
     public static final Duration PAYMENT_WINDOW = Duration.ofHours(24);
 
-    /**
-     * 임시 기한이 이만큼 남지 않은 뒤에 성공한 입금 안내로는 기한을 옮기지 않는다 — 기한 임박 안내(기한 3시간 전,
-     * NOTIFICATION_NEWS 9번)가 임시 기한으로 이미 나갔을 수 있다.
-     */
-    public static final Duration LATE_NOTICE_CUTOFF = Duration.ofHours(3);
-
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
@@ -348,9 +342,9 @@ public class Reservation extends BaseTimeEntity {
      * 경로는 이 메서드를 부르지 않는다.
      *
      * <p>안내 시각은 전환 시각보다 늦게 맞춘다 — 안내는 전환 뒤에만 나갈 수 있고, 확정 기한이 임시 기한과 겹치지 않아야
-     * 확정 여부를 구분할 수 있다. 안내가 임시 기한 {@link #LATE_NOTICE_CUTOFF} 전 이후에야 성공하면 기한을 옮기지 않고
-     * 임시 기한을 돌려준다 — 그때는 임시 기한으로 기한 임박 안내가 이미 나갔을 수 있어, 고객에게 알린 기한과 서버 기한이
-     * 어긋나지 않게 한다. 입금 대기 중인 유상 예약이 아니면(확정·취소·실패·0원) 아무것도 바꾸지 않고 empty다.
+     * 확정 여부를 구분할 수 있다. 안내가 얼마나 늦게 성공했든, 임시 기한이 이미 지난 뒤라도 최초 성공 시각부터 24시간으로
+     * 확정한다 — 정책상 기한은 최초 안내 성공 시각에서만 시작하고, 기한이 늦춰지는 쪽은 고객에게 불리하지 않다.
+     * 입금 대기 중인 유상 예약이 아니면(확정·취소·실패·0원) 아무것도 바꾸지 않고 empty다.
      *
      * @param noticedAt 입금 안내 알림을 알림함에 저장한 시각(푸시 발송 시각이 아니다)
      * @return 이 예약의 입금 기한. 입금 대기 중이 아니면 empty
@@ -367,9 +361,6 @@ public class Reservation extends BaseTimeEntity {
             return Optional.ofNullable(paymentDeadline);
         }
         Instant noticed = noticedAt.truncatedTo(ChronoUnit.MICROS);
-        if (!noticed.isBefore(paymentDeadline.minus(LATE_NOTICE_CUTOFF))) {
-            return Optional.of(paymentDeadline);
-        }
         Instant earliest = paymentWaitStartedAt.plus(1, ChronoUnit.MICROS);
         paymentDeadline = (noticed.isBefore(earliest) ? earliest : noticed).plus(PAYMENT_WINDOW);
         return Optional.of(paymentDeadline);
