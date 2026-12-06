@@ -704,7 +704,8 @@ public class ReservationService {
         if (TransactionSynchronizationManager.isCurrentTransactionReadOnly()) {
             throw new IllegalStateException("입금 기한 확정은 쓰기 가능한 호출자 트랜잭션에서만 부를 수 있다");
         }
-        Optional<Reservation> found = reservationRepository.findForUpdate(reservationId);
+        // 호출자가 같은 트랜잭션에서 이 예약을 먼저 읽었어도 잠근 행의 최신 값으로 판단한다(다른 트랜잭션의 확정을 덮어쓰지 않게)
+        Optional<Reservation> found = reservationRepository.findForUpdateRefreshed(reservationId);
         if (found.isEmpty()) {
             log.warn("입금 안내 대상 예약이 없음. reservationId={}", reservationId);
             return Optional.empty();

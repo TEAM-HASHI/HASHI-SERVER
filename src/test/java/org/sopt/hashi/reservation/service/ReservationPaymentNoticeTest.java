@@ -31,7 +31,7 @@ class ReservationPaymentNoticeTest {
     @Test
     void 잠근_예약을_서버_시계의_안내_시각으로_확정하고_다시_불러도_늘리지_않는다() {
         Reservation booking = awaitingPayment();
-        given(reservationRepository.findForUpdate(10L)).willReturn(Optional.of(booking));
+        given(reservationRepository.findForUpdateRefreshed(10L)).willReturn(Optional.of(booking));
 
         Optional<Instant> deadline = serviceAt(NOTICED).recordPaymentNotice(10L);
 
@@ -44,7 +44,7 @@ class ReservationPaymentNoticeTest {
     void 입금_대기가_아닌_예약은_기한을_바꾸지_않고_empty를_돌려준다() {
         Reservation booking = awaitingPayment();
         booking.changeStatusByAdmin(ReservationStatus.CANCELED, NOTICED);
-        given(reservationRepository.findForUpdate(10L)).willReturn(Optional.of(booking));
+        given(reservationRepository.findForUpdateRefreshed(10L)).willReturn(Optional.of(booking));
 
         assertThat(serviceAt(NOTICED).recordPaymentNotice(10L)).isEmpty();
         assertThat(booking.getPaymentDeadline()).isEqualTo(WAIT_START.plus(Reservation.PAYMENT_WINDOW));
@@ -52,7 +52,7 @@ class ReservationPaymentNoticeTest {
 
     @Test
     void 없는_예약은_호출자_트랜잭션을_깨지_않도록_예외_대신_empty를_돌려준다() {
-        given(reservationRepository.findForUpdate(10L)).willReturn(Optional.empty());
+        given(reservationRepository.findForUpdateRefreshed(10L)).willReturn(Optional.empty());
 
         assertThat(serviceAt(NOTICED).recordPaymentNotice(10L)).isEmpty();
     }
