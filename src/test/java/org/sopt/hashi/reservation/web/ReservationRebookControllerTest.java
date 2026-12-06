@@ -56,6 +56,17 @@ class ReservationRebookControllerTest {
     }
 
     @Test
+    void 작성_증명을_함께_받아_서비스에_넘긴다() throws Exception {
+        mockMvc.perform(post("/api/v1/reservations/{id}/rebook", 3L)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reservedAt\":\"2090-04-02T19:00:00\",\"usedPoint\":0,"
+                                + "\"rebookToken\":\"3f2b8c1e-6a7d-4e0f-9b1a-2c3d4e5f6a7b\"}"))
+                .andExpect(status().isOk());
+        verify(reservationService).rebook(eq(3L), argThat(request ->
+                "3f2b8c1e-6a7d-4e0f-9b1a-2c3d4e5f6a7b".equals(request.rebookToken())));
+    }
+
+    @Test
     void 예약자명만_보내면_400으로_거절한다() throws Exception {
         mockMvc.perform(post("/api/v1/reservations/{id}/rebook", 3L)
                         .contentType(MediaType.APPLICATION_JSON)

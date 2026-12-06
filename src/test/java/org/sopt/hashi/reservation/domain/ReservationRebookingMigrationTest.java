@@ -58,8 +58,8 @@ class ReservationRebookingMigrationTest {
                 assertThat(result.next()).isTrue();
                 assertThat(result.getLong(1)).isEqualTo(1);
             }
-            statement.executeUpdate("insert into reservation_rebook_entry(reservation_id,user_id,started_at) "
-                    + "values (1,7,'2026-12-02 02:00:00')");
+            statement.executeUpdate("insert into reservation_rebook_entry(reservation_id,user_id,started_at,token) "
+                    + "values (1,7,'2026-12-02 02:00:00','3f2b8c1e-6a7d-4e0f-9b1a-2c3d4e5f6a7b')");
             statement.executeUpdate("delete from reservation_alternative_time");
             statement.executeUpdate("delete from reservation where id = 1");
             try (var result = statement.executeQuery("select count(*) from reservation_rebook_entry")) {

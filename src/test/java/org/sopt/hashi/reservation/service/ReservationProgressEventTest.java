@@ -10,7 +10,6 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
@@ -212,8 +211,8 @@ class ReservationProgressEventTest {
         given(currentUserProvider.currentUserId()).willReturn(USER_ID);
         given(userPort.lockActiveUser(USER_ID)).willReturn(true);
         given(restaurantPort.existsById(10L)).willReturn(true);
-        LocalDateTime since = LocalDateTime.ofInstant(NOW, ZoneId.systemDefault()).minusHours(24);
-        given(reservationRepository.findAlternativeSourceIds(USER_ID, 10L, since, PageRequest.of(0, 1)))
+        given(reservationRepository.findAlternativeSourceIds(USER_ID, 10L, NOW.minus(Duration.ofHours(24)),
+                PageRequest.of(0, 1)))
                 .willReturn(List.of(55L));
         given(reservationRepository.save(any(Reservation.class))).willAnswer(invocation -> {
             Reservation saved = invocation.getArgument(0);

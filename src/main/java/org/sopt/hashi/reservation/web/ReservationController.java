@@ -77,8 +77,10 @@ public class ReservationController {
     }
 
     /**
-     * `다른 시간으로 예약하기` — 같은 식당 재요청 작성을 시작한다. 유효기간 안이면 서버가 시작 시각을 기록하고, 이후 만료돼도
-     * 이 실패 예약의 재요청을 제출할 수 있다. 같은 예약으로 다시 호출하면 처음 기록을 돌려준다.
+     * `다른 시간으로 예약하기` — 같은 식당 재요청 작성을 시작한다. 유효기간 안에서만 시작할 수 있고, 서버가 시작 시각을
+     * 기록하며 작성 증명(rebookToken)을 준다. 이 증명을 제출에 함께 보내면 작성 중 만료돼도 제출할 수 있다. 유효기간 안에
+     * 다시 호출하면 같은 기록과 증명을 주고, 만료 뒤 호출은 이전 기록이 있어도 410(RESERVATION-013)이다.
+     * 이미 접수된 재요청이 있으면 증명 없이 그 예약 ID를 준다.
      */
     @ApiException(value = CommonErrorCode.class, codes = {"UNAUTHORIZED"})
     @ApiException(value = ReservationErrorCode.class,
@@ -90,7 +92,7 @@ public class ReservationController {
     }
 
     /**
-     * 같은 식당에 새 예약을 요청한다. 유효기간 안이거나 그 안에 작성을 시작했어야 하며, 같은 흐름에서 거절된 날짜·시간은
+     * 같은 식당에 새 예약을 요청한다. 유효기간 안이거나, 유효기간 안에 받은 작성 증명(rebookToken)을 보내야 하며, 같은 흐름에서 거절된 날짜·시간은
      * 받지 않는다. 같은 내용을 재전송하면 이미 만든 예약을 반환한다. 새 예약이 다시 실패하면 그 예약으로 다시 요청한다.
      */
     @ApiException(value = ReservationErrorCode.class,

@@ -2,9 +2,7 @@ package org.sopt.hashi.reservation.service;
 
 import java.time.Clock;
 import java.time.Instant;
-import java.time.Duration;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.Collection;
 import java.util.List;
@@ -79,8 +77,6 @@ public class ReservationService {
     private static final int MAX_PAGE_SIZE = 100;
     /** 등록 식당이 삭제돼 이름을 얻지 못할 때의 표시 대체값(§5-2 존재하는 것만 반환 → 호출 측 fallback). */
     private static final String UNKNOWN_RESTAURANT_NAME = "알 수 없는 식당";
-    /** 실패한 예약의 대안 안내가 유효한 기간 — 이 안에 대안 식당에 낸 예약만 그 실패 예약에 연결한다. */
-    static final Duration ALTERNATIVE_OFFER_VALIDITY = Duration.ofHours(24);
 
     /** 포인트 차감 원장의 사유 표기. */
     private static final String POINT_USE_REASON = "예약 결제 수수료";
@@ -137,13 +133,11 @@ public class ReservationService {
 
     /**
      * 이 식당을 대안으로 제시한 예약자의 최근 실패 예약 — 대안 식당 예약은 일반 예약 화면으로 들어와 요청만으로는
-     * 구분되지 않아, 서버가 대안 제시 기록으로 찾는다. 대안 안내가 유효한 동안(실패 처리 뒤 24시간)만 연결한다.
-     *
-     * <p>수정 시각은 JPA Auditing이 JVM 기본 시간대로 기록하므로 기준 시각도 같은 시간대로 만든다.
+     * 구분되지 않아, 서버가 대안 제시 기록으로 찾는다. 대안 안내가 유효한 동안(실패 처리 뒤 24시간, 대안 화면 만료와 같은
+     * 기준)만 연결한다.
      */
     private Optional<Long> findAlternativeSourceId(Long userId, Long restaurantId) {
-        LocalDateTime since = LocalDateTime.ofInstant(clock.instant(), ZoneId.systemDefault())
-                .minus(ALTERNATIVE_OFFER_VALIDITY);
+        Instant since = clock.instant().minus(Reservation.ALTERNATIVES_VALIDITY);
         return reservationRepository.findAlternativeSourceIds(userId, restaurantId, since, PageRequest.of(0, 1))
                 .stream().findFirst();
     }
@@ -551,23 +545,26 @@ public class ReservationService {
         Reservation original = reservationRepository.findOwnedForUpdate(id, userId)
                 .orElseThrow(() -> new BusinessException(ReservationErrorCode.NOT_FOUND));
         requireFailed(original);
-        Long rebookedId = reservationRepository.findByOriginalReservationId(id).map(Reservation::getId).orElse(null);
-        Instant startedAt = rebookEntryRepository.findById(id).map(ReservationRebookEntry::getStartedAt)
-                .orElseGet(() -> rebookedId == null ? recordRebookEntry(original) : null);
-        return new RebookStartResponse(toDetailResponse(original),
-                reservationRepository.findRejectedTimesInRebookChain(id), startedAt,
-                original.alternativesExpiresAt(), rebookedId);
-    }
-
-    private Instant recordRebookEntry(Reservation original) {
+        List<LocalDateTime> rejectedTimes = reservationRepository.findRejectedTimesInRebookChain(id);
+        Optional<Reservation> rebooked = reservationRepository.findByOriginalReservationId(id);
+        if (rebooked.isPresent()) {
+            // 이미 접수된 재요청으로 안내만 한다 — 새 작성 증명은 내주지 않는다
+            Instant startedAt = rebookEntryRepository.findById(id).map(ReservationRebookEntry::getStartedAt).orElse(null);
+            return new RebookStartResponse(toDetailResponse(original), rejectedTimes, startedAt, null,
+                    original.alternativesExpiresAt(), rebooked.get().getId());
+        }
         Instant now = clock.instant();
         if (!original.alternativesOpenAt(now)) {
+            // 만료 뒤 새 작성 시작은 예전에 시작한 기록이 있어도 거절한다. 만료 전에 받은 증명을 가진 화면만 제출할 수 있다
             throw new BusinessException(ReservationErrorCode.ALTERNATIVES_EXPIRED);
         }
         requireRebookableRestaurant(original);
-        ReservationRebookEntry entry = rebookEntryRepository.save(ReservationRebookEntry.start(original, now));
-        log.info("예약 재요청 작성 시작. reservationId={}", original.getId());
-        return entry.getStartedAt();
+        ReservationRebookEntry entry = rebookEntryRepository.findById(id).orElseGet(() -> {
+            log.info("예약 재요청 작성 시작. reservationId={}", id);
+            return rebookEntryRepository.save(ReservationRebookEntry.start(original, now));
+        });
+        return new RebookStartResponse(toDetailResponse(original), rejectedTimes, entry.getStartedAt(),
+                entry.getToken(), original.alternativesExpiresAt(), null);
     }
 
     private void requireFailed(Reservation reservation) {
@@ -597,7 +594,7 @@ public class ReservationService {
      * 실패한 예약과 같은 식당에 새 예약을 요청한다. 실패한 예약 한 건에서 재요청은 한 건이며(원 예약 ID 유일), 같은 내용의
      * 재전송은 이미 만든 예약을 돌려준다. 새 요청이 다시 실패하면 그 실패 예약에서 다음 재요청을 하므로 횟수 제한은 없다.
      *
-     * <p>유효기간(실패 처리 후 24시간) 안이거나, 그 안에 작성을 시작한 기록이 있어야 한다. 같은 흐름에서 거절된 정확한
+     * <p>유효기간(실패 처리 후 24시간) 안이거나, 그 안에 작성을 시작하며 받은 작성 증명을 함께 보내야 한다. 같은 흐름에서 거절된 정확한
      * 날짜·시간은 받지 않는다. 실패한 예약의 포인트는 실패 처리 때 이미 복원됐고, 이번 요청에는 사용자가 고른 포인트만
      * 같은 트랜잭션에서 차감한다(잔액 부족이면 예약도 저장하지 않는다).
      */
@@ -618,7 +615,9 @@ public class ReservationService {
             }
             return toResponse(child);
         }
-        if (!original.alternativesOpenAt(clock.instant()) && !rebookEntryRepository.existsById(id)) {
+        if (!original.alternativesOpenAt(clock.instant()) && !rebookEntryRepository.findById(id)
+                .map(entry -> entry.provenBy(request.rebookToken())).orElse(false)) {
+            // 만료 뒤에는 유효기간 안에 작성을 시작한 화면(작성 증명 보유)의 제출만 받는다
             throw new BusinessException(ReservationErrorCode.ALTERNATIVES_EXPIRED);
         }
         if (isRejected(reservationRepository.findRejectedTimesInRebookChain(id), draft.reservedAt())) {

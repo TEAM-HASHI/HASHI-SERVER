@@ -13,6 +13,7 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
@@ -35,7 +36,9 @@ import org.sopt.hashi.reservation.code.ReservationErrorCode;
 import org.sopt.hashi.reservation.domain.Reservation;
 import org.sopt.hashi.reservation.domain.ReservationRebookEntryRepository;
 import org.sopt.hashi.reservation.domain.ReservationRepository;
+import org.sopt.hashi.reservation.dto.CreateReservationRequest;
 import org.sopt.hashi.reservation.dto.RebookReservationRequest;
+import org.sopt.hashi.reservation.dto.RebookStartResponse;
 import org.sopt.hashi.restaurant.RestaurantDetailInfo;
 import org.sopt.hashi.restaurant.RestaurantPort;
 import org.sopt.hashi.user.UserPort;
@@ -293,34 +296,88 @@ class ReservationAlternativesMySqlTest {
         assertThat(entries.existsById(id)).isFalse();
 
         var start = new CyclicBarrier(2);
-        Callable<Instant> request = () -> {
+        Callable<RebookStartResponse> request = () -> {
             start.await(10, TimeUnit.SECONDS);
-            return service.startRebook(id).startedAt();
+            return service.startRebook(id);
         };
         var pool = Executors.newFixedThreadPool(2);
-        Instant startedAt;
+        RebookStartResponse first;
         try {
             var a = pool.submit(request);
             var b = pool.submit(request);
-            startedAt = a.get(15, TimeUnit.SECONDS);
-            assertThat(b.get(15, TimeUnit.SECONDS)).isEqualTo(startedAt);
+            first = a.get(15, TimeUnit.SECONDS);
+            var second = b.get(15, TimeUnit.SECONDS);
+            assertThat(second.startedAt()).isEqualTo(first.startedAt());
+            assertThat(second.rebookToken()).isEqualTo(first.rebookToken());
         } finally {
             pool.shutdownNow();
         }
+        Instant startedAt = first.startedAt();
+        String token = first.rebookToken();
         assertThat(startedAt).isEqualTo(clock.instant());
+        assertThat(token).hasSize(36);
         var started = service.startRebook(id);
+        assertThat(started.rebookToken()).isEqualTo(token);
         assertThat(started.reservation().reserverName()).isEqualTo("예약자");
         assertThat(started.reservation().requestNote()).isEqualTo("창가");
         assertThat(started.reservation().reservedAt()).isEqualTo(SIX);
         assertThat(started.expiresAt()).isEqualTo(START.plus(Duration.ofHours(24)));
 
         clock.advance(Duration.ofDays(2));
-        assertThat(service.startRebook(id).startedAt()).isEqualTo(startedAt);
+        // 만료 뒤 새 진입은 예전 시작 기록이 있어도 거절하고, 증명을 다시 내주지 않는다
+        assertThatThrownBy(() -> service.startRebook(id))
+                .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.ALTERNATIVES_EXPIRED);
         var shown = service.getMyAlternatives(id);
         assertThat(shown.expired()).isTrue();
         assertThat(shown.rebookStartedAt()).isEqualTo(startedAt);
-        long child = service.rebook(id, full(SEVEN, 0, "예약자", "창가")).reservationId();
-        assertThat(service.startRebook(id).rebookedReservationId()).isEqualTo(child);
+        // 증명 없이, 또는 다른 증명으로는 제출할 수 없다
+        assertThatThrownBy(() -> service.rebook(id, full(SEVEN, 0, "예약자", "창가")))
+                .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.ALTERNATIVES_EXPIRED);
+        assertThatThrownBy(() -> service.rebook(id, proven(full(SEVEN, 0, "예약자", "창가"), UUID.randomUUID().toString())))
+                .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.ALTERNATIVES_EXPIRED);
+        // 다른 회원은 증명을 알아도 그 실패 예약을 찾을 수 없다
+        given(currentUser.currentUserId()).willReturn(user + 100);
+        assertThatThrownBy(() -> service.rebook(id, proven(full(SEVEN, 0, "예약자", "창가"), token)))
+                .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.NOT_FOUND);
+        given(currentUser.currentUserId()).willReturn(user);
+        assertThat(reservations.findByOriginalReservationId(id)).isEmpty();
+
+        // 유효기간 안에 받은 증명을 가진 작성 화면은 만료 뒤에도 제출하고, 같은 내용의 재전송은 같은 예약을 받는다
+        long child = service.rebook(id, proven(full(SEVEN, 0, "예약자", "창가"), token)).reservationId();
+        assertThat(service.rebook(id, proven(full(SEVEN, 0, "예약자", "창가"), token)).reservationId()).isEqualTo(child);
+        assertThat(service.rebook(id, full(SEVEN, 0, "예약자", "창가")).reservationId()).isEqualTo(child);
+        var afterSubmit = service.startRebook(id);
+        assertThat(afterSubmit.rebookedReservationId()).isEqualTo(child);
+        assertThat(afterSubmit.rebookToken()).isNull();
+    }
+
+    private static RebookReservationRequest proven(RebookReservationRequest request, String token) {
+        return new RebookReservationRequest(request.reservedAt(), request.usedPoint(), request.amount(),
+                request.reserverName(), request.adultCount(), request.teenCount(), request.childCount(),
+                request.requestNote(), token);
+    }
+
+    @Test
+    void 대안_식당_예약은_대안_화면과_같은_기준으로_실패_뒤_24시간_전까지만_실패_예약에_연결한다() {
+        long user = 1011L;
+        given(currentUser.currentUserId()).willReturn(user);
+        given(restaurants.countActiveByIds(List.of(5L))).willReturn(1L);
+        given(restaurants.existsById(5L)).willReturn(true);
+        long id = anywhere(user, SIX, 0);
+        service.setAlternativesByAdmin(id, List.of(5L));   // START에 실패 처리
+        service.setAlternativesByAdmin(id, List.of(5L));   // 대안 재등록은 실패 시각을 옮기지 않는다
+
+        clock.advance(Duration.ofHours(24).minusNanos(1000));
+        long linked = service.create(new CreateReservationRequest(
+                "예약자", 5L, SEVEN, 2, 0, 0, null, 0L, Reservation.BASE_FEE)).reservationId();
+        assertThat(reservations.findById(linked).orElseThrow().getAlternativeSourceReservationId()).isEqualTo(id);
+
+        clock.advance(Duration.ofNanos(1000));   // 정각 = 대안 화면 만료
+        assertThat(service.getMyAlternatives(id).expired()).isTrue();
+        long unlinked = service.create(new CreateReservationRequest(
+                "예약자", 5L, SEVEN.plusDays(1), 2, 0, 0, null, 0L, Reservation.BASE_FEE)).reservationId();
+        // 만료된 대안 식당을 일반 예약한 건은 일반 예약으로 본다 → 실패해도 일반 실패 알림 단계(FAILED)
+        assertThat(reservations.findById(unlinked).orElseThrow().bookedFromAlternative()).isFalse();
     }
 
     @Test

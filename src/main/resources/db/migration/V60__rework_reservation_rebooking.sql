@@ -11,12 +11,14 @@ WHERE reservation_status = 'FAILED'
   AND failed_at IS NULL
   AND updated_at IS NOT NULL;
 
--- 2) 유효기간 안에 재요청 작성 화면에 진입했다는 서버 기록. 실패한 예약 한 건당 한 번만 남는다.
---    예약 행 자체를 바꾸지 않아 실패 예약의 updated_at(알림 연동이 실패 시각으로 사용)을 유지한다.
+-- 2) 유효기간 안에 재요청 작성 화면에 진입했다는 서버 기록과 그때 발급한 작성 증명(token). 실패한 예약 한 건당 하나다.
+--    유효기간이 지나면 증명을 다시 내주지 않고, 만료 뒤 제출은 이 증명을 가진 요청만 받는다.
+--    예약 행 자체를 바꾸지 않아 실패 예약의 수정 시각을 건드리지 않는다.
 CREATE TABLE reservation_rebook_entry (
     reservation_id BIGINT      NOT NULL,
     user_id        BIGINT      NOT NULL,
     started_at     DATETIME(6) NOT NULL,
+    token          VARCHAR(36) NOT NULL,
     PRIMARY KEY (reservation_id),
     CONSTRAINT fk_reservation_rebook_entry_reservation
         FOREIGN KEY (reservation_id) REFERENCES reservation (id) ON DELETE CASCADE
