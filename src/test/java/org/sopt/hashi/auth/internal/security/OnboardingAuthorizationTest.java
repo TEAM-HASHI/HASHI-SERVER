@@ -32,7 +32,8 @@ import org.springframework.web.bind.annotation.RestController;
  */
 @WebMvcTest(
         controllers = {OnboardingAuthorizationTest.ProtectedTestController.class,
-                org.sopt.hashi.user.web.FriendInviteController.class, org.sopt.hashi.user.web.SignupPhoneController.class},
+                org.sopt.hashi.user.web.FriendInviteController.class, org.sopt.hashi.user.web.SignupPhoneController.class,
+                org.sopt.hashi.user.web.MemberPhoneController.class},
         excludeFilters = @Filter(type = FilterType.ASSIGNABLE_TYPE, classes = OnboardingJwtIssuer.class))
 @Import({SecurityConfig.class, JwtAuthenticationFilter.class, JwtProvider.class,
         CookieUtil.class, OriginValidator.class,
@@ -59,6 +60,7 @@ class OnboardingAuthorizationTest {
 
     @MockitoBean org.sopt.hashi.user.service.FriendInviteService invites;
     @MockitoBean org.sopt.hashi.user.service.SignupPhoneService phoneVerification;
+    @MockitoBean org.sopt.hashi.user.service.MemberPhoneService memberPhones;
 
     @Autowired
     MockMvc mvc;
@@ -130,6 +132,21 @@ class OnboardingAuthorizationTest {
         mvc.perform(post(path).cookie(new Cookie(CookieUtil.SIGNUP_TOKEN_COOKIE,
                         jwtProvider.createOnboardingToken(555L))).header(HttpHeaders.ORIGIN, ALLOWED_ORIGIN)
                 .contentType("application/json").content(body)).andExpect(status().isOk());
+    }
+
+    @Test
+    void 내_연락처_발급과_확인은_로그인_회원에게만_허용한다() throws Exception {
+        String body = "{\"challengeId\":\"00000000-0000-4000-8000-000000000001\"}";
+        for (String path : java.util.List.of("/api/v1/users/me/phone/challenges", "/api/v1/users/me/phone/confirm")) {
+            mvc.perform(post(path).contentType("application/json").content(body)).andExpect(status().isUnauthorized());
+            for (String token : java.util.List.of(jwtProvider.createOnboardingToken(5L),
+                    jwtProvider.createAccessToken(5L, AuthRoles.ADMIN))) {
+                mvc.perform(post(path).header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType("application/json").content(body)).andExpect(status().isForbidden());
+            }
+            mvc.perform(post(path).header(HttpHeaders.AUTHORIZATION, "Bearer " + jwtProvider.createAccessToken(7L, AuthRoles.USER))
+                    .contentType("application/json").content(body)).andExpect(status().isOk());
+        }
     }
 
     @Test

@@ -9,8 +9,18 @@ import org.sopt.hashi.user.code.UserErrorCode;
 
 class SignupPhoneRolloutTest {
     @Test
+    void 회원_인증만_켜도_가입_초대_보상은_활성화되지_않는다() {
+        var memberOnly = new SignupPhonePolicy(false, true, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", "test");
+        var signup = new SignupPhoneService(memberOnly, null, null, null, null);
+        memberOnly.requireMemberEnabled();
+        assertThat(signup.consumeForSignup("01000000000", false)).isNull();
+        assertThatThrownBy(() -> signup.consumeForSignup("01000000000", true))
+                .hasFieldOrPropertyWithValue("errorCode", UserErrorCode.INVITE_REWARD_UNAVAILABLE);
+    }
+
+    @Test
     void 비활성_기간은_코드_없는_기존_가입만_허용한다() {
-        var policy = new SignupPhonePolicy(false, "", "");
+        var policy = new SignupPhonePolicy(false, false, "", "");
         var service = new SignupPhoneService(policy, null, null, null, null);
         assertThat(service.consumeForSignup("01000000000", false)).isNull();
         assertThatThrownBy(() -> service.consumeForSignup("01000000000", true))

@@ -49,12 +49,15 @@ class OnboardingServiceTest {
     @Mock
     private SignupPhoneService phoneProof;
 
+    @Mock
+    private org.sopt.hashi.user.domain.MemberPhoneVerificationRepository verifications;
+
     private OnboardingService onboardingService;
 
     @BeforeEach
     void setUp() {
         onboardingService = new OnboardingService(
-                userRepository, authAccountPort, mediaPort, new ProfileAvailabilityChecker(userRepository), inviteReward, phoneProof);
+                userRepository, authAccountPort, mediaPort, new ProfileAvailabilityChecker(userRepository), inviteReward, phoneProof, verifications);
         // 예약어 닉네임 거절 케이스는 save까지 가지 않으므로 공통 stub은 lenient로 둔다
         lenient().when(userRepository.save(any(User.class))).thenAnswer(invocation -> {
             User user = invocation.getArgument(0);

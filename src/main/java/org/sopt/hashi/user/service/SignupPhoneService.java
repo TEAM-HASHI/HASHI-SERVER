@@ -7,7 +7,6 @@ import org.sopt.hashi.shared.error.BusinessException;
 import org.sopt.hashi.user.code.UserErrorCode;
 import org.sopt.hashi.user.domain.SignupPhoneStore;
 import org.sopt.hashi.user.dto.SignupPhoneChallengeResponse;
-import org.sopt.hashi.user.internal.phone.OctomoClient;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -16,37 +15,25 @@ public class SignupPhoneService {
     private final AuthAccountPort auth;
     private final CurrentActorProvider actors;
     private final SignupPhoneStore store;
-    private final OctomoClient octomo;
+    private final PhoneChallengeService challenges;
 
     public SignupPhoneService(SignupPhonePolicy policy, AuthAccountPort auth, CurrentActorProvider actors,
-                              SignupPhoneStore store, OctomoClient octomo) {
+                              SignupPhoneStore store, PhoneChallengeService challenges) {
         this.policy = policy;
         this.auth = auth;
         this.actors = actors;
         this.store = store;
-        this.octomo = octomo;
+        this.challenges = challenges;
     }
 
     public SignupPhoneChallengeResponse issue(String phone) {
         requireEnabled();
-        UUID challenge = UUID.randomUUID();
-        store.issue(policy.digest("actor-limit", actors.currentActor().subjectId().toString()),
-                session(), phoneDigest(phone), challenge.toString());
-        return new SignupPhoneChallengeResponse(challenge, "1666-3538", message(challenge), 300);
+        return challenges.issue(policy.digest("actor-limit", actors.currentActor().subjectId().toString()), session(), phone);
     }
 
     public boolean confirm(String phone, UUID challenge) {
         requireEnabled();
-        byte[] session = session();
-        byte[] digest = phoneDigest(phone);
-        if (!store.beginCheck(session, digest, challenge.toString())) {
-            return true;
-        }
-        if (!octomo.exists(phone, message(challenge))) {
-            return false;
-        }
-        store.markVerified(session, digest, challenge.toString());
-        return true;
+        return challenges.confirm(session(), phone, challenge);
     }
 
     byte[] consumeForSignup(String phone, boolean hasInvite) {
@@ -56,21 +43,13 @@ public class SignupPhoneService {
             }
             return null;
         }
-        byte[] digest = phoneDigest(phone);
+        byte[] digest = challenges.phoneDigest(phone);
         store.consume(session(), digest);
         return digest;
     }
 
     boolean claimReward(byte[] verifiedPhone, long userId) {
         return verifiedPhone != null && store.claimReward(verifiedPhone, userId);
-    }
-
-    private String message(UUID challenge) {
-        return "HASHI " + challenge;
-    }
-
-    private byte[] phoneDigest(String phone) {
-        return policy.digest("reward-phone-v1", phone);
     }
 
     private byte[] session() {
