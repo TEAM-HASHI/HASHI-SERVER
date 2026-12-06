@@ -8,8 +8,11 @@ import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.Optional;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.sopt.hashi.auth.CurrentActorProvider;
@@ -160,6 +163,40 @@ class ReservationPaymentNoticeMySqlTest {
         assertThat(again).contains(deadline);
         Optional<Instant> missing = transactions.execute(tx -> reservationService.recordPaymentNotice(-1L));
         assertThat(missing).isEmpty();
+    }
+
+    @Test
+    void 같은_트랜잭션에서_먼저_읽어_둔_예약이어도_다른_트랜잭션이_확정한_기한을_덮어쓰지_않는다() throws Exception {
+        Long id = awaitingPayment(Instant.now().truncatedTo(ChronoUnit.MICROS));
+        CountDownLatch staleRead = new CountDownLatch(1);
+        CountDownLatch otherCommitted = new CountDownLatch(1);
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+        try {
+            Future<Instant> stale = pool.submit(() -> transactions.execute(tx -> {
+                Reservation cached = reservations.findById(id).orElseThrow();
+                assertThat(cached.paymentNoticeRecorded()).isFalse();
+                staleRead.countDown();
+                await(otherCommitted);
+                return reservationService.recordPaymentNotice(id).orElseThrow();
+            }));
+            await(staleRead);
+            Instant first = transactions.execute(tx -> reservationService.recordPaymentNotice(id).orElseThrow());
+            otherCommitted.countDown();
+
+            assertThat(stale.get(30, TimeUnit.SECONDS)).isEqualTo(first);
+            assertThat(reservations.findById(id).orElseThrow().getPaymentDeadline()).isEqualTo(first);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    private static void await(CountDownLatch latch) {
+        try {
+            assertThat(latch.await(30, TimeUnit.SECONDS)).isTrue();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
     }
 
     @Test
