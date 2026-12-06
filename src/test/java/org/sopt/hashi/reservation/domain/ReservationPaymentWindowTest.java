@@ -170,6 +170,11 @@ class ReservationPaymentWindowTest {
         assertThat(booking.getReservationStatus()).isEqualTo(CONFIRMED);
         assertThat(booking.getPaymentStatus()).isEqualTo(PaymentStatus.PAID);
         assertThat(booking.getPaymentDeadline()).isEqualTo(confirmed);
+        // 정정으로 연락 중으로 되돌려도 입금 대기를 다시 시작해 확정 기한을 덮어쓸 수 없다
+        booking.changeStatusByAdmin(CONTACTING, confirmed.plusSeconds(7_300));
+        assertThatThrownBy(() -> booking.changeStatusByAdmin(AWAITING_PAYMENT, confirmed.plusSeconds(7_400)))
+                .isInstanceOf(BusinessException.class);
+        assertThat(booking.getPaymentDeadline()).isEqualTo(confirmed);
     }
 
     @Test

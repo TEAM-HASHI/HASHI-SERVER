@@ -162,6 +162,18 @@ class ReservationPaymentNoticeMySqlTest {
         assertThat(missing).isEmpty();
     }
 
+    @Test
+    void 읽기_전용_트랜잭션에서는_입금_기한_확정을_거부하고_기한을_바꾸지_않는다() {
+        Long id = awaitingPayment(Instant.now().truncatedTo(ChronoUnit.MICROS));
+        Instant provisional = reservations.findById(id).orElseThrow().getPaymentDeadline();
+        TransactionTemplate readOnly = new TransactionTemplate(transactions.getTransactionManager());
+        readOnly.setReadOnly(true);
+
+        assertThatThrownBy(() -> readOnly.executeWithoutResult(tx -> reservationService.recordPaymentNotice(id)))
+                .isInstanceOf(IllegalStateException.class);
+        assertThat(reservations.findById(id).orElseThrow().getPaymentDeadline()).isEqualTo(provisional);
+    }
+
     private Long awaitingPayment() {
         return awaitingPayment(WAIT_START);
     }

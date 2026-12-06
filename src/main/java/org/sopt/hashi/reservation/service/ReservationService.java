@@ -58,6 +58,7 @@ import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
  * 예약 생성·조회. 예약자는 {@link CurrentUserProvider}에서 얻는다. 등록 식당(STANDARD)의 존재·이름은
@@ -699,6 +700,10 @@ public class ReservationService {
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public Optional<Instant> recordPaymentNotice(Long reservationId) {
+        // 읽기 전용 트랜잭션에서는 확정 기한이 반영되지 않고 조용히 사라질 수 있다
+        if (TransactionSynchronizationManager.isCurrentTransactionReadOnly()) {
+            throw new IllegalStateException("입금 기한 확정은 쓰기 가능한 호출자 트랜잭션에서만 부를 수 있다");
+        }
         Optional<Reservation> found = reservationRepository.findForUpdate(reservationId);
         if (found.isEmpty()) {
             log.warn("입금 안내 대상 예약이 없음. reservationId={}", reservationId);
