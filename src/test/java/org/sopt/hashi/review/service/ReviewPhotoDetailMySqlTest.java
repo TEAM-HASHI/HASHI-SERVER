@@ -3,12 +3,11 @@ package org.sopt.hashi.review.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import jakarta.persistence.EntityManagerFactory;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
-import org.hibernate.SessionFactory;
+import org.hibernate.resource.jdbc.spi.StatementInspector;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -48,7 +47,8 @@ import org.testcontainers.junit.jupiter.Testcontainers;
         "jwt.secret=test-secret-key-must-be-at-least-32-bytes-long",
         "kakao.client-id=test-client-id", "kakao.redirect-uri=https://app.hashi.test/callback",
         "hashi.storage.cloudfront-domain=https://cdn.hashi.test",
-        "spring.jpa.properties.hibernate.generate_statistics=true"})
+        "spring.jpa.properties.hibernate.session_factory.statement_inspector="
+                + "org.sopt.hashi.review.service.ReviewPhotoDetailMySqlTest$CallerThreadSqlCounter"})
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class ReviewPhotoDetailMySqlTest {
 
@@ -63,7 +63,6 @@ class ReviewPhotoDetailMySqlTest {
     @Autowired RestaurantRepository restaurants;
     @Autowired UserRepository users;
     @Autowired JdbcTemplate jdbc;
-    @Autowired EntityManagerFactory entityManagerFactory;
 
     private static long sequence = 0;
     private long restaurantId;
@@ -204,11 +203,41 @@ class ReviewPhotoDetailMySqlTest {
         SecurityContextHolder.getContext().setAuthentication(authentication);
     }
 
+    /** 백그라운드 스케줄러의 SQL이 섞이지 않도록, 측정 중인 호출 스레드가 실행한 SQL만 센다. */
     private long sqlCount(Runnable call) {
-        var statistics = entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
-        statistics.clear();
-        call.run();
-        return statistics.getPrepareStatementCount();
+        CallerThreadSqlCounter.start();
+        try {
+            call.run();
+            return CallerThreadSqlCounter.count();
+        } finally {
+            CallerThreadSqlCounter.stop();
+        }
+    }
+
+    public static class CallerThreadSqlCounter implements StatementInspector {
+
+        private static final ThreadLocal<long[]> COUNTER = new ThreadLocal<>();
+
+        static void start() {
+            COUNTER.set(new long[1]);
+        }
+
+        static long count() {
+            return COUNTER.get()[0];
+        }
+
+        static void stop() {
+            COUNTER.remove();
+        }
+
+        @Override
+        public String inspect(String sql) {
+            long[] counter = COUNTER.get();
+            if (counter != null) {
+                counter[0]++;
+            }
+            return sql;
+        }
     }
 
     private void assertError(Runnable call, ErrorCode expected) {
