@@ -143,6 +143,11 @@ public class RestaurantController {
     /** 식당 메뉴 목록 조회(커서 페이지네이션). */
     @ApiException(value = CommonErrorCode.class, codes = {"INVALID_INPUT"})
     @ApiException(value = RestaurantErrorCode.class, codes = {"NOT_FOUND"})
+    @Operation(summary = "식당 메뉴 목록", description = """
+            대표 메뉴를 먼저, 대표·일반 메뉴 각 그룹 안에서는 메뉴명 오름차순(가나다순)으로 정렬합니다.
+            메뉴명이 같으면 메뉴 ID 내림차순입니다. 기본 10개, 최대 50개입니다.
+            hasNext=true일 때 nextCursor(마지막 메뉴 ID)를 cursor로 그대로 보내세요.
+            """)
     @GetMapping("/{restaurantId}/menus")
     public SuccessResponse<RestaurantMenuListResponse> getRestaurantMenus(
             @Positive @PathVariable Long restaurantId,
