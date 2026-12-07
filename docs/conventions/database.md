@@ -22,6 +22,8 @@ HASHI는 DB schema를 Flyway migration으로 관리한다. Hibernate는 schema�
     (한 번 merge된 migration을 고치지 않는다는 규칙의 유일한 예외).
   - 검사가 잘못 막았다고 판단되면(예: 아직 아무 데도 적용하지 않은 migration을 되돌린 경우) dev DB의
     `flyway_schema_history`를 확인한 뒤 develop에서 `cd-dev`를 수동 실행(`workflow_dispatch`)한다. 수동 실행은 이 검사를 건너뛴다.
+  - 배포가 migration 적용 뒤 헬스 체크에서 실패하면 dev DB에는 마지막 성공 배포보다 높은 version이 있을 수 있다.
+    이때는 다음 배포 전에 `flyway_schema_history`의 최대 version을 확인한다.
   - `hotfix/*`에는 migration을 넣지 않는다. main에 들어간 version은 develop의 같은 번호와 겹치거나, 나중에
     release가 낮은 번호를 가져올 때 운영 기동을 막는다. schema 변경이 필요하면 develop을 거쳐 release로 내보낸다.
 - `baselineOnMigrate=true`를 상시 설정하지 않는다.
