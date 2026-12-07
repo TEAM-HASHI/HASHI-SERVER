@@ -125,23 +125,6 @@ jobs:
           print("Flyway 마이그레이션 버전 중복 없음")
           PY
 
-      - name: Validate Flyway migration order against latest base
-        env:
-          BASE_REF: ${{ github.base_ref }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          python3 -m unittest discover -s scripts/ci -p 'test_*.py'
-
-          # 실행 시점의 최신 base와 비교한다. base에 다른 migration이 머지된 뒤에는 이 job을 다시 실행하면 된다.
-          git fetch --no-tags --depth=1 origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}" "${HEAD_SHA}"
-
-          protect_existing=""
-          case "${BASE_REF}" in
-            develop|main) protect_existing="--protect-existing" ;;
-          esac
-
-          python3 scripts/ci/flyway_migration_order.py "origin/${BASE_REF}" "${HEAD_SHA}" ${protect_existing}
-
       - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:

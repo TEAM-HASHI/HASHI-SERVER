@@ -29,10 +29,23 @@ class FindViolationsTest(unittest.TestCase):
         self.assertEqual(len(find_violations(base, head, True)), 1)
         self.assertEqual(find_violations(base, head, False), [])
 
-    def test_renamed_existing_migration_fails_when_protected(self):
+    def test_same_version_with_other_file_fails_even_for_stacked_base(self):
         base = tree("V56__a.sql")
-        head = tree("V56__renamed.sql")
+        head = tree("V56__other.sql")
+        self.assertEqual(len(find_violations(base, head, False)), 1)
         self.assertEqual(len(find_violations(base, head, True)), 1)
+
+    def test_deleted_existing_migration_fails_only_when_checked(self):
+        base = tree("V1__a.sql", "V2__b.sql")
+        head = tree("V1__a.sql")
+        self.assertEqual(len(find_violations(base, head, True, check_deleted=True)), 1)
+        # PR head가 base보다 뒤처진 경우와 구분할 수 없으므로 PR 검사에서는 보지 않는다.
+        self.assertEqual(find_violations(base, head, True), [])
+
+    def test_unsupported_version_format_is_reported_without_traceback(self):
+        errors = find_violations(tree("V1__a.sql"), tree("V1__a.sql", "V1a__b.sql"), True)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("V1a__b.sql", errors[0])
 
     def test_dotted_versions_are_compared_numerically(self):
         base = tree("V1_10__a.sql")

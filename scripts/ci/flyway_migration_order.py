@@ -5,10 +5,13 @@ Flyway 설정이 out-of-order=false, validate-on-migrate=true라서 base에 이�
 마이그레이션 테스트만으로는 이 상황을 잡지 못한다.
 
 사용법: python3 flyway_migration_order.py <base-ref> <head-ref> [--protect-existing]
-  base-ref  비교 기준(예: origin/develop). 실행 시점의 최신 base를 넣는다.
-  head-ref  PR head 커밋.
-  --protect-existing  base에 있는 migration의 내용·파일명 변경도 실패로 본다
+  base-ref  비교 기준. PR 검사에서는 실행 시점의 최신 base(예: origin/develop),
+            develop 배포 전 검사에서는 push 직전 커밋을 넣는다.
+  head-ref  PR head 커밋 또는 push 이후 커밋.
+  --protect-existing  base에 있는 migration의 내용 변경도 실패로 본다
                       (develop/main처럼 머지된 migration만 있는 base에 사용).
+  --check-deleted     base에 있는 migration이 head에 없으면 실패로 본다. head가 base의
+                      자손일 때만 쓴다(develop push 전후 비교). 뒤처진 PR head에는 쓰지 않는다.
 """
 from __future__ import annotations
 
@@ -34,42 +37,66 @@ def format_version(version: tuple[int, ...]) -> str:
     return ".".join(map(str, version))
 
 
-def versioned_migrations(entries: dict[str, str]) -> dict[tuple[int, ...], tuple[str, str]]:
-    """경로 → blob id 목록을 버전 → (경로, blob id)로 바꾼다. 중복 버전은 별도 단계가 검사한다."""
+def versioned_migrations(
+    entries: dict[str, str], errors: list[str]
+) -> dict[tuple[int, ...], tuple[str, str]]:
+    """경로 → blob id 목록을 버전 → (경로, blob id)로 바꾼다. 같은 트리 안의 중복 버전은 별도 단계가 검사한다."""
     result: dict[tuple[int, ...], tuple[str, str]] = {}
     for path, blob in entries.items():
         match = VERSIONED.match(path.rsplit("/", 1)[-1])
-        if match:
-            result[normalize_version(match.group(1))] = (path, blob)
+        if not match:
+            continue
+        try:
+            version = normalize_version(match.group(1))
+        except ValueError as error:
+            errors.append(f"{path}: {error}")
+            continue
+        result[version] = (path, blob)
     return result
 
 
 def find_violations(
-    base: dict[str, str], head: dict[str, str], protect_existing: bool
+    base: dict[str, str],
+    head: dict[str, str],
+    protect_existing: bool,
+    check_deleted: bool = False,
 ) -> list[str]:
-    base_versions = versioned_migrations(base)
-    head_versions = versioned_migrations(head)
     errors: list[str] = []
-
-    if protect_existing:
-        for version, (path, blob) in sorted(head_versions.items()):
-            if version in base_versions and base_versions[version] != (path, blob):
-                base_path = base_versions[version][0]
-                errors.append(
-                    f"{path}: base의 V{format_version(version)}({base_path})과 내용이나 파일명이 다릅니다. "
-                    f"머지된 migration은 고치지 말고 새 버전을 추가하세요. 새 migration이라면 "
-                    f"V{format_version(next_version(max(base_versions)))} 이상으로 번호를 바꾸세요."
-                )
-
+    base_versions = versioned_migrations(base, errors)
+    head_versions = versioned_migrations(head, errors)
     if not base_versions:
         return errors
     base_max = max(base_versions)
-    for version, (path, _) in sorted(head_versions.items()):
-        if version not in base_versions and version <= base_max:
+    suggestion = f"V{format_version(next_version(base_max))}"
+
+    for version, (path, blob) in sorted(head_versions.items()):
+        if version not in base_versions:
+            if version <= base_max:
+                errors.append(
+                    f"{path}: V{format_version(version)}은 base 최신 버전 V{format_version(base_max)}보다 "
+                    f"크지 않습니다. 머지 직전에 {suggestion} 이상으로 번호를 바꾸세요."
+                )
+            continue
+        base_path, base_blob = base_versions[version]
+        if base_path != path:
+            # 파일명이 다르면 같은 번호를 쓰는 다른 migration이다. 스택 PR에서도 충돌이다.
             errors.append(
-                f"{path}: V{format_version(version)}은 base 최신 버전 V{format_version(base_max)}보다 "
-                f"크지 않습니다. 머지 직전에 V{format_version(next_version(base_max))} 이상으로 번호를 바꾸세요."
+                f"{path}: base에 같은 버전 V{format_version(version)}({base_path})이 이미 있습니다. "
+                f"새 migration이면 {suggestion} 이상으로 번호를 바꾸세요."
             )
+        elif protect_existing and base_blob != blob:
+            errors.append(
+                f"{path}: 이미 머지된 migration의 내용이 바뀌었습니다. "
+                f"되돌리고 변경은 {suggestion} 이상의 새 migration으로 추가하세요."
+            )
+
+    if check_deleted:
+        for version, (base_path, _) in sorted(base_versions.items()):
+            if version not in head_versions:
+                errors.append(
+                    f"{base_path}: 이미 머지된 migration V{format_version(version)}이 삭제되었습니다. "
+                    f"적용된 DB에서 validate가 실패하므로 되돌리세요."
+                )
     return errors
 
 
@@ -79,13 +106,12 @@ def next_version(version: tuple[int, ...]) -> tuple[int, ...]:
 
 def list_tree(ref: str) -> dict[str, str]:
     output = subprocess.run(
-        ["git", "ls-tree", "-r", ref, "--", MIGRATION_ROOT],
+        ["git", "ls-tree", "-r", "-z", ref, "--", MIGRATION_ROOT],
         check=True,
         capture_output=True,
-        text=True,
-    ).stdout
+    ).stdout.decode("utf-8")
     entries: dict[str, str] = {}
-    for line in output.splitlines():
+    for line in filter(None, output.split("\0")):
         meta, path = line.split("\t", 1)
         entries[path] = meta.split()[2]
     return entries
@@ -97,7 +123,12 @@ def main(argv: list[str]) -> int:
         print(__doc__)
         return 2
     base_ref, head_ref = args
-    errors = find_violations(list_tree(base_ref), list_tree(head_ref), "--protect-existing" in argv)
+    errors = find_violations(
+        list_tree(base_ref),
+        list_tree(head_ref),
+        protect_existing="--protect-existing" in argv,
+        check_deleted="--check-deleted" in argv,
+    )
     if errors:
         print("Flyway migration 순서 검사 실패:")
         for error in errors:

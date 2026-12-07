@@ -29,6 +29,18 @@ jobs:
         uses: actions/checkout@v4
         with:
           persist-credentials: false
+          # 배포 전 migration 순서 검사에서 push 직전 커밋과 비교한다.
+          fetch-depth: 0
+
+      - name: Validate Flyway migration order before deploy
+        if: github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000'
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          # out-of-order=false라서 이미 더 높은 버전이 적용된 dev DB에 낮은 버전이 들어오면 앱이 기동하지 못한다.
+          # 컨테이너를 바꾸기 전에 멈춰 dev 서버를 이전 버전으로 유지한다.
+          python3 -m unittest discover -s scripts/ci -p 'test_*.py'
+          python3 scripts/ci/flyway_migration_order.py "${BEFORE_SHA}" "${GITHUB_SHA}" --protect-existing --check-deleted
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
