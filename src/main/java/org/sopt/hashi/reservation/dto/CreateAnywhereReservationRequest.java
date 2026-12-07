@@ -16,10 +16,14 @@ import org.sopt.hashi.reservation.domain.Reservation;
 public record CreateAnywhereReservationRequest(
         @Schema(description = "예약자 이름(식당이 호명할 이름)", example = "김하람")
         @NotBlank(message = "예약자 이름은 필수입니다") @Size(max = 50) String reserverName,
-        @Schema(description = "식당명(미등록 식당, 직접 입력)", example = "동네 골목 이자카야")
-        @NotBlank(message = "식당명은 필수입니다") @Size(max = 100) String restaurantName,
-        @Schema(description = "식당 주소(직접 입력)", example = "도쿄도 도시마구 히가시이케부쿠로 1-1-1")
-        @NotBlank(message = "식당 주소는 필수입니다") @Size(max = 255) String restaurantAddress,
+        @Schema(description = "식당명(미등록 식당, 직접 입력, 최대 200자 — UTF-16 단위로 센다)", example = "동네 골목 이자카야",
+                maxLength = Reservation.ANYWHERE_TEXT_MAX_LENGTH)
+        @NotBlank(message = "식당명은 필수입니다")
+        @Size(max = Reservation.ANYWHERE_TEXT_MAX_LENGTH, message = "식당명은 {max}자 이내입니다") String restaurantName,
+        @Schema(description = "식당 주소(직접 입력, 최대 200자 — UTF-16 단위로 센다)", example = "도쿄도 도시마구 히가시이케부쿠로 1-1-1",
+                maxLength = Reservation.ANYWHERE_TEXT_MAX_LENGTH)
+        @NotBlank(message = "식당 주소는 필수입니다")
+        @Size(max = Reservation.ANYWHERE_TEXT_MAX_LENGTH, message = "식당 주소는 {max}자 이내입니다") String restaurantAddress,
         @Schema(description = "예약 일시(미래 시각)", example = "2030-08-01T19:00:00")
         @NotNull(message = "예약 일시는 필수입니다")
         @Future(message = "예약 일시는 미래여야 합니다") LocalDateTime reservedAt,

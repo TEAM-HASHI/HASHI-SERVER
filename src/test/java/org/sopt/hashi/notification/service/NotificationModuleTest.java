@@ -553,7 +553,8 @@ class NotificationModuleTest {
     @Test
     void 모든_유형의_문구는_가장_긴_식당명으로도_저장되고_알림함에_그대로_내려간다() {
         long reservationId = Long.MAX_VALUE;
-        String restaurant = "가".repeat(100);
+        // 어디든 예약 식당명 입력 상한(200자, 작업 08)이 가장 긴 식당명이다
+        String restaurant = "가".repeat(200);
         LocalDateTime visitAt = LocalDateTime.of(2026, 11, 12, 19, 30);
         Instant deadline = Instant.parse("2026-12-03T05:00:00Z");
         List<NotificationContent> contents = List.of(

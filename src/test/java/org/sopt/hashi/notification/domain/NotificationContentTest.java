@@ -143,7 +143,8 @@ class NotificationContentTest {
 
     @Test
     void 모든_유형의_내용은_알림으로_저장할_수_있는_형식이다() {
-        List<NotificationContent> contents = allContents("가".repeat(100));
+        // 어디든 예약 식당명 입력 상한(200자, 작업 08)이 가장 긴 식당명이다
+        List<NotificationContent> contents = allContents("가".repeat(200));
 
         assertThat(contents).extracting(NotificationContent::type)
                 .containsExactlyInAnyOrderElementsOf(EnumSet.allOf(NotificationType.class));

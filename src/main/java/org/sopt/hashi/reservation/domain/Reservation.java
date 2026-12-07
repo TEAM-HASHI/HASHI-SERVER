@@ -55,6 +55,8 @@ public class Reservation extends BaseTimeEntity {
 
     /** 예약 기본 결제 수수료(원) — 도메인 규칙(2026-07 확정). 사용 포인트 상한이기도 하다. */
     public static final long BASE_FEE = 4_000L;
+    /** 어디든 예약의 식당명·주소 입력 상한(ANYWHERE_RESERVATION). 주소 컬럼은 더 길어 과거 200자 초과 값을 보존한다. */
+    public static final int ANYWHERE_TEXT_MAX_LENGTH = 200;
 
     /** 예약 접수 후 확정 예정까지의 고정 리드타임(일) — 도메인 규칙. */
     private static final long CONFIRM_LEAD_DAYS = 2;
@@ -88,10 +90,10 @@ public class Reservation extends BaseTimeEntity {
     private Long restaurantId;
 
     /** 미등록 식당(ANYWHERE)의 식당명. STANDARD면 null(식당명은 RestaurantPort로 enrich). */
-    @Column(name = "restaurant_name", length = 100)
+    @Column(name = "restaurant_name", length = 200)
     private String restaurantName;
 
-    /** 미등록 식당(ANYWHERE)의 주소. STANDARD면 null. */
+    /** 미등록 식당(ANYWHERE)의 주소. STANDARD면 null. 새 입력은 200자로 제한하고, 컬럼은 과거 200자 초과 값을 보존한다. */
     @Column(name = "restaurant_address", length = 255)
     private String restaurantAddress;
 
