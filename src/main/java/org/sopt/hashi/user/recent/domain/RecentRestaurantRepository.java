@@ -12,4 +12,8 @@ public interface RecentRestaurantRepository extends JpaRepository<RecentRestaura
     @Modifying
     @Query("delete from RecentRestaurant r where r.userId = :userId")
     void deleteByUserId(@Param("userId") Long userId);
+
+    @Modifying
+    @Query("delete from RecentRestaurant r where r.userId = :userId and r.restaurantId = :restaurantId")
+    void deleteByUserIdAndRestaurantId(@Param("userId") Long userId, @Param("restaurantId") Long restaurantId);
 }

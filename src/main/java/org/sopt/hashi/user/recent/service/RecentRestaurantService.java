@@ -77,9 +77,27 @@ public class RecentRestaurantService {
 
     @Transactional
     public void merge(RecentRestaurantRequest request) {
+        Long userId = lockCurrentUser();
+        mergeLocked(userId, history.findByUserId(userId), request.visits(), clock.instant());
+    }
+
+    /** 내 이력에서 식당 하나를 지운다. 이미 없는 식당이어도 성공으로 처리해 재시도를 허용한다. */
+    @Transactional
+    public void delete(Long restaurantId) {
+        history.deleteByUserIdAndRestaurantId(lockCurrentUser(), restaurantId);
+    }
+
+    /** 첫 페이지뿐 아니라 계정에 남은 이력 전체를 지운다. 식당, 저장 컬렉션, 다른 회원 이력은 그대로 둔다. */
+    @Transactional
+    public void deleteAll() {
+        history.deleteByUserId(lockCurrentUser());
+    }
+
+    // 상세 기록, 기기 이력 병합, 삭제가 같은 회원 행 잠금을 먼저 잡아 순서대로 실행되게 한다.
+    private Long lockCurrentUser() {
         Long userId = currentUser.currentUserId();
         users.findByIdForUpdate(userId).orElseThrow(() -> new BusinessException(UserErrorCode.NOT_FOUND));
-        mergeLocked(userId, history.findByUserId(userId), request.visits(), clock.instant());
+        return userId;
     }
 
     private void mergeLocked(Long userId, List<RecentRestaurant> existing, List<Visit> visits, Instant now) {
