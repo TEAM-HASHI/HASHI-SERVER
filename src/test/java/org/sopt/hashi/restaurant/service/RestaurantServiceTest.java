@@ -808,7 +808,10 @@ class RestaurantServiceTest {
 
         Pageable pageable = capturePageable();
         assertThat(pageable.getPageSize()).isEqualTo(51);
+        assertThat(pageable.getSort().stream().map(order -> order.getProperty()).toList())
+                .containsExactly("rating", "reviewCount", "id");
         assertSortOrder(pageable, "rating");
+        assertSortOrder(pageable, "reviewCount");
         assertSortOrder(pageable, "id");
         verify(restaurantRepository, never()).findBusinessHoursByRestaurantIdsAndDayOfWeek(any(), any());
     }
@@ -1163,6 +1166,39 @@ class RestaurantServiceTest {
                 new MediaImageRequest(secondAssetId, MediaImageRole.RESTAURANT_THUMBNAIL),
                 new MediaImageRequest(secondAssetId, MediaImageRole.RESTAURANT_CARD)
         ))));
+    }
+
+    @Test
+    void 목록_카드_이미지는_표시순서대로_최대_5장을_제공한다() {
+        Restaurant many = createRestaurant(1L, 4.8, 100L);
+        many.replaceImages(List.of(
+                image(17L, "restaurants/7.jpg", null, 7),
+                image(13L, "restaurants/3.jpg", null, 3),
+                image(11L, "restaurants/1.jpg", null, 1),
+                image(16L, "restaurants/6.jpg", null, 6),
+                image(12L, "restaurants/2.jpg", null, 2),
+                image(15L, "restaurants/5.jpg", null, 5),
+                image(14L, "restaurants/4.jpg", null, 4)));
+        Restaurant few = createRestaurant(2L, 4.0, 10L);
+        few.replaceImages(List.of(
+                image(22L, "restaurants/b.jpg", null, 2),
+                image(21L, "restaurants/a.jpg", null, 1)));
+        Restaurant none = createRestaurant(3L, 3.0, 1L);
+        none.replaceImages(List.of());
+        given(fileStorage.resolveFileUrl(any())).willAnswer(invocation -> "https://cdn/" + invocation.getArgument(0));
+        givenRestaurants(List.of(many, few, none));
+
+        var content = createRestaurantService().getRestaurants(null, null, null, null, null, 10).content();
+
+        assertThat(content.get(0).imageUrls()).containsExactly(
+                "https://cdn/restaurants/1.jpg", "https://cdn/restaurants/2.jpg", "https://cdn/restaurants/3.jpg",
+                "https://cdn/restaurants/4.jpg", "https://cdn/restaurants/5.jpg");
+        assertThat(content.get(0).cardImages()).extracting(image -> image.displayOrder())
+                .containsExactly(1, 2, 3, 4, 5);
+        assertThat(content.get(1).imageUrls())
+                .containsExactly("https://cdn/restaurants/a.jpg", "https://cdn/restaurants/b.jpg");
+        assertThat(content.get(2).imageUrls()).isEmpty();
+        assertThat(content.get(2).cardImages()).isEmpty();
     }
 
     @ParameterizedTest
