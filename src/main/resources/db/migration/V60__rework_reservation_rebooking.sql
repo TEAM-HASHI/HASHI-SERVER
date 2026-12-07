@@ -12,13 +12,16 @@ WHERE reservation_status = 'FAILED'
   AND updated_at IS NOT NULL;
 
 -- 2) 유효기간 안에 재요청 작성 화면에 진입했다는 서버 기록과 그때 발급한 작성 증명(token). 실패한 예약 한 건당 하나다.
---    유효기간이 지나면 증명을 다시 내주지 않고, 만료 뒤 제출은 이 증명을 가진 요청만 받는다.
+--    유효기간이 지나면 증명을 다시 내주지 않고, 만료 뒤 제출은 아직 쓰지 않은 증명을 가진 요청만 받는다.
+--    증명으로 재요청을 만들면 consumed_reservation_id에 남겨 소진한다. 고객이 그 재요청을 취소한 뒤 유효기간 안에 다시
+--    진입하면 started_at·token을 새로 발급하고 소진 표시를 지운다(이전 증명으로는 새 예약이 생기지 않는다).
 --    예약 행 자체를 바꾸지 않아 실패 예약의 수정 시각을 건드리지 않는다.
 CREATE TABLE reservation_rebook_entry (
     reservation_id BIGINT      NOT NULL,
     user_id        BIGINT      NOT NULL,
     started_at     DATETIME(6) NOT NULL,
     token          VARCHAR(36) NOT NULL,
+    consumed_reservation_id BIGINT NULL,
     PRIMARY KEY (reservation_id),
     CONSTRAINT fk_reservation_rebook_entry_reservation
         FOREIGN KEY (reservation_id) REFERENCES reservation (id) ON DELETE CASCADE
@@ -27,12 +30,15 @@ CREATE TABLE reservation_rebook_entry (
 -- reservation_alternative_time(어드민 대안 시간)은 더 이상 읽거나 쓰지 않는다.
 -- 이전 버전으로 되돌릴 수 있도록 이번 배포에서는 남겨 두고, 안정화 후 별도 마이그레이션에서 삭제한다(expand-contract).
 
--- 3) 재요청은 실패 예약 한 건당 취소되지 않은 것 하나만 둔다(uk_reservation_original 대체).
---    사용자가 재요청 예약을 취소하면 같은 실패 예약에서 다시 재요청할 수 있다. 취소는 되돌릴 수 없는 상태라 취소된 행이
---    다시 유일성 검사에 들어오지 않는다. FK(fk_reservation_original)는 일반 인덱스로 받친다.
+-- 3) 재요청 자리는 실패 예약 한 건당 하나다(uk_reservation_original 대체). 고객이 확정·입금 전에 재요청을 직접 취소하면
+--    rebook_released_at(UTC)을 남겨 자리를 비우고, 같은 실패 예약에서 유효기간 안에 다시 재요청할 수 있다. 취소한 예약 행은
+--    그대로 보존한다. 관리자 취소·확정 뒤 취소된 재요청은 자리를 계속 차지한다. rebook_released_at은 한 번 기록하면 지우지
+--    않으므로(취소는 되돌릴 수 없는 상태) 비운 자리가 다시 유일성 검사에 들어오지 않는다. FK(fk_reservation_original)는
+--    일반 인덱스로 받친다.
 ALTER TABLE reservation
+    ADD COLUMN rebook_released_at DATETIME(6) NULL,
     ADD COLUMN active_original_reservation_id BIGINT
-        GENERATED ALWAYS AS (CASE WHEN reservation_status <> 'CANCELED' THEN original_reservation_id END) VIRTUAL,
+        GENERATED ALWAYS AS (CASE WHEN rebook_released_at IS NULL THEN original_reservation_id END) VIRTUAL,
     ADD INDEX idx_reservation_original (original_reservation_id),
     ADD UNIQUE INDEX uk_reservation_active_original (active_original_reservation_id);
 

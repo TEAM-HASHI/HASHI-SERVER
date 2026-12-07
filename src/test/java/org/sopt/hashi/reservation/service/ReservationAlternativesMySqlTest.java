@@ -146,7 +146,7 @@ class ReservationAlternativesMySqlTest {
         points.use(user, 1500, "다른 예약", PointSourceType.RESERVATION, id + 10000);
         assertThatThrownBy(() -> service.rebook(id, full(SEVEN, 2000, "새 예약자", null)))
                 .hasFieldOrPropertyWithValue("errorCode", PointErrorCode.INSUFFICIENT_BALANCE);
-        assertThat(reservations.existsByOriginalReservationId(id)).isFalse();
+        assertThat(reservations.findActiveRebook(id)).isEmpty();
         assertThat(points.getBalance(user)).isEqualTo(500);
 
         var start = new CyclicBarrier(2);
@@ -279,7 +279,7 @@ class ReservationAlternativesMySqlTest {
         assertThatThrownBy(() -> service.rebook(id, full(SEVEN, 0, "예약자", null)))
                 .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.ALTERNATIVES_EXPIRED);
         assertThat(entries.existsById(id)).isFalse();
-        assertThat(reservations.existsByOriginalReservationId(id)).isFalse();
+        assertThat(reservations.findActiveRebook(id)).isEmpty();
         Reservation original = reservations.findById(id).orElseThrow();
         assertThat(original.getReservationStatus()).isEqualTo(ReservationStatus.FAILED);
         assertThat(points.getBalance(user)).isEqualTo(1000);
@@ -340,7 +340,7 @@ class ReservationAlternativesMySqlTest {
         assertThatThrownBy(() -> service.rebook(id, proven(full(SEVEN, 0, "예약자", "창가"), token)))
                 .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.NOT_FOUND);
         given(currentUser.currentUserId()).willReturn(user);
-        assertThat(reservations.existsByOriginalReservationId(id)).isFalse();
+        assertThat(reservations.findActiveRebook(id)).isEmpty();
 
         // 유효기간 안에 받은 증명을 가진 작성 화면은 만료 뒤에도 제출하고, 같은 내용의 재전송은 같은 예약을 받는다
         long child = service.rebook(id, proven(full(SEVEN, 0, "예약자", "창가"), token)).reservationId();
@@ -376,39 +376,246 @@ class ReservationAlternativesMySqlTest {
         assertThat(reservations.findById(child).orElseThrow().getOriginalReservationId()).isEqualTo(id);
     }
 
-    @Test
-    void 재요청_예약을_취소하면_유효기간_안에서만_같은_실패_예약에서_다시_요청할_수_있다() {
-        long user = 1013L;
-        given(currentUser.currentUserId()).willReturn(user);
-        long id = anywhere(user, SIX, 0);
+    // 6시 예약 실패 → 7시 재요청 → 고객 취소 → 8시 재요청 (작업 03 확정 정책)
+    private static final LocalDateTime EIGHT = SEVEN.plusHours(1);
+
+    private long failedAtSix(long user, long usedPoint) {
+        long id = anywhere(user, SIX, usedPoint);
         service.changeStatusByAdmin(id, ReservationStatus.FAILED);
-        clock.advance(Duration.ofHours(1));
-        String token = service.startRebook(id).rebookToken();
-        long first = service.rebook(id, proven(full(SEVEN, 0, "예약자", null), token)).reservationId();
-        // 진행 중인 재요청이 있으면 다른 내용은 충돌이다
-        assertThatThrownBy(() -> service.rebook(id, full(SEVEN.plusHours(1), 0, "예약자", null)))
+        return id;
+    }
+
+    private long countRebooks(long originalId) {
+        return reservations.findAll().stream().filter(r -> Long.valueOf(originalId).equals(r.getOriginalReservationId()))
+                .count();
+    }
+
+    @Test
+    void 일곱시_요청이_진행_중이면_실패_알림_재진입은_일곱시_예약으로_연결하고_추가_예약을_만들지_않는다() {
+        long user = 1101L;
+        given(currentUser.currentUserId()).willReturn(user);
+        long six = failedAtSix(user, 0);
+        String token = service.startRebook(six).rebookToken();
+        long seven = service.rebook(six, proven(full(SEVEN, 0, "예약자", null), token)).reservationId();
+
+        clock.advance(Duration.ofHours(2));
+        assertThat(service.getMyAlternatives(six).alternatives().rebookedReservationId()).isEqualTo(seven);
+        var reentered = service.startRebook(six);
+        assertThat(reentered.rebookedReservationId()).isEqualTo(seven);
+        assertThat(reentered.rebookToken()).isNull();
+        // 같은 내용의 재전송(증명 유무와 관계없이)은 7시 예약, 다른 시간은 충돌
+        assertThat(service.rebook(six, proven(full(SEVEN, 0, "예약자", null), token)).reservationId()).isEqualTo(seven);
+        assertThat(service.rebook(six, full(SEVEN, 0, "예약자", null)).reservationId()).isEqualTo(seven);
+        assertThatThrownBy(() -> service.rebook(six, proven(full(EIGHT, 0, "예약자", null), token)))
                 .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.REBOOKING_CONFLICT);
+        assertThat(countRebooks(six)).isEqualTo(1);
+    }
 
-        service.cancel(first);
-        // 취소하면 대안 화면과 작성 시작은 진행 중인 재요청이 없는 상태로 돌아온다
-        assertThat(service.getMyAlternatives(id).alternatives().rebookedReservationId()).isNull();
-        var restarted = service.startRebook(id);
+    @Test
+    void 일곱시_요청을_고객이_취소하면_최초_24시간_안에_같은_실패_알림에서_여덟시로_다시_요청하고_취소_이력은_남는다() {
+        long user = 1102L;
+        given(currentUser.currentUserId()).willReturn(user);
+        points.earn(user, 3000, "가입", PointSourceType.USER, user);
+        long six = failedAtSix(user, 0);
+        String firstToken = service.startRebook(six).rebookToken();
+        long seven = service.rebook(six, proven(full(SEVEN, 1000, "예약자", null), firstToken)).reservationId();
+        assertThat(points.getBalance(user)).isEqualTo(2000);
+
+        clock.advance(Duration.ofHours(20));
+        service.cancel(seven);
+        assertThat(points.getBalance(user)).isEqualTo(3000);   // 확정 전 취소는 사용 포인트를 돌려준다
+        var shown = service.getMyAlternatives(six);
+        assertThat(shown.alternatives().rebookedReservationId()).isNull();
+        assertThat(shown.expired()).isFalse();
+        assertThat(shown.expiresAt()).isEqualTo(START.plus(Duration.ofHours(24)));   // 취소·재진입으로 늘지 않는다
+        assertThat(shown.rejectedTimes()).containsExactly(SIX);   // 고객이 취소한 7시는 거절 시간이 아니다
+
+        var restarted = service.startRebook(six);
         assertThat(restarted.rebookedReservationId()).isNull();
-        assertThat(restarted.rebookToken()).isEqualTo(token);
-        long second = service.rebook(id, full(SEVEN.plusHours(1), 0, "예약자", null)).reservationId();
-        assertThat(second).isNotEqualTo(first);
-        assertThat(reservations.findActiveRebook(id).orElseThrow().getId()).isEqualTo(second);
-        assertThat(service.getMyAlternatives(id).alternatives().rebookedReservationId()).isEqualTo(second);
-        assertThat(service.rebook(id, full(SEVEN.plusHours(1), 0, "예약자", null)).reservationId()).isEqualTo(second);
+        assertThat(restarted.rebookToken()).isNotNull().isNotEqualTo(firstToken);
+        assertThat(restarted.startedAt()).isEqualTo(clock.instant());
+        assertThat(restarted.expiresAt()).isEqualTo(START.plus(Duration.ofHours(24)));
+        assertThat(service.startRebook(six).rebookToken()).isEqualTo(restarted.rebookToken());
 
-        // 만료 뒤에 취소하면 작성 증명이 있어도 새로 요청할 수 없다(증명은 첫 제출에만 쓴다)
-        service.cancel(second);
-        clock.advance(Duration.ofHours(24));
-        assertThatThrownBy(() -> service.rebook(id, proven(full(SEVEN.plusHours(2), 0, "예약자", null), token)))
+        long eight = service.rebook(six, proven(full(EIGHT, 1000, "예약자", null), restarted.rebookToken())).reservationId();
+        assertThat(eight).isNotEqualTo(seven);
+        assertThat(points.getBalance(user)).isEqualTo(2000);
+        Reservation canceledSeven = reservations.findById(seven).orElseThrow();
+        assertThat(canceledSeven.getReservationStatus()).isEqualTo(ReservationStatus.CANCELED);
+        assertThat(canceledSeven.getReservedAt()).isEqualTo(SEVEN);
+        assertThat(canceledSeven.getOriginalReservationId()).isEqualTo(six);
+        assertThat(canceledSeven.getRebookReleasedAt()).isNotNull();
+        assertThat(reservations.findActiveRebook(six).orElseThrow().getId()).isEqualTo(eight);
+        assertThat(service.getMyAlternatives(six).alternatives().rebookedReservationId()).isEqualTo(eight);
+        assertThat(countRebooks(six)).isEqualTo(2);
+        // 고객이 취소한 7시는 같은 흐름에서도 다시 고를 수 있다(8시 취소 뒤 새 작성으로 7시 재요청)
+        service.cancel(eight);
+        String third = service.startRebook(six).rebookToken();
+        long sevenAgain = service.rebook(six, proven(full(SEVEN, 0, "예약자", null), third)).reservationId();
+        assertThat(sevenAgain).isNotIn(seven, eight);
+    }
+
+    @Test
+    void 취소_전_요청이_늦게_재전송되면_새_예약과_추가_포인트_차감이_없다() {
+        long user = 1103L;
+        given(currentUser.currentUserId()).willReturn(user);
+        points.earn(user, 1000, "가입", PointSourceType.USER, user);
+        long six = failedAtSix(user, 0);
+        String token = service.startRebook(six).rebookToken();
+        RebookReservationRequest sevenRequest = proven(full(SEVEN, 1000, "예약자", null), token);
+        long seven = service.rebook(six, sevenRequest).reservationId();
+        service.cancel(seven);
+        assertThat(points.getBalance(user)).isEqualTo(1000);
+
+        // 취소 전 요청의 늦은 재전송: 쓴 증명이든 증명 없는 이전 버전 본문이든 취소된 7시 예약을 그대로 돌려준다
+        assertThat(service.rebook(six, sevenRequest).reservationId()).isEqualTo(seven);
+        assertThat(service.rebook(six, full(SEVEN, 1000, "예약자", null)).reservationId()).isEqualTo(seven);
+        // 새 작성을 시작한 뒤에도 이전 증명은 새 예약을 만들지 않는다
+        String fresh = service.startRebook(six).rebookToken();
+        assertThat(service.rebook(six, sevenRequest).reservationId()).isEqualTo(seven);
+        // 새 작성의 증명 없이 다른 내용을 보내면 다시 시작하라고 알린다
+        assertThatThrownBy(() -> service.rebook(six, proven(full(EIGHT, 0, "예약자", null), token)))
+                .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.REBOOK_RESTART_REQUIRED);
+        assertThatThrownBy(() -> service.rebook(six, full(EIGHT, 0, "예약자", null)))
+                .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.REBOOK_RESTART_REQUIRED);
+        assertThat(reservations.findActiveRebook(six)).isEmpty();
+        assertThat(countRebooks(six)).isEqualTo(1);
+        assertThat(points.getBalance(user)).isEqualTo(1000);
+        assertThat(fresh).isNotEqualTo(token);
+    }
+
+    @Test
+    void 취소_뒤_새_요청을_동시에_두_번_제출해도_새_예약은_한_건이고_포인트는_한_번만_차감한다() throws Exception {
+        long user = 1104L;
+        given(currentUser.currentUserId()).willReturn(user);
+        points.earn(user, 2000, "가입", PointSourceType.USER, user);
+        long six = failedAtSix(user, 0);
+        long seven = service.rebook(six, full(SEVEN, 1000, "예약자", null)).reservationId();
+        service.cancel(seven);
+        String token = service.startRebook(six).rebookToken();
+
+        var start = new CyclicBarrier(2);
+        Callable<Long> request = () -> {
+            start.await(10, TimeUnit.SECONDS);
+            return service.rebook(six, proven(full(EIGHT, 1000, "예약자", null), token)).reservationId();
+        };
+        var pool = Executors.newFixedThreadPool(2);
+        try {
+            var a = pool.submit(request);
+            var b = pool.submit(request);
+            assertThat(a.get(15, TimeUnit.SECONDS)).isEqualTo(b.get(15, TimeUnit.SECONDS));
+        } finally {
+            pool.shutdownNow();
+        }
+        assertThat(countRebooks(six)).isEqualTo(2);   // 취소된 7시 + 8시 한 건
+        assertThat(points.getBalance(user)).isEqualTo(1000);
+        // 서로 다른 내용을 동시에 보내도 진행 중인 재요청은 하나다
+        long eight = reservations.findActiveRebook(six).orElseThrow().getId();
+        service.cancel(eight);
+        String next = service.startRebook(six).rebookToken();
+        var race = new CyclicBarrier(2);
+        var pool2 = Executors.newFixedThreadPool(2);
+        try {
+            var a = pool2.submit(() -> {
+                race.await(10, TimeUnit.SECONDS);
+                return service.rebook(six, proven(full(EIGHT.plusHours(1), 500, "예약자", null), next)).reservationId();
+            });
+            var b = pool2.submit(() -> {
+                race.await(10, TimeUnit.SECONDS);
+                return service.rebook(six, proven(full(EIGHT.plusHours(2), 500, "예약자", null), next)).reservationId();
+            });
+            int succeeded = 0;
+            for (var future : List.of(a, b)) {
+                try {
+                    future.get(15, TimeUnit.SECONDS);
+                    succeeded++;
+                } catch (java.util.concurrent.ExecutionException e) {
+                    assertThat(e.getCause()).hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.REBOOKING_CONFLICT);
+                }
+            }
+            assertThat(succeeded).isEqualTo(1);
+        } finally {
+            pool2.shutdownNow();
+        }
+        assertThat(points.getBalance(user)).isEqualTo(1500);
+        assertThat(reservations.findActiveRebook(six)).isPresent();
+    }
+
+    @Test
+    void 취소_뒤_새_작성_시작은_최초_마감_직전까지만_되고_마감_전에_시작한_화면은_마감_뒤에도_제출한다() {
+        long user = 1105L;
+        given(currentUser.currentUserId()).willReturn(user);
+        long six = failedAtSix(user, 0);
+        long seven = service.rebook(six, full(SEVEN, 0, "예약자", null)).reservationId();
+        service.cancel(seven);
+
+        clock.set(START.plus(Duration.ofHours(24)).minusNanos(1000));   // 마감 1µs 전: 새 작성 시작 가능
+        String token = service.startRebook(six).rebookToken();
+        assertThat(token).isNotNull();
+        clock.set(START.plus(Duration.ofHours(24)));   // 마감 정각: 새 작성 시작 불가(재진입도 같다)
+        assertThatThrownBy(() -> service.startRebook(six))
                 .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.ALTERNATIVES_EXPIRED);
-        assertThatThrownBy(() -> service.startRebook(id))
+        assertThat(service.getMyAlternatives(six).expired()).isTrue();
+        clock.set(START.plus(Duration.ofHours(24)).plusNanos(1000));   // 마감 1µs 뒤
+        assertThatThrownBy(() -> service.startRebook(six))
                 .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.ALTERNATIVES_EXPIRED);
-        assertThat(reservations.findActiveRebook(id)).isEmpty();
+        // 마감 뒤 증명 없는 제출은 만료, 마감 전에 시작한 화면의 증명으로는 제출된다
+        assertThatThrownBy(() -> service.rebook(six, full(EIGHT, 0, "예약자", null)))
+                .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.ALTERNATIVES_EXPIRED);
+        long eight = service.rebook(six, proven(full(EIGHT, 0, "예약자", null), token)).reservationId();
+        assertThat(service.rebook(six, proven(full(EIGHT, 0, "예약자", null), token)).reservationId()).isEqualTo(eight);
+        // 마감 뒤 8시도 취소하면, 쓴 증명으로는 새 예약을 만들 수 없다
+        service.cancel(eight);
+        assertThatThrownBy(() -> service.rebook(six, proven(full(EIGHT.plusHours(1), 0, "예약자", null), token)))
+                .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.ALTERNATIVES_EXPIRED);
+        assertThat(service.rebook(six, proven(full(EIGHT, 0, "예약자", null), token)).reservationId()).isEqualTo(eight);
+        assertThat(countRebooks(six)).isEqualTo(2);
+    }
+
+    @Test
+    void 식당이_일곱시도_거절하면_새_실패_예약에서_이어가고_과거_거절_시간은_계속_막는다() {
+        long user = 1106L;
+        given(currentUser.currentUserId()).willReturn(user);
+        long six = failedAtSix(user, 0);
+        long seven = service.rebook(six, full(SEVEN, 0, "예약자", null)).reservationId();
+        service.changeStatusByAdmin(seven, ReservationStatus.FAILED);
+
+        // 실패한 7시가 자리를 차지하므로 6시 실패 알림에서는 다시 요청하지 않는다
+        assertThat(service.startRebook(six).rebookedReservationId()).isEqualTo(seven);
+        assertThatThrownBy(() -> service.rebook(six, full(EIGHT, 0, "예약자", null)))
+                .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.REBOOKING_CONFLICT);
+        assertThat(service.getMyAlternatives(seven).rejectedTimes()).containsExactly(SIX, SEVEN);
+        for (LocalDateTime rejected : List.of(SIX, SEVEN)) {
+            assertThatThrownBy(() -> service.rebook(seven, full(rejected, 0, "예약자", null)))
+                    .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.REJECTED_TIME);
+        }
+        long eight = service.rebook(seven, full(EIGHT, 0, "예약자", null)).reservationId();
+        assertThat(reservations.findById(eight).orElseThrow().getOriginalReservationId()).isEqualTo(seven);
+    }
+
+    @Test
+    void 관리자_취소나_확정_뒤_취소된_재요청은_재요청_자리를_비우지_않는다() {
+        long user = 1107L;
+        given(currentUser.currentUserId()).willReturn(user);
+        long six = failedAtSix(user, 0);
+        long seven = service.rebook(six, full(SEVEN, 0, "예약자", null)).reservationId();
+        service.changeStatusByAdmin(seven, ReservationStatus.CANCELED);   // 관리자 취소
+        assertThat(service.startRebook(six).rebookedReservationId()).isEqualTo(seven);
+        assertThatThrownBy(() -> service.rebook(six, full(EIGHT, 0, "예약자", null)))
+                .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.REBOOKING_CONFLICT);
+        assertThat(reservations.findById(seven).orElseThrow().getRebookReleasedAt()).isNull();
+
+        long otherUser = 1108L;
+        given(currentUser.currentUserId()).willReturn(otherUser);
+        long otherSix = failedAtSix(otherUser, 0);
+        long confirmed = service.rebook(otherSix, full(SEVEN, 0, "예약자", null)).reservationId();
+        service.changeStatusByAdmin(confirmed, ReservationStatus.AWAITING_PAYMENT);
+        service.changeStatusByAdmin(confirmed, ReservationStatus.CONFIRMED);
+        service.cancel(confirmed);   // 확정·입금 뒤 고객 취소
+        assertThat(service.startRebook(otherSix).rebookedReservationId()).isEqualTo(confirmed);
+        assertThatThrownBy(() -> service.rebook(otherSix, full(EIGHT, 0, "예약자", null)))
+                .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.REBOOKING_CONFLICT);
+        assertThat(reservations.findById(confirmed).orElseThrow().getRebookReleasedAt()).isNull();
     }
 
     @Test
@@ -502,7 +709,7 @@ class ReservationAlternativesMySqlTest {
         LocalDateTime past = LocalDateTime.ofInstant(START, ZoneId.of("Asia/Tokyo")).minusMinutes(1);
         assertThatThrownBy(() -> service.rebook(id, full(past, 0, "예약자", null)))
                 .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.INVALID_ALTERNATIVES);
-        assertThat(reservations.existsByOriginalReservationId(id)).isFalse();
+        assertThat(reservations.findActiveRebook(id)).isEmpty();
 
         long child = service.rebook(id, full(SEVEN, 0, "예약자", null)).reservationId();
         clock.set(SEVEN.plusDays(1).atZone(ZoneId.of("Asia/Tokyo")).toInstant());   // 방문 일시가 지난 뒤 재전송
@@ -533,7 +740,7 @@ class ReservationAlternativesMySqlTest {
                 .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.RESTAURANT_NOT_FOUND);
         assertThatThrownBy(() -> service.rebook(id, full(SEVEN, 0, "예약자", null)))
                 .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.RESTAURANT_NOT_FOUND);
-        assertThat(reservations.existsByOriginalReservationId(id)).isFalse();
+        assertThat(reservations.findActiveRebook(id)).isEmpty();
         given(restaurants.existsActiveById(17L)).willReturn(true);
         assertThat(service.getMyAlternatives(id).sameRestaurantAvailable()).isTrue();
         assertThat(service.startRebook(id).startedAt()).isNotNull();

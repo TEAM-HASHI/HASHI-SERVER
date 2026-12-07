@@ -139,6 +139,16 @@ public class Reservation extends BaseTimeEntity {
     @Column(name = "original_reservation_id", updatable = false)
     private Long originalReservationId;
 
+    /**
+     * 재요청으로 만든 예약을 고객이 직접 취소해 원 실패 예약의 재요청 자리를 비운 시각(UTC). 확정·입금 전에 고객이 취소한
+     * 재요청만 기록한다(관리자 취소·확정 뒤 취소는 비우지 않는다). 비어 있지 않은 재요청은 원 실패 예약당 하나다
+     * (uk_reservation_active_original).
+     */
+    @Convert(converter = PaymentInstantConverter.class)
+    @JdbcTypeCode(SqlTypes.LOCAL_DATE_TIME)
+    @Column(name = "rebook_released_at")
+    private Instant rebookReleasedAt;
+
     /** 실패 처리 시각(UTC 기록). 대안 안내와 재요청의 유효기간은 이 시각부터 {@link #ALTERNATIVES_VALIDITY}다. */
     @Convert(converter = PaymentInstantConverter.class)
     @JdbcTypeCode(SqlTypes.LOCAL_DATE_TIME)
@@ -306,6 +316,18 @@ public class Reservation extends BaseTimeEntity {
             return null;
         }
         return ChronoUnit.DAYS.between(LocalDate.now(), expectedAt.toLocalDate());
+    }
+
+    /**
+     * 고객이 직접 취소한다. 재요청으로 만든 예약을 확정·입금 전(신청·연락·입금 대기)에 취소하면 원 실패 예약의 재요청 자리를
+     * 비워, 원 실패 예약의 유효기간 안에서 다시 재요청할 수 있게 한다. 취소한 예약과 그 시간은 그대로 남고 거절 시간으로 보지 않는다.
+     */
+    public void cancelByCustomer(Instant now) {
+        boolean releasesRebook = originalReservationId != null && refundableOnCancel();
+        cancel();
+        if (releasesRebook) {
+            rebookReleasedAt = now.truncatedTo(ChronoUnit.MICROS);
+        }
     }
 
     /**

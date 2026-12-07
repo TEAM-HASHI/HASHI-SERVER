@@ -40,8 +40,8 @@ public record RebookReservationRequest(
         @Max(value = 100, message = "인원은 최대 100명입니다") Integer childCount,
         @Schema(description = "요청사항. 예약자명과 인원을 보낸 요청에서는 생략·null이면 요청사항 없음", example = "창가 자리 부탁드립니다")
         @Size(max = 1000, message = "요청사항은 1000자 이내입니다") String requestNote,
-        @Schema(description = "작성 시작(`rebook/start`) 응답의 rebookToken. 유효기간이 지난 뒤 제출할 때 필요하며, "
-                + "유효기간 안에는 생략해도 된다", example = "3f2b8c1e-6a7d-4e0f-9b1a-2c3d4e5f6a7b")
+        @Schema(description = "가장 최근 작성 시작(`rebook/start`) 응답의 rebookToken. 항상 보내는 것을 권장한다. "
+                + "유효기간이 지난 뒤 제출할 때와, 재요청을 취소한 뒤 다시 요청할 때는 필수다", example = "3f2b8c1e-6a7d-4e0f-9b1a-2c3d4e5f6a7b")
         @Size(max = 64, message = "작성 증명 값이 올바르지 않습니다") String rebookToken) {
 
     /** 이전 버전 요청 — 방문 일시와 포인트만 보낸다. */

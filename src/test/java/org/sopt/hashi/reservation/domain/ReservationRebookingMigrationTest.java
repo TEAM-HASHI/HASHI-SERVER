@@ -62,6 +62,11 @@ class ReservationRebookingMigrationTest {
             }
             statement.executeUpdate("insert into reservation_rebook_entry(reservation_id,user_id,started_at,token) "
                     + "values (1,7,'2026-12-02 02:00:00','3f2b8c1e-6a7d-4e0f-9b1a-2c3d4e5f6a7b')");
+            try (var result = statement.executeQuery(
+                    "select consumed_reservation_id from reservation_rebook_entry where reservation_id = 1")) {
+                assertThat(result.next()).isTrue();
+                assertThat(result.getObject(1)).isNull();
+            }
             statement.executeUpdate("delete from reservation_alternative_time");
             statement.executeUpdate("delete from reservation where id = 1");
             try (var result = statement.executeQuery("select count(*) from reservation_rebook_entry")) {
@@ -72,7 +77,7 @@ class ReservationRebookingMigrationTest {
     }
 
     @Test
-    void V60_실패_예약당_취소되지_않은_재요청은_하나이고_취소된_재요청은_유일성에서_빠진다() throws Exception {
+    void V60_실패_예약당_재요청_자리는_하나이고_고객이_취소해_비운_재요청만_유일성에서_빠진다() throws Exception {
         Flyway beforeV60 = Flyway.configure().dataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword())
                 .locations("classpath:db/migration").target("59?").cleanDisabled(false).load();
         beforeV60.clean();
@@ -94,11 +99,17 @@ class ReservationRebookingMigrationTest {
             assertThatThrownBy(() -> statement.executeUpdate(insertChild + "(3," + row
                     + "'REQUESTED','PENDING',4000,0,'2026-12-01 09:00:00','2026-12-01 09:00:00',1)"))
                     .isInstanceOf(SQLIntegrityConstraintViolationException.class);
-            // 사용자가 취소하면 새 재요청을 넣을 수 있고, 취소된 재요청은 여러 건이어도 된다
+            // 취소만으로는(관리자 취소 등) 자리가 비지 않는다
             statement.executeUpdate("update reservation set reservation_status = 'CANCELED' where id = 2");
+            assertThatThrownBy(() -> statement.executeUpdate(insertChild + "(3," + row
+                    + "'REQUESTED','PENDING',4000,0,'2026-12-01 09:00:00','2026-12-01 09:00:00',1)"))
+                    .isInstanceOf(SQLIntegrityConstraintViolationException.class);
+            // 고객이 비운 자리에는 새 재요청을 넣을 수 있고, 비운 재요청은 여러 건이어도 된다
+            statement.executeUpdate("update reservation set rebook_released_at = '2026-12-01 10:00:00' where id = 2");
             statement.executeUpdate(insertChild + "(3," + row
                     + "'REQUESTED','PENDING',4000,0,'2026-12-01 09:00:00','2026-12-01 09:00:00',1)");
-            statement.executeUpdate("update reservation set reservation_status = 'CANCELED' where id = 3");
+            statement.executeUpdate("update reservation set reservation_status = 'CANCELED', "
+                    + "rebook_released_at = '2026-12-01 11:00:00' where id = 3");
             statement.executeUpdate(insertChild + "(4," + row
                     + "'REQUESTED','PENDING',4000,0,'2026-12-01 09:00:00','2026-12-01 09:00:00',1)");
             // 원 예약 FK는 그대로다

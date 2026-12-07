@@ -18,9 +18,9 @@ public record ReservationAlternativesResponse(
         @Schema(description = "대안 안내 만료 시각(실패 처리 + 24시간, 미포함). 실패 시각을 알 수 없으면 null")
         Instant expiresAt,
         @Schema(description = "대안 안내가 만료됐는지. true면 만료 안내 화면을 보여 준다(새 작성 시작 불가). "
-                + "유효기간 안에 rebook/start로 받은 rebookToken을 가진 작성 화면만 만료 뒤에도 제출할 수 있다")
+                + "유효기간 안에 rebook/start로 받은, 아직 쓰지 않은 rebookToken을 가진 작성 화면만 만료 뒤에도 제출할 수 있다")
         boolean expired,
-        @Schema(description = "유효기간 안에 재요청 작성을 시작한 시각(참고용). 시작하지 않았으면 null. "
+        @Schema(description = "유효기간 안에 재요청 작성을 가장 최근에 시작한 시각(참고용). 시작하지 않았으면 null. "
                 + "화면 분기는 expired로 하며 이 값만으로 제출할 수 있는 것은 아니다")
         Instant rebookStartedAt,
         @Schema(description = "같은 식당에 다시 요청할 수 있는지. 등록 식당이 삭제·비활성화되면 false")
@@ -33,7 +33,8 @@ public record ReservationAlternativesResponse(
     public record Alternatives(
             @Deprecated @Schema(deprecated = true, description = "사용 중단. 항상 빈 목록") List<LocalDateTime> times,
             List<ReservationAlternativesInfo.Restaurant> restaurants,
-            @Schema(description = "취소되지 않은 재요청 ID. 사용자가 재요청 예약을 취소하면 null") Long rebookedReservationId) {
+            @Schema(description = "재요청 자리를 차지한 예약 ID. 있으면 그 예약으로 이동한다. "
+                    + "고객이 확정·입금 전에 직접 취소했으면 null") Long rebookedReservationId) {
 
         public static Alternatives from(ReservationAlternativesInfo info) {
             return new Alternatives(List.of(), info.restaurants(), info.rebookedReservationId());

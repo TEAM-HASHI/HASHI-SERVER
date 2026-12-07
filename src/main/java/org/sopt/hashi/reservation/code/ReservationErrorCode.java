@@ -24,7 +24,9 @@ public enum ReservationErrorCode implements ErrorCode {
     REBOOKING_CONFLICT(HttpStatus.CONFLICT, "RESERVATION-012", "이미 다른 조건으로 다시 예약한 건입니다"),
     // 실패 처리 후 24시간이 지나 대안 안내와 새 재요청 시작을 제공하지 않는다(이미 작성을 시작한 요청은 제출 가능)
     ALTERNATIVES_EXPIRED(HttpStatus.GONE, "RESERVATION-013", "대안 선택 기간이 지났습니다"),
-    REJECTED_TIME(HttpStatus.BAD_REQUEST, "RESERVATION-014", "이전에 예약이 어려웠던 날짜와 시간은 다시 요청할 수 없습니다");
+    REJECTED_TIME(HttpStatus.BAD_REQUEST, "RESERVATION-014", "이전에 예약이 어려웠던 날짜와 시간은 다시 요청할 수 없습니다"),
+    // 고객이 취소한 재요청 뒤에는 새로 작성을 시작해 받은 작성 증명이 있어야 새 재요청을 받는다(취소 전 요청의 늦은 재전송과 구분)
+    REBOOK_RESTART_REQUIRED(HttpStatus.CONFLICT, "RESERVATION-015", "다시 예약하기를 처음부터 진행해 주세요");
 
     private final HttpStatus status;
     private final String code;
