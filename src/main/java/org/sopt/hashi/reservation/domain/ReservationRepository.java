@@ -106,7 +106,7 @@ public interface ReservationRepository extends JpaRepository<Reservation, Long>,
     /**
      * 이 회원의 실패한 예약 중 {@code restaurantId}를 대안 식당으로 제시했고 실패 처리 시각({@code failedAt})이
      * {@code since}보다 뒤인 예약의 ID. 최근에 실패한 것부터 준다. 대안 화면 만료 판정({@link Reservation#alternativesOpenAt})과
-     * 같은 기준·경계(정각 = 만료)를 쓴다 — 수정 시각은 실패 뒤 다른 변경(대안 재등록·탈퇴 익명화)으로 움직일 수 있다.
+     * 같은 기준·경계(정각 = 만료)를 쓴다 — 수정 시각은 감사용 컬럼이라 기한 판단에 쓰지 않는다.
      */
     @Query("""
             select r.id from Reservation r
