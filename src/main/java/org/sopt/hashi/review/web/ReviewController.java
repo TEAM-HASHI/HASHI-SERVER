@@ -39,6 +39,7 @@ public class ReviewController {
             mine=true인 리뷰에는 차단·신고 메뉴를 표시하지 않고, reported=true인 리뷰에서 신고하기를 선택하면
             신고 화면으로 이동하지 않고 이미 신고한 리뷰라는 토스트를 표시합니다.
             로그인 회원 토큰을 보내면 조회자가 차단했거나 조회자를 차단한 작성자의 리뷰는 목록에서 제외합니다.
+            만료·무효 토큰은 비회원으로 처리되어 차단 제외도 적용되지 않으므로 토큰을 갱신한 뒤 호출하세요.
             averageRating·reviewCount·ratingDistribution은 차단과 무관한 전체 기준이므로 목록 끝은 hasNext로 판단하세요.
             응답이 조회자마다 달라 Cache-Control: no-store로 내려줍니다.
             """)

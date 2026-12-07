@@ -224,6 +224,9 @@ class ReviewAuthorBlockMySqlTest {
 
         assertThat(jdbc.queryForObject("select count(*) from user_block where blocker_user_id = ? and blocked_user_id = ?",
                 Integer.class, blocker, blocked)).isEqualTo(1);
+        // 네이티브 INSERT라 Auditing 대신 앱 시각을 직접 넣는다. 비어 있으면 안 된다
+        assertThat(jdbc.queryForObject("select count(*) from user_block where blocker_user_id = ? "
+                + "and created_at is not null and created_at = updated_at", Integer.class, blocker)).isEqualTo(1);
         authenticate(blocked);
         assertThat(readAll(null)).doesNotContain(blockerReview).contains(blockedReview);
         SecurityContextHolder.clearContext();
