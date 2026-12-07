@@ -54,6 +54,7 @@ class RestaurantPhotoMySqlIntegrationTest {
     @Autowired ReviewPhotoRepository photos;
     @Autowired JdbcTemplate jdbc;
     private RestaurantPhotoService service;
+    private ReviewViewerScope viewerScope;
     private Restaurant restaurant;
 
     @BeforeEach
@@ -67,7 +68,9 @@ class RestaurantPhotoMySqlIntegrationTest {
         when(port.findMenuPhotoSources(restaurant.getId())).thenAnswer(call -> restaurants.findMenuPhotoSources(restaurant.getId()));
         FileStorage storage = mock(FileStorage.class);
         when(storage.resolveFileUrl(anyString())).thenAnswer(call -> "https://images.test/" + call.getArgument(0));
-        service = new RestaurantPhotoService(port, photos, mock(MediaPort.class), storage);
+        viewerScope = mock(ReviewViewerScope.class);
+        when(viewerScope.current()).thenReturn(ReviewViewerScope.Viewer.ANONYMOUS);
+        service = new RestaurantPhotoService(port, photos, mock(MediaPort.class), storage, viewerScope);
     }
 
     @Test
@@ -112,10 +115,10 @@ class RestaurantPhotoMySqlIntegrationTest {
         Review old = createReview(List.of("A", "B"), false);
         Review newer = createReview(List.of("a", "newer"), false);
         jdbc.update("update review set created_at = '2026-01-01 00:00:00' where id in (?,?)", old.getId(), newer.getId());
-        assertThat(photos.find(restaurant.getId(), true, List.of(), null, 20))
+        assertThat(photos.find(restaurant.getId(), List.of(), true, List.of(), null, 20))
                 .extracting(ReviewPhotoRepository.Photo::fileKey).containsExactly("a", "newer", "A", "B");
-        assertThat(photos.count(restaurant.getId(), true, List.of("a"))).isEqualTo(3);
-        assertThat(photos.findExistingKeys(restaurant.getId(), List.of("A", "missing"))).containsExactly("A");
+        assertThat(photos.count(restaurant.getId(), List.of(), true, List.of("a"))).isEqualTo(3);
+        assertThat(photos.findExistingKeys(restaurant.getId(), List.of(), List.of("A", "missing"))).containsExactly("A");
         newer.softDelete();
         reviews.flush();
         assertThat(service.getPhotos(restaurant.getId(), RestaurantPhotoFilter.REVIEW, null).totalCount()).isEqualTo(2);
@@ -184,9 +187,9 @@ class RestaurantPhotoMySqlIntegrationTest {
         Review second = createReview(List.of("second-0", "second-1"), false);
         jdbc.update("update review set created_at = '2026-01-01 00:00:00' where id in (?,?)",
                 first.getId(), second.getId());
-        var batch = photos.find(restaurant.getId(), false, List.of(), null, 1);
+        var batch = photos.find(restaurant.getId(), List.of(), false, List.of(), null, 1);
         assertThat(batch.getFirst().fileKey()).isEqualTo("second-0");
-        assertThat(photos.find(restaurant.getId(), false, List.of(), batch.getFirst().position(), 20))
+        assertThat(photos.find(restaurant.getId(), List.of(), false, List.of(), batch.getFirst().position(), 20))
                 .extracting(ReviewPhotoRepository.Photo::fileKey).containsExactly("second-1", "first-0", "first-1");
     }
 
@@ -196,9 +199,9 @@ class RestaurantPhotoMySqlIntegrationTest {
         Review dated = createReview(List.of("dated"), false);
         jdbc.update("update review set created_at = null where id = ?", missing.getId());
         jdbc.update("update review set created_at = '2026-01-01 00:00:00' where id = ?", dated.getId());
-        var first = photos.find(restaurant.getId(), false, List.of(), null, 1);
-        var second = photos.find(restaurant.getId(), false, List.of(), first.getFirst().position(), 1);
-        var third = photos.find(restaurant.getId(), false, List.of(), second.getFirst().position(), 20);
+        var first = photos.find(restaurant.getId(), List.of(), false, List.of(), null, 1);
+        var second = photos.find(restaurant.getId(), List.of(), false, List.of(), first.getFirst().position(), 1);
+        var third = photos.find(restaurant.getId(), List.of(), false, List.of(), second.getFirst().position(), 20);
         assertThat(first.getFirst().fileKey()).isEqualTo("dated");
         assertThat(second.getFirst().fileKey()).isEqualTo("missing-0");
         assertThat(third).extracting(ReviewPhotoRepository.Photo::fileKey).containsExactly("missing-1");
@@ -223,10 +226,10 @@ class RestaurantPhotoMySqlIntegrationTest {
         var second = java.util.UUID.randomUUID();
         assetReview.replaceImages(List.of(ReviewImage.createAsset(first, 0), ReviewImage.createAsset(second, 1)));
         reviews.saveAndFlush(assetReview);
-        assertThat(photos.count(restaurant.getId(), false, List.of())).isEqualTo(3);
-        assertThat(photos.count(restaurant.getId(), true, List.of("representative-key"))).isEqualTo(2);
-        var page1 = photos.find(restaurant.getId(), true, List.of("representative-key"), null, 1);
-        var page2 = photos.find(restaurant.getId(), true, List.of("representative-key"), page1.getFirst().position(), 1);
+        assertThat(photos.count(restaurant.getId(), List.of(), false, List.of())).isEqualTo(3);
+        assertThat(photos.count(restaurant.getId(), List.of(), true, List.of("representative-key"))).isEqualTo(2);
+        var page1 = photos.find(restaurant.getId(), List.of(), true, List.of("representative-key"), null, 1);
+        var page2 = photos.find(restaurant.getId(), List.of(), true, List.of("representative-key"), page1.getFirst().position(), 1);
         assertThat(page1.getFirst().imageAssetId()).isEqualTo(first);
         assertThat(page2.getFirst().imageAssetId()).isEqualTo(second);
         assertThat(page1.getFirst().id()).isNotEqualTo(page2.getFirst().id());

@@ -38,6 +38,7 @@ import org.sopt.hashi.reservation.PaymentStatus;
 import org.sopt.hashi.reservation.ReservationStatus;
 import org.sopt.hashi.reservation.code.ReservationErrorCode;
 import org.sopt.hashi.reservation.domain.Reservation;
+import org.sopt.hashi.reservation.domain.ReservationRebookEntryRepository;
 import org.sopt.hashi.reservation.domain.ReservationRepository;
 import org.sopt.hashi.reservation.dto.CreateReservationRequest;
 import org.sopt.hashi.reservation.dto.ReservationDetailResponse;
@@ -59,6 +60,9 @@ class ReservationServiceTest {
 
     @Mock
     private ReservationRepository reservationRepository;
+
+    @Mock
+    private ReservationRebookEntryRepository rebookEntryRepository;
 
     @Mock
     private RestaurantPort restaurantPort;
@@ -309,6 +313,7 @@ class ReservationServiceTest {
     private ReservationService createService() {
         return new ReservationService(
                 reservationRepository,
+                rebookEntryRepository,
                 restaurantPort,
                 mediaPort,
                 pointPort,

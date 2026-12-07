@@ -16,12 +16,16 @@ public record MyInfoResponse(
         String phone,
         String email,
         String profileImageUrl,
-        MediaImage profileImage) {
+        MediaImage profileImage,
+        boolean phoneVerified,
+        boolean phoneVerificationEnabled) {
 
     public static MyInfoResponse of(
             User user,
             String profileImageUrl,
-            MediaImage profileImage
+            MediaImage profileImage,
+            boolean phoneVerified,
+            boolean phoneVerificationEnabled
     ) {
         return new MyInfoResponse(
                 user.getNickname(),
@@ -30,6 +34,8 @@ public record MyInfoResponse(
                 user.getPhone(),
                 user.getEmail(),
                 profileImageUrl,
-                profileImage);
+                profileImage,
+                phoneVerified,
+                phoneVerificationEnabled);
     }
 }

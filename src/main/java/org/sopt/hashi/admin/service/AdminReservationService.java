@@ -45,7 +45,7 @@ public class AdminReservationService {
     }
 
     public ReservationAlternativesInfo setAlternatives(Long id, SetReservationAlternativesRequest request) {
-        return reservationPort.setAlternativesByAdmin(id, request.times(), request.restaurantIds());
+        return reservationPort.setAlternativesByAdmin(id, request.restaurantIds());
     }
 
     public ReservationAlternativesInfo getAlternatives(Long id) {

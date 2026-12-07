@@ -15,8 +15,8 @@ import org.springframework.data.domain.Page;
  */
 public interface ReservationPort {
 
-    ReservationAlternativesInfo setAlternativesByAdmin(Long reservationId, List<LocalDateTime> times,
-                                                        List<Long> restaurantIds);
+    /** 예약을 실패 처리하고 대안 식당(0~3곳, 등록 순서)을 교체한다. 대안 식당이 없어도 같은 식당 재요청은 가능하다. */
+    ReservationAlternativesInfo setAlternativesByAdmin(Long reservationId, List<Long> restaurantIds);
 
     ReservationAlternativesInfo getAlternativesByAdmin(Long reservationId);
 
@@ -62,4 +62,25 @@ public interface ReservationPort {
      * UserPort로 enrich). 예약이 없으면 RESERVATION-001, 예약자가 없으면(탈퇴 등) RESERVATION-007.
      */
     UserInfo findReserverByAdmin(Long reservationId);
+
+    /**
+     * 입금 안내 앱 알림을 알림함에 저장하는 지금을 결제 안내 시각으로 기록하고, 그로부터 24시간인 입금 기한을
+     * 확정해 돌려준다(후불 결제 정책). 입금 대기 전환 때 둔 임시 기한(전환 시각 + 24시간)을 한 번만 바꾼다.
+     * 시각은 서버 시계로 정한다. 부르지 않으면 임시 기한이 그대로 쓰인다.
+     *
+     * <p>입금 요청 알림(PAYMENT_REQUESTED)을 처음 저장하는 흐름 전용이다. 기한 임박 안내, 다른 모듈, 관리자 경로에서는
+     * 부르지 않는다. 같은 예약의 입금 요청 알림이 이미 저장돼 있으면(이 기능 전에 보낸 안내 포함) 부르지 말고 저장된
+     * 기한을 쓴다 — 고객이 이미 받은 기한을 바꾸지 않기 위해서다.
+     *
+     * <p>쓰기 가능한 호출자 트랜잭션 안에서만 부를 수 있다(없으면 IllegalTransactionStateException, 읽기 전용이면 IllegalStateException). 알림 저장과 함께
+     * 커밋되고, 함께 롤백되면 임시 기한이 남는다. 확정 뒤에 다시 불러도 처음 기한을 돌려주고 늘리지 않는다.
+     *
+     * <p>호출 순서: {@code UserPort.lockActiveUser} → 이 메서드 → 받은 기한으로 알림 문구 생성 → 알림 저장. 예약 행을
+     * 잠그므로 회원 행 잠금 뒤에 부른다. 같은 트랜잭션에서 이 예약을 먼저 읽어 두었어도 잠근 행의 최신 값으로 다시 읽어
+     * 판단한다(먼저 읽은 엔티티의 반영 전 변경은 버려진다).
+     * 이 메서드 뒤에 알림을 새로 저장하지 못하면(예외, 탈퇴 회원 등) 예외를 삼키지 말고 롤백한다.
+     *
+     * @return 입금 기한. 예약이 없거나 입금 대기 중이 아니면(확정·취소·실패 등) empty — 이때는 입금 안내를 보내지 않는다
+     */
+    Optional<Instant> recordPaymentNotice(Long reservationId);
 }

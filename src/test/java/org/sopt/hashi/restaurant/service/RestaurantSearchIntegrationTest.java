@@ -5,6 +5,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 import jakarta.persistence.EntityManager;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -17,6 +19,7 @@ import org.sopt.hashi.restaurant.domain.*;
 import org.sopt.hashi.restaurant.dto.RestaurantListResponse;
 import org.sopt.hashi.restaurant.web.RestaurantController;
 import org.sopt.hashi.shared.error.BusinessException;
+import org.sopt.hashi.shared.error.CommonErrorCode;
 import org.sopt.hashi.shared.exception.GlobalExceptionHandler;
 import org.sopt.hashi.shared.storage.FileStorage;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -200,6 +203,88 @@ class RestaurantSearchIntegrationTest {
         assertThat(ids(service.getRestaurants("#가성비", "sushi", "basic", "sns-hot", null, 10)))
                 .containsExactly(included.getId());
         assertThat(service.getRestaurants("#가성비", "noodle", "basic", null, null, 10).content()).isEmpty();
+    }
+
+    @Test
+    void 검색어없는_별점순은_별점_리뷰수_ID_내림차순으로_페이지_경계를_이어간다() {
+        Restaurant highFew = restaurant("A", List.of(), List.of());
+        Restaurant midMany = restaurant("B", List.of(), List.of());
+        Restaurant midFewOld = restaurant("C", List.of(), List.of());
+        Restaurant midFewNew = restaurant("D", List.of(), List.of());
+        Restaurant low = restaurant("E", List.of(), List.of());
+        em.flush();
+        setScore(highFew, "4.9", 1);
+        setScore(midMany, "4.5", 30);
+        setScore(midFewOld, "4.5", 3);
+        setScore(midFewNew, "4.5", 3);
+        setScore(low, "3.0", 100);
+        em.clear();
+        List<Long> expected = List.of(highFew.getId(), midMany.getId(), midFewNew.getId(),
+                midFewOld.getId(), low.getId());
+
+        for (int size = 1; size <= 5; size++) {
+            assertThat(traverse(null, "rating", size)).as("size=%d", size).containsExactlyElementsOf(expected);
+        }
+    }
+
+    @Test
+    void 검색어없는_인기순과_기본순도_동률과_페이지_경계를_명세대로_이어간다() {
+        Restaurant manyLow = restaurant("A", List.of(), List.of());
+        Restaurant manyHighOld = restaurant("B", List.of(), List.of());
+        Restaurant manyHighNew = restaurant("C", List.of(), List.of());
+        Restaurant few = restaurant("D", List.of(), List.of());
+        em.flush();
+        setScore(manyLow, "3.0", 10);
+        setScore(manyHighOld, "4.0", 10);
+        setScore(manyHighNew, "4.0", 10);
+        setScore(few, "5.0", 2);
+        em.clear();
+
+        for (int size = 1; size <= 4; size++) {
+            assertThat(traverse(null, "popular", size)).containsExactly(
+                    manyHighNew.getId(), manyHighOld.getId(), manyLow.getId(), few.getId());
+            assertThat(traverse(null, "basic", size)).containsExactly(
+                    few.getId(), manyHighNew.getId(), manyHighOld.getId(), manyLow.getId());
+        }
+    }
+
+    @Test
+    void 리뷰수_기준_추가전_별점순_커서는_기준_식당의_현재_리뷰수_위치부터_이어간다() {
+        Restaurant first = restaurant("A", List.of(), List.of());
+        Restaurant tieMany = restaurant("B", List.of(), List.of());
+        Restaurant tieFew = restaurant("C", List.of(), List.of());
+        em.flush();
+        setScore(first, "4.5", 50);
+        setScore(tieMany, "4.5", 9);
+        setScore(tieFew, "4.5", 1);
+        em.clear();
+        String legacy = Base64.getUrlEncoder().withoutPadding().encodeToString(
+                ("RATING||4.5|" + first.getId()).getBytes(StandardCharsets.UTF_8));
+
+        assertThat(ids(search(null, "rating", legacy, 10))).containsExactly(tieMany.getId(), tieFew.getId());
+
+        String unknown = Base64.getUrlEncoder().withoutPadding().encodeToString(
+                "RATING||4.5|999999".getBytes(StandardCharsets.UTF_8));
+        assertThatThrownBy(() -> search(null, "rating", unknown, 10))
+                .isInstanceOfSatisfying(BusinessException.class, exception ->
+                        assertThat(exception.getErrorCode()).isEqualTo(CommonErrorCode.INVALID_INPUT));
+    }
+
+    private void setScore(Restaurant restaurant, String rating, long reviewCount) {
+        jdbc.update("update restaurant set rating=?,review_count=? where id=?",
+                new BigDecimal(rating), reviewCount, restaurant.getId());
+    }
+
+    private List<Long> traverse(String keyword, String sort, int size) {
+        List<Long> actual = new ArrayList<>();
+        String cursor = null;
+        do {
+            var page = search(keyword, sort, cursor, size);
+            actual.addAll(ids(page));
+            cursor = page.nextCursor();
+            assertThat(page.hasNext()).isEqualTo(cursor != null);
+        } while (cursor != null);
+        return actual;
     }
 
     private Restaurant restaurant(String name, List<String> menus, List<String> tags) {

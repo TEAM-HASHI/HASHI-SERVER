@@ -16,6 +16,7 @@ import org.sopt.hashi.shared.error.BusinessException;
 import org.sopt.hashi.shared.storage.FileStorage;
 import org.sopt.hashi.user.code.UserErrorCode;
 import org.sopt.hashi.user.domain.User;
+import org.sopt.hashi.user.domain.MemberPhoneVerificationRepository;
 import org.sopt.hashi.user.domain.UserRepository;
 import org.sopt.hashi.user.dto.CheckProfileAvailabilityRequest;
 import org.sopt.hashi.user.dto.MyInfoResponse;
@@ -40,25 +41,29 @@ public class UserProfileService {
     private final CurrentUserProvider currentUserProvider;
     private final MediaPort mediaPort;
     private final ProfileAvailabilityChecker availabilityChecker;
+    private final SignupPhonePolicy phonePolicy;
+    private final MemberPhoneVerificationRepository verifications;
 
     public UserProfileService(UserRepository userRepository,
                               FileStorage fileStorage,
                               CurrentUserProvider currentUserProvider,
                               MediaPort mediaPort,
-                              ProfileAvailabilityChecker availabilityChecker) {
+                              ProfileAvailabilityChecker availabilityChecker, SignupPhonePolicy phonePolicy,
+                              MemberPhoneVerificationRepository verifications) {
         this.userRepository = userRepository;
         this.fileStorage = fileStorage;
         this.currentUserProvider = currentUserProvider;
         this.mediaPort = mediaPort;
         this.availabilityChecker = availabilityChecker;
+        this.phonePolicy = phonePolicy;
+        this.verifications = verifications;
     }
 
     /** 내 정보 조회(수정 페이지용) — 온보딩에서 받은 프로필 전체. */
     @Transactional(readOnly = true)
     public MyInfoResponse getMyInfo() {
         User user = currentUser();
-        ProjectedImage profileImage = projectProfileImage(user);
-        return MyInfoResponse.of(user, profileImage.url(), profileImage.image());
+        return myInfo(user);
     }
 
     /** 프로필 요약(헤더·마이페이지용) — 닉네임 + 프로필 사진. */
@@ -104,8 +109,13 @@ public class UserProfileService {
             replaceProfileImage(user, request.profileImageAssetId());
         }
         flushOrRejectDuplicate();
+        return myInfo(user);
+    }
+
+    private MyInfoResponse myInfo(User user) {
         ProjectedImage profileImage = projectProfileImage(user);
-        return MyInfoResponse.of(user, profileImage.url(), profileImage.image());
+        return MyInfoResponse.of(user, profileImage.url(), profileImage.image(),
+                verifications.existsByPhoneAndVerifiedTrue(user.getPhone()), phonePolicy.memberEnabled);
     }
 
     /** 프로필 사진 삭제 — 기본 프로필로 돌린다. 사진이 없으면 할 일이 없으므로 그대로 성공한다(멱등). */

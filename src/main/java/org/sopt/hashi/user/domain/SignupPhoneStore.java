@@ -1,7 +1,9 @@
 package org.sopt.hashi.user.domain;
 
+import java.time.Duration;
 import org.sopt.hashi.shared.error.BusinessException;
 import org.sopt.hashi.user.code.UserErrorCode;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -11,9 +13,15 @@ import org.springframework.transaction.annotation.Transactional;
 @Repository
 public class SignupPhoneStore {
     private final JdbcTemplate db;
+    private final long proofSeconds;
 
-    public SignupPhoneStore(JdbcTemplate db) {
+    /**
+     * 확인에 성공한 인증은 온보딩 토큰 수명만큼 보관한다. 실제 사용 가능 여부는 같은 온보딩 토큰(세션)이 유효한지로 정해지므로
+     * 이 값은 세션을 연장하지 않고, 세션보다 먼저 사라지지 않게 하는 상한이다.
+     */
+    public SignupPhoneStore(JdbcTemplate db, @Value("${jwt.onboarding-token-ttl:30m}") Duration proofTtl) {
         this.db = db;
+        this.proofSeconds = proofTtl.toSeconds();
     }
 
     @Transactional
@@ -63,11 +71,12 @@ public class SignupPhoneStore {
     }
     private record State(boolean verified, int attempts) {}
 
+    /** 발급 후 5분 안에 확인한 요청만 인증한다. 인증한 뒤에는 같은 세션의 가입 완료까지 쓸 수 있게 보관 기한을 늘린다. */
     public void markVerified(byte[] session, byte[] phone, String id) {
         int rows = db.update("""
-                UPDATE signup_phone_challenge SET verified=TRUE
+                UPDATE signup_phone_challenge SET verified=TRUE, expires_at=UTC_TIMESTAMP(6) + INTERVAL ? SECOND
                 WHERE session_digest=? AND phone_digest=? AND challenge_id=? AND expires_at>UTC_TIMESTAMP(6)
-                """, session, phone, id);
+                """, proofSeconds, session, phone, id);
         if (rows == 0) {
             throw new BusinessException(UserErrorCode.PHONE_PROOF_REQUIRED);
         }
@@ -105,6 +114,7 @@ public class SignupPhoneStore {
     }
 
     public void purgeExpired() {
+        db.update("DELETE FROM member_phone_verification WHERE phone IS NULL ORDER BY id LIMIT 1000");
         db.update("DELETE FROM signup_phone_challenge WHERE expires_at<=UTC_TIMESTAMP(6) ORDER BY expires_at LIMIT 1000");
         db.update("DELETE FROM signup_phone_rate_limit WHERE expires_at<=UTC_TIMESTAMP(6) ORDER BY expires_at LIMIT 1000");
         db.update("""

@@ -471,3 +471,5 @@ curl -I https://dev-api.hashi.kr/actuator/health
 - 프론트 메인 도메인과 API 서브도메인 관리는 책임 범위를 분리한다.
 - 운영 환경에서는 AWS Systems Manager Parameter Store 또는 AWS Secrets Manager 사용을 우선 고려한다.
 - SSM 또는 Secrets Manager 기반으로 배포 전략이 바뀌면 이 문서와 `docker-compose.dev.yml`을 함께 수정한다.
+- V60(예약 재요청 개편) 적용 뒤 이전 버전으로 롤백했다가 다시 배포하면, 롤백 동안 실패 처리된 예약은 `reservation.failed_at`이 비어 대안 화면이 바로 만료로 보인다. 재배포 직후 V60의 보정 UPDATE(`SET failed_at = DATE_SUB(updated_at, INTERVAL 9 HOUR) WHERE reservation_status = 'FAILED' AND failed_at IS NULL AND updated_at IS NOT NULL`)를 한 번 더 실행한다. 9시간은 앱 컨테이너 `TZ=Asia/Seoul` 기준이므로 시간대가 다르면 맞춰 바꾼다.
+- V60 이후에는 고객이 직접 취소한 재요청 뒤에 같은 실패 예약에서 새 재요청이 생길 수 있다(원 예약당 재요청 여러 행). V60 이전 버전으로 롤백하면 그 버전은 원 예약당 재요청을 한 건으로 가정해 해당 실패 예약의 대안 화면·재요청이 500이 된다. 롤백 전에 `SELECT original_reservation_id, COUNT(*) FROM reservation WHERE original_reservation_id IS NOT NULL GROUP BY original_reservation_id HAVING COUNT(*) > 1`로 영향 범위를 확인한다. 이런 행이 있으면 V60 스키마(`uk_reservation_original` 복구)도 되돌릴 수 없으므로 앱 롤백 대신 수정 배포로 대응한다.

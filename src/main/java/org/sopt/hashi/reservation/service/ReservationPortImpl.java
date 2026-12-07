@@ -77,8 +77,8 @@ class ReservationPortImpl implements ReservationPort {
     }
 
     @Override
-    public ReservationAlternativesInfo setAlternativesByAdmin(Long id, List<LocalDateTime> times, List<Long> ids) {
-        return reservationService.setAlternativesByAdmin(id, times, ids);
+    public ReservationAlternativesInfo setAlternativesByAdmin(Long id, List<Long> ids) {
+        return reservationService.setAlternativesByAdmin(id, ids);
     }
 
     @Override
@@ -130,5 +130,10 @@ class ReservationPortImpl implements ReservationPort {
                 reservation.getChildCount(),
                 reservation.getReservationStatus()
         );
+    }
+
+    @Override
+    public Optional<Instant> recordPaymentNotice(Long reservationId) {
+        return reservationService.recordPaymentNotice(reservationId);
     }
 }
