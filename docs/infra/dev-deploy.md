@@ -471,3 +471,4 @@ curl -I https://dev-api.hashi.kr/actuator/health
 - 프론트 메인 도메인과 API 서브도메인 관리는 책임 범위를 분리한다.
 - 운영 환경에서는 AWS Systems Manager Parameter Store 또는 AWS Secrets Manager 사용을 우선 고려한다.
 - SSM 또는 Secrets Manager 기반으로 배포 전략이 바뀌면 이 문서와 `docker-compose.dev.yml`을 함께 수정한다.
+- V60(예약 재요청 개편) 적용 뒤 이전 버전으로 롤백했다가 다시 배포하면, 롤백 동안 실패 처리된 예약은 `reservation.failed_at`이 비어 대안 화면이 바로 만료로 보인다. 재배포 직후 V60의 보정 UPDATE(`SET failed_at = DATE_SUB(updated_at, INTERVAL 9 HOUR) WHERE reservation_status = 'FAILED' AND failed_at IS NULL AND updated_at IS NOT NULL`)를 한 번 더 실행한다. 9시간은 앱 컨테이너 `TZ=Asia/Seoul` 기준이므로 시간대가 다르면 맞춰 바꾼다.
