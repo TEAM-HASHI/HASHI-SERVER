@@ -41,12 +41,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           # out-of-order=false라서 이미 더 높은 버전이 적용된 dev DB에 낮은 버전이 들어오면 앱이 기동하지 못한다.
-          # 직전 push가 아니라 마지막으로 배포에 성공한 커밋과 비교한다. 직전 push가 이 검사에 막혔거나
+          # 직전 push가 아니라 마지막으로 배포에 성공한 커밋(이전 attempt 포함)과 비교한다. 직전 push가 이 검사에 막혔거나
           # 대기 중에 취소되었어도 그 사이에 들어온 migration을 놓치지 않는다.
           python3 -m unittest discover -s scripts/ci -p 'test_*.py'
 
-          deployed_sha="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/cd-dev.yml/runs?branch=develop&status=success&per_page=1" \
-            --jq '.workflow_runs[0].head_sha // empty')"
+          # 다시 실행했다가 실패한 run도 이전 attempt가 성공했다면 배포된 것으로 본다.
+          deployed_sha="$(python3 scripts/ci/last_deployed_sha.py "${GITHUB_REPOSITORY}")"
           if [ -z "${deployed_sha}" ]; then
             echo "마지막 성공 배포를 찾지 못해 migration 순서 검사를 건너뜁니다."
             exit 0
