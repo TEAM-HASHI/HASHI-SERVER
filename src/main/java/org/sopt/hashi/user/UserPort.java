@@ -29,7 +29,7 @@ public interface UserPort {
     List<UserProfileInfo> findProfiles(Collection<Long> userIds);
 
     /**
-     * 활성 회원이 다른 회원을 차단한다. 호출자의 트랜잭션 안에서만 쓰며 차단한 회원의 users 행을 잠근다.
+     * 활성 회원이 다른 회원을 차단한다. 호출자의 트랜잭션 안에서만 쓰며 두 회원의 users 행을 ID 오름차순으로 잠근다.
      * 이미 차단한 관계면 새로 만들지 않고 true(멱등). 차단한 회원이 탈퇴했으면 false. 본인 차단은 호출자가 먼저 막는다.
      */
     boolean blockUser(Long blockerUserId, Long blockedUserId);
