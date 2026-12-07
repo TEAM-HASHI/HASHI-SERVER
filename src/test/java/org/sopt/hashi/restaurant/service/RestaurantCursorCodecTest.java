@@ -99,7 +99,7 @@ class RestaurantCursorCodecTest {
             "RATING|0|0E-999999999|5", "POPULAR|1|0E-999999999|5", "RATING|0|0E-80000000|5",
             "RATING|0|4.50|5", "RATING|0|+4.5|5", "RATING|0|45E-1|5", "RATING|0|.5|5", "RATING|0| 4.5|5",
             "RATING|0|٤.٥|5"})
-    void 평점_범위를_벗어난_커서는_조회_전에_거절한다(String value) {
+    void 평점_형식이나_범위를_벗어난_커서는_조회_전에_거절한다(String value) {
         assertThatThrownBy(() -> RestaurantCursorCodec.decode(
                 raw(value), RestaurantSort.from(value.startsWith("RATING") ? "rating" : "popular").orElseThrow(),
                 id -> Optional.of(1L)))
@@ -115,6 +115,10 @@ class RestaurantCursorCodecTest {
                 .isEqualByComparingTo("5");
         assertThat(RestaurantCursorCodec.decode(raw("RATING|3|4|5"), RestaurantSort.RATING).rating())
                 .isEqualByComparingTo("4");
+        assertThat(RestaurantCursorCodec.decode(raw("RATING|3|0|5"), RestaurantSort.RATING).rating())
+                .isEqualByComparingTo("0");
+        assertThat(RestaurantCursorCodec.decode(raw("RATING|3|5|5"), RestaurantSort.RATING).rating())
+                .isEqualByComparingTo("5");
     }
 
     private static String raw(String value) {
