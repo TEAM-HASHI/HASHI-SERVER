@@ -28,7 +28,7 @@ public record ReservationProgressEvent(
     public enum Step {
         /** 예약 요청 접수. */
         REQUESTED,
-        /** 실패한 예약의 대안 시간으로 새 예약 요청 접수. */
+        /** 실패한 예약을 같은 식당에 다시 요청해 새 예약 접수(사용자가 고른 새 일시). */
         REREQUESTED,
         /** 식당에 예약 가능 여부를 확인하기 시작함. */
         CONTACTING,
