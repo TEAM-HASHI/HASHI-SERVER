@@ -26,3 +26,15 @@ CREATE TABLE reservation_rebook_entry (
 
 -- reservation_alternative_time(어드민 대안 시간)은 더 이상 읽거나 쓰지 않는다.
 -- 이전 버전으로 되돌릴 수 있도록 이번 배포에서는 남겨 두고, 안정화 후 별도 마이그레이션에서 삭제한다(expand-contract).
+
+-- 3) 재요청은 실패 예약 한 건당 취소되지 않은 것 하나만 둔다(uk_reservation_original 대체).
+--    사용자가 재요청 예약을 취소하면 같은 실패 예약에서 다시 재요청할 수 있다. 취소는 되돌릴 수 없는 상태라 취소된 행이
+--    다시 유일성 검사에 들어오지 않는다. FK(fk_reservation_original)는 일반 인덱스로 받친다.
+ALTER TABLE reservation
+    ADD COLUMN active_original_reservation_id BIGINT
+        GENERATED ALWAYS AS (CASE WHEN reservation_status <> 'CANCELED' THEN original_reservation_id END) VIRTUAL,
+    ADD INDEX idx_reservation_original (original_reservation_id),
+    ADD UNIQUE INDEX uk_reservation_active_original (active_original_reservation_id);
+
+ALTER TABLE reservation
+    DROP INDEX uk_reservation_original;

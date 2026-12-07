@@ -539,7 +539,7 @@ public class ReservationService {
      * 같은 식당 재요청 작성을 시작한다(대안 화면의 `다른 시간으로 예약하기`). 유효기간 안에서만 시작할 수 있고, 서버
      * 시각으로 시작 기록을 남기며 작성 증명(rebookToken)을 준다. 이 증명을 가진 작성 화면은 작성 중 만료돼도 제출할 수 있다.
      * 유효기간 안에 다시 호출하면 같은 기록과 증명을 주고, 만료 뒤에는 이전 기록이 있어도 항상 만료로 거절한다.
-     * 이미 재요청을 접수했으면 증명 없이 그 예약 ID를 알려 준다.
+     * 취소되지 않은 재요청이 있으면 증명 없이 그 예약 ID를 알려 준다. 사용자가 재요청 예약을 취소했으면 새로 작성할 수 있다.
      */
     @Transactional
     public RebookStartResponse startRebook(Long id) {
@@ -549,7 +549,7 @@ public class ReservationService {
                 .orElseThrow(() -> new BusinessException(ReservationErrorCode.NOT_FOUND));
         requireFailed(original);
         List<LocalDateTime> rejectedTimes = reservationRepository.findRejectedTimesInRebookChain(id);
-        Optional<Reservation> rebooked = reservationRepository.findByOriginalReservationId(id);
+        Optional<Reservation> rebooked = reservationRepository.findActiveRebook(id);
         if (rebooked.isPresent()) {
             // 이미 접수된 재요청으로 안내만 한다 — 새 작성 증명은 내주지 않는다
             Instant startedAt = rebookEntryRepository.findById(id).map(ReservationRebookEntry::getStartedAt).orElse(null);
@@ -590,12 +590,12 @@ public class ReservationService {
                         r.id(), r.name(), r.area(), r.foodCategory(), r.rating(), r.imageUrls()))
                 .toList();
         return new ReservationAlternativesInfo(cards,
-                reservationRepository.findByOriginalReservationId(original.getId()).map(Reservation::getId).orElse(null));
+                reservationRepository.findActiveRebook(original.getId()).map(Reservation::getId).orElse(null));
     }
 
     /**
-     * 실패한 예약과 같은 식당에 새 예약을 요청한다. 실패한 예약 한 건에서 재요청은 한 건이며(원 예약 ID 유일), 같은 내용의
-     * 재전송은 이미 만든 예약을 돌려준다. 새 요청이 다시 실패하면 그 실패 예약에서 다음 재요청을 하므로 횟수 제한은 없다.
+     * 실패한 예약과 같은 식당에 새 예약을 요청한다. 실패한 예약 한 건에서 진행 중인(취소되지 않은) 재요청은 한 건이며, 같은
+     * 내용의 재전송은 이미 만든 예약을 돌려준다. 사용자가 재요청 예약을 취소하면 유효기간 안에서 다시 요청할 수 있다. 새 요청이 다시 실패하면 그 실패 예약에서 다음 재요청을 하므로 횟수 제한은 없다.
      *
      * <p>유효기간(실패 처리 후 24시간) 안이거나, 그 안에 작성을 시작하며 받은 작성 증명을 함께 보내야 한다. 같은 흐름에서 거절된 정확한
      * 날짜·시간은 받지 않는다. 실패한 예약의 포인트는 실패 처리 때 이미 복원됐고, 이번 요청에는 사용자가 고른 포인트만
@@ -609,18 +609,19 @@ public class ReservationService {
                 .orElseThrow(() -> new BusinessException(ReservationErrorCode.NOT_FOUND));
         requireFailed(original);
         Reservation.RebookDraft draft = toDraft(original, request);
-        Optional<Reservation> existing = reservationRepository.findByOriginalReservationId(id);
+        Optional<Reservation> existing = reservationRepository.findActiveRebook(id);
         if (existing.isPresent()) {
-            // 같은 내용의 재전송만 이미 만든 예약을 돌려준다. 그 예약도 실패했다면 그 예약에서 다시 요청해야 한다
+            // 같은 내용의 재전송만 이미 만든 예약을 돌려준다. 그 예약도 실패했다면 그 예약에서 다시 요청해야 한다.
+            // 사용자가 취소한 재요청은 여기서 찾지 않으므로 같은 실패 예약에서 새로 요청할 수 있다
             Reservation child = existing.get();
             if (child.getReservationStatus() == ReservationStatus.FAILED || !child.sameRequestAs(draft)) {
                 throw new BusinessException(ReservationErrorCode.REBOOKING_CONFLICT);
             }
             return toResponse(child);
         }
-        if (!original.alternativesOpenAt(clock.instant()) && !rebookEntryRepository.findById(id)
-                .map(entry -> entry.provenBy(request.rebookToken())).orElse(false)) {
-            // 만료 뒤에는 유효기간 안에 작성을 시작한 화면(작성 증명 보유)의 제출만 받는다
+        if (!original.alternativesOpenAt(clock.instant()) && !provenFirstSubmission(id, request.rebookToken())) {
+            // 만료 뒤에는 유효기간 안에 작성을 시작한 화면(작성 증명 보유)의 첫 제출만 받는다. 그 증명으로 만든 재요청을
+            // 취소했으면 만료 뒤에는 새로 요청할 수 없다
             throw new BusinessException(ReservationErrorCode.ALTERNATIVES_EXPIRED);
         }
         if (isRejected(reservationRepository.findRejectedTimesInRebookChain(id), draft.reservedAt())) {
@@ -631,6 +632,12 @@ public class ReservationService {
         Reservation saved = reservationRepository.save(child);
         log.info("예약 재요청 접수. originalReservationId={}, reservationId={}", id, saved.getId());
         return completeCreation(userId, saved);
+    }
+
+    /** 작성 증명이 맞고, 이 실패 예약에서 아직 재요청을 만든 적이 없는지(증명은 첫 제출 한 번에만 쓴다). */
+    private boolean provenFirstSubmission(Long id, String rebookToken) {
+        return rebookEntryRepository.findById(id).map(entry -> entry.provenBy(rebookToken)).orElse(false)
+                && !reservationRepository.existsByOriginalReservationId(id);
     }
 
     /** 방문 일시는 분 단위로 비교한다 — 초·소수 초만 바꿔 거절된 시간을 다시 요청하지 못하게 한다. */

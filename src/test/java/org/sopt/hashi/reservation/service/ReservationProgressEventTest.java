@@ -96,7 +96,7 @@ class ReservationProgressEventTest {
         given(currentUserProvider.currentUserId()).willReturn(USER_ID);
         given(userPort.lockActiveUser(USER_ID)).willReturn(true);
         given(reservationRepository.findOwnedForUpdate(RESERVATION_ID, USER_ID)).willReturn(Optional.of(original));
-        given(reservationRepository.findByOriginalReservationId(RESERVATION_ID)).willReturn(Optional.empty());
+        given(reservationRepository.findActiveRebook(RESERVATION_ID)).willReturn(Optional.empty());
         given(reservationRepository.save(any(Reservation.class))).willAnswer(invocation -> {
             Reservation saved = invocation.getArgument(0);
             ReflectionTestUtils.setField(saved, "id", 202L);

@@ -1,8 +1,10 @@
 package org.sopt.hashi.reservation.domain;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.sql.DriverManager;
+import java.sql.SQLIntegrityConstraintViolationException;
 import java.time.LocalDateTime;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
@@ -10,7 +12,7 @@ import org.testcontainers.containers.MySQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
-/** V60: 기존 실패 예약의 실패 시각 백필과 재요청 작성 기록 테이블을 기존 데이터 위에서 검증한다. */
+/** V60: 기존 실패 예약의 실패 시각 백필, 재요청 작성 기록 테이블, 진행 중 재요청 유일성을 기존 데이터 위에서 검증한다. */
 @Testcontainers(disabledWithoutDocker = true)
 class ReservationRebookingMigrationTest {
 
@@ -65,6 +67,48 @@ class ReservationRebookingMigrationTest {
             try (var result = statement.executeQuery("select count(*) from reservation_rebook_entry")) {
                 assertThat(result.next()).isTrue();
                 assertThat(result.getLong(1)).isZero();
+            }
+        }
+    }
+
+    @Test
+    void V60_실패_예약당_취소되지_않은_재요청은_하나이고_취소된_재요청은_유일성에서_빠진다() throws Exception {
+        Flyway beforeV60 = Flyway.configure().dataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword())
+                .locations("classpath:db/migration").target("59?").cleanDisabled(false).load();
+        beforeV60.clean();
+        beforeV60.migrate();
+        String row = "7,'예약자','ANYWHERE','식당','주소','2090-01-01 18:00:00',1,0,0,";
+        try (var connection = DriverManager.getConnection(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
+             var statement = connection.createStatement()) {
+            // V60 전에 이미 있던 재요청(원 예약당 1건)
+            statement.executeUpdate(INSERT.replace("updated_at)", "updated_at,original_reservation_id)")
+                    + "(1," + row + "'FAILED','CANCELED',4000,0,'2026-12-01 09:00:00','2026-12-01 09:00:00',null),"
+                    + "(2," + row + "'REQUESTED','PENDING',4000,0,'2026-12-01 09:00:00','2026-12-01 09:00:00',1)");
+        }
+        Flyway.configure().dataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword())
+                .locations("classpath:db/migration").load().migrate();
+        String insertChild = INSERT.replace("updated_at)", "updated_at,original_reservation_id)");
+        try (var connection = DriverManager.getConnection(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
+             var statement = connection.createStatement()) {
+            // 진행 중인 재요청이 있으면 같은 실패 예약에 두 번째 재요청을 넣을 수 없다
+            assertThatThrownBy(() -> statement.executeUpdate(insertChild + "(3," + row
+                    + "'REQUESTED','PENDING',4000,0,'2026-12-01 09:00:00','2026-12-01 09:00:00',1)"))
+                    .isInstanceOf(SQLIntegrityConstraintViolationException.class);
+            // 사용자가 취소하면 새 재요청을 넣을 수 있고, 취소된 재요청은 여러 건이어도 된다
+            statement.executeUpdate("update reservation set reservation_status = 'CANCELED' where id = 2");
+            statement.executeUpdate(insertChild + "(3," + row
+                    + "'REQUESTED','PENDING',4000,0,'2026-12-01 09:00:00','2026-12-01 09:00:00',1)");
+            statement.executeUpdate("update reservation set reservation_status = 'CANCELED' where id = 3");
+            statement.executeUpdate(insertChild + "(4," + row
+                    + "'REQUESTED','PENDING',4000,0,'2026-12-01 09:00:00','2026-12-01 09:00:00',1)");
+            // 원 예약 FK는 그대로다
+            assertThatThrownBy(() -> statement.executeUpdate(insertChild + "(5," + row
+                    + "'REQUESTED','PENDING',4000,0,'2026-12-01 09:00:00','2026-12-01 09:00:00',999)"))
+                    .isInstanceOf(SQLIntegrityConstraintViolationException.class);
+            try (var result = statement.executeQuery(
+                    "select count(*) from reservation where original_reservation_id = 1")) {
+                assertThat(result.next()).isTrue();
+                assertThat(result.getLong(1)).isEqualTo(3);
             }
         }
     }

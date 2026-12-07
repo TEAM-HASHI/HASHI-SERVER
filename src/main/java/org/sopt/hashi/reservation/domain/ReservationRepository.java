@@ -16,7 +16,19 @@ import org.springframework.data.repository.query.Param;
 
 public interface ReservationRepository extends JpaRepository<Reservation, Long>, ReservationLockRepository {
 
-    Optional<Reservation> findByOriginalReservationId(Long reservationId);
+    /**
+     * 이 실패 예약에서 만든 재요청 중 취소되지 않은 것. 실패 예약 한 건에 이런 예약은 최대 한 건이다
+     * (uk_reservation_active_original). 사용자가 재요청 예약을 취소하면 비어 같은 실패 예약에서 다시 재요청할 수 있다.
+     */
+    default Optional<Reservation> findActiveRebook(Long originalReservationId) {
+        return findFirstByOriginalReservationIdAndReservationStatusNot(originalReservationId, ReservationStatus.CANCELED);
+    }
+
+    Optional<Reservation> findFirstByOriginalReservationIdAndReservationStatusNot(Long originalReservationId,
+                                                                                ReservationStatus status);
+
+    /** 이 실패 예약에서 재요청을 한 번이라도 만들었는지(취소된 것 포함). */
+    boolean existsByOriginalReservationId(Long originalReservationId);
 
     /**
      * 같은 재요청 흐름(원 예약 → 재요청 → 재요청 …)에서 실패 처리된 예약들의 방문 일시. 주어진 예약에서
