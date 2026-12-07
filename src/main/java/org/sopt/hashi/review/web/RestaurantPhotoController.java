@@ -50,6 +50,7 @@ public class RestaurantPhotoController {
             리뷰는 이미지 조회 결과가 없어도 슬롯을 개수와 cursor에 포함하며 image와 imageUrl이 모두 null입니다.
             이 경우 기본 이미지를 표시합니다. 대표·메뉴는 이미지 조회 결과가 없는 항목을 개수와 목록에서 제외합니다.
             legacy 사진은 image=null이고 imageUrl을 사용합니다. 상세보기는 같은 필터의 목록과 다음 페이지를 재사용합니다.
+            로그인 회원 토큰을 보내면 차단 관계 작성자의 리뷰 사진은 개수와 목록에서 제외합니다. 차단 직후에는 처음부터 다시 조회하세요.
             하단 저장 수는 GET /api/v1/restaurants/save-counts, 내 저장 여부는 GET /api/v1/users/me/restaurant-saves를 사용합니다.
             """)
     @ApiSuccess(value = CommonSuccessCode.class, codes = {"OK"})
