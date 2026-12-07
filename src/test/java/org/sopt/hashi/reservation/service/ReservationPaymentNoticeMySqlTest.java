@@ -89,12 +89,12 @@ class ReservationPaymentNoticeMySqlTest {
         var start = new CyclicBarrier(2);
         var workers = Executors.newFixedThreadPool(2);
         try {
-            var first = workers.submit(recordNotice(id, WAIT_START.plusSeconds(10), start));
-            var second = workers.submit(recordNotice(id, WAIT_START.plusSeconds(40), start));
+            var first = workers.submit(recordNotice(id, start));
+            var second = workers.submit(recordNotice(id, start));
             Instant deadline = first.get(10, TimeUnit.SECONDS);
 
             assertThat(second.get(10, TimeUnit.SECONDS)).isEqualTo(deadline);
-            assertThat(deadline).isIn(WAIT_START.plusSeconds(10 + 86_400), WAIT_START.plusSeconds(40 + 86_400));
+            assertThat(deadline).isAfter(PROVISIONAL);
             assertThat(reservations.findById(id).orElseThrow().getPaymentDeadline()).isEqualTo(deadline);
         } finally {
             workers.shutdownNow();
@@ -107,7 +107,7 @@ class ReservationPaymentNoticeMySqlTest {
         var start = new CyclicBarrier(2);
         var workers = Executors.newFixedThreadPool(2);
         try {
-            var notice = workers.submit(recordNotice(id, WAIT_START.plusSeconds(10), start));
+            var notice = workers.submit(recordNotice(id, start));
             var cancel = workers.submit(() -> {
                 start.await(10, TimeUnit.SECONDS);
                 transactions.executeWithoutResult(tx -> reservations.findForUpdate(id).orElseThrow()
@@ -222,11 +222,11 @@ class ReservationPaymentNoticeMySqlTest {
         return reservations.saveAndFlush(booking).getId();
     }
 
-    private Callable<Instant> recordNotice(Long id, Instant noticedAt, CyclicBarrier start) {
+    /** 알림 쪽과 같은 경로(호출자 트랜잭션 안에서 서비스 호출)로 안내를 기록한다. 서비스는 서버 시계를 쓴다. */
+    private Callable<Instant> recordNotice(Long id, CyclicBarrier start) {
         return () -> {
             start.await(10, TimeUnit.SECONDS);
-            return transactions.execute(tx -> reservations.findForUpdate(id).orElseThrow()
-                    .recordPaymentNotice(noticedAt).orElse(null));
+            return transactions.execute(tx -> reservationService.recordPaymentNotice(id).orElse(null));
         };
     }
 }
