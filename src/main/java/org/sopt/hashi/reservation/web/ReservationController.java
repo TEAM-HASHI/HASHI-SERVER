@@ -97,7 +97,8 @@ public class ReservationController {
      * 받지 않는다. 같은 내용을 재전송하면 이미 만든 예약을 반환한다. 새 예약이 다시 실패하면 그 예약으로 다시 요청한다.
      * 고객이 재요청을 확정·입금 전에 직접 취소했으면, 취소 뒤 rebook/start로 받은 새 증명을 보낸 요청만 새 예약을 만든다. 증명이
      * 없거나 이미 쓴 증명이면 취소 전 요청의 늦은 재전송으로 본다. 같은 내용이면 취소된 예약(reservationStatus=CANCELED)을 200으로
-     * 돌려주므로(그 뒤 새 재요청이 생겼어도 같다) 앱은 "요청 완료"로 보이지 말고 rebook/start부터 다시 진행한다. 다른 내용이면 유효기간 안에는
+     * 돌려주므로 앱은 "요청 완료"로 보이지 말고 rebook/start부터 다시 진행한다. 그 뒤 새 재요청이 생겼으면 새 재요청과
+     * 내용이 다를 때만 취소된 예약을 주고, 같은 내용이면 새 재요청 기준(진행 중이면 그 예약, 실패했으면 409 RESERVATION-012)이다. 다른 내용이면 유효기간 안에는
      * 409(RESERVATION-015), 만료 뒤에는 410(RESERVATION-013)이다.
      */
     @ApiException(value = ReservationErrorCode.class,
