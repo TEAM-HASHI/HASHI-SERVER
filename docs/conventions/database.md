@@ -9,6 +9,23 @@ HASHI는 DB schema를 Flyway migration으로 관리한다. Hibernate는 schema�
   - 예: `V1__init_current_schema.sql`
   - 예: `V2__create_restaurant_tables.sql`
 - 한 번 merge된 migration은 수정하지 않는다. 변경이 필요하면 다음 version migration을 추가한다.
+- PR을 만들 때 붙인 version 번호는 임시로 보고 머지 직전에 확정한다. Flyway는 `out-of-order: false`라서
+  더 높은 version이 먼저 적용된 DB에 낮은 version이 들어오면 앱이 기동하지 못한다.
+  - 새 migration의 version은 base 브랜치 최신 상태의 최대 version보다 커야 한다. PR마다
+    `CI - Flyway Migration Order` 워크플로가 실행 시점의 최신 base와 비교해 검사한다.
+  - 다른 migration PR이 먼저 머지되면 남은 PR은 version을 "develop 최대 version + 1"로 바꾸고(파일명과 문서·테스트의
+    version 표기 포함) 머지한다. 코드를 바꾸지 않았다면 머지 직전에 이 워크플로만 다시 실행해 통과를 확인한다.
+  - migration PR이 여러 개면 하나씩 머지하고, 개발 서버 배포(`cd-dev`) 성공을 확인한 뒤 다음 PR을 머지한다.
+  - `cd-dev`도 배포 전에 마지막으로 dev 서버에 배포한 develop 커밋과 비교해 같은 검사를 하고, 머지된 migration의
+    수정·삭제도 막는다. 여기서 실패하면 개발 서버는 마지막 배포 상태로 남는다. 순서를 어긴 migration은
+    dev DB에 적용되지 않았으므로 그 version만 "develop 최대 version + 1"로 바꾸는 PR을 머지해 복구한다
+    (한 번 merge된 migration을 고치지 않는다는 규칙의 유일한 예외).
+  - 검사가 잘못 막았다고 판단되면(예: 아직 아무 데도 적용하지 않은 migration을 되돌린 경우) dev DB의
+    `flyway_schema_history`를 확인한 뒤 develop에서 `cd-dev`를 수동 실행(`workflow_dispatch`)한다. 수동 실행은 이 검사를 건너뛴다.
+  - 비교 기준인 "마지막 배포"에는 성공한 run 외에, 배포 단계까지 갔다가 헬스 체크 등에서 실패한 run과 성공한 뒤
+    다시 실행했다가 실패한 run도 포함한다. 이런 run도 dev DB에 migration을 적용했을 수 있기 때문이다.
+  - `hotfix/*`에는 migration을 넣지 않는다. main에 들어간 version은 develop의 같은 번호와 겹치거나, 나중에
+    release가 낮은 번호를 가져올 때 운영 기동을 막는다. schema 변경이 필요하면 develop을 거쳐 release로 내보낸다.
 - `baselineOnMigrate=true`를 상시 설정하지 않는다.
 - 운영/개발용 업무 데이터의 초기 적재, 테스트용 샘플 데이터, 어드민 계정 비밀번호 같은 민감 데이터는 migration에 넣지 않는다.
 - 개발 확인용 샘플 SQL은 Flyway migration과 분리해서 `docs/dev` 등 별도 위치에 둔다.
@@ -42,4 +59,5 @@ HASHI는 DB schema를 Flyway migration으로 관리한다. Hibernate는 schema�
 - 금지된 업무·샘플·민감 데이터가 migration에 섞이지 않았는지 확인한다.
 - 필수 제어 데이터의 최초 생성은 위 허용 조건과 ADR의 안전한 초기값을 따르고, 운영 중 변경된
   값을 재시작·재배포로 덮어쓰지 않는지 확인한다.
+- 새 migration의 version이 base 최신 최대 version보다 큰지 머지 직전에 다시 확인한다.
 - migration 추가 후 빈 schema에서 앱 기동과 `ddl-auto=validate` 통과를 확인한다.

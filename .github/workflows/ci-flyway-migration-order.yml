@@ -1,0 +1,37 @@
+name: CI - Flyway Migration Order
+
+on:
+  pull_request:
+    # base 변경(스택 PR의 부모가 머지되어 develop으로 바뀌는 경우)에도 다시 검사한다.
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+jobs:
+  migration-order:
+    name: Validate Flyway migration order
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v4
+
+      - name: Test migration order checker
+        run: python3 -m unittest discover -s scripts/ci -p 'test_*.py'
+
+      - name: Compare with latest base
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # job 실행 시점의 최신 base와 비교한다. base에 다른 migration이 머지된 뒤에는 이 job만 다시 실행하면 된다.
+          git fetch --no-tags --depth=1 origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}" "${HEAD_SHA}"
+
+          protect_existing=""
+          case "${BASE_REF}" in
+            develop|main) protect_existing="--protect-existing" ;;
+          esac
+
+          python3 scripts/ci/flyway_migration_order.py "origin/${BASE_REF}" "${HEAD_SHA}" ${protect_existing}
