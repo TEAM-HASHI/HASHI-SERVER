@@ -131,4 +131,9 @@ class ReservationPortImpl implements ReservationPort {
                 reservation.getReservationStatus()
         );
     }
+
+    @Override
+    public Optional<Instant> recordPaymentNotice(Long reservationId) {
+        return reservationService.recordPaymentNotice(reservationId);
+    }
 }

@@ -35,7 +35,7 @@ public record AdminReservationResponse(
         BigDecimal amount,
         Long confirmDDay,
         Instant paymentWaitStartedAt,
-        @Schema(description = "최초 입금 대기 전환 후 24시간이 되는 고객 안내 시각. 경과 후에도 입금 확인이 가능합니다.")
+        @Schema(description = "입금 기한. 입금 대기 전환 시각부터 24시간입니다. 알림 연동 후에는 입금 안내 앱 알림이 알림함에 처음 저장된 시각부터 24시간으로 한 번 확정될 수 있습니다. 이때 기한은 전환 시각과 저장 시각 사이의 지연만큼 늦춰지며, 저장이 늦을수록 그만큼 늦춰집니다(상한 없음). 확정 후에는 다시 바뀌지 않으며, 경과 후에도 입금 확인이 가능합니다. 입금 대기를 거치지 않은 예약은 null입니다.", nullable = true)
         Instant paymentDeadline) {
 
     public static AdminReservationResponse from(
