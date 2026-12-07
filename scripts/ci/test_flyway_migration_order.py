@@ -67,6 +67,16 @@ class FindViolationsTest(unittest.TestCase):
         head = tree("V52__a.sql", "V53__b.sql")
         self.assertEqual(find_violations(base, head, False), [])
 
+    def test_renumbering_either_file_of_a_duplicate_base_version_passes(self):
+        # 과거 #309·#312처럼 base에 V52가 둘 있을 때, 어느 쪽을 V53으로 옮겨도 통과해야 한다.
+        base = tree("V52__add_menu_exchange_rate.sql", "V52__verify_restaurant.sql")
+        for kept, moved in (
+            ("V52__add_menu_exchange_rate.sql", "V53__verify_restaurant.sql"),
+            ("V52__verify_restaurant.sql", "V53__add_menu_exchange_rate.sql"),
+        ):
+            with self.subTest(kept=kept):
+                self.assertEqual(find_violations(base, tree(kept, moved), True), [])
+
     def test_renumbering_a_blocked_migration_passes_against_last_deployment(self):
         deployed = tree("V61__late.sql")
         fixed = tree("V61__late.sql", "V62__early.sql")  # 막힌 V57을 V62로 바꾼 develop

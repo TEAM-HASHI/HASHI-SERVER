@@ -60,6 +60,22 @@ def versioned_migrations(
     return result
 
 
+def base_files_by_version(entries: dict[str, str]) -> dict[tuple[int, ...], dict[str, str]]:
+    """base 트리의 버전 → {경로: blob id}. base에 이미 같은 버전이 둘 이상 있어도(과거 V52 중복처럼) 모두 기억해,
+    그중 하나를 새 번호로 옮기는 복구 PR이 남은 파일 때문에 실패하지 않게 한다."""
+    result: dict[tuple[int, ...], dict[str, str]] = {}
+    for path, blob in entries.items():
+        match = VERSIONED.match(path.rsplit("/", 1)[-1])
+        if not match:
+            continue
+        try:
+            version = normalize_version(match.group(1))
+        except ValueError:
+            continue
+        result.setdefault(version, {})[path] = blob
+    return result
+
+
 def find_violations(
     base: dict[str, str],
     head: dict[str, str],
@@ -67,8 +83,8 @@ def find_violations(
     check_deleted: bool = False,
 ) -> list[str]:
     errors: list[str] = []
-    # base 쪽 문제는 이 변경의 책임이 아니므로 버린다. head 쪽 중복·형식 오류만 알린다.
-    base_versions = versioned_migrations(base, [])
+    # base 쪽 중복·형식 문제는 이 변경의 책임이 아니므로 알리지 않는다. head 쪽만 알린다.
+    base_versions = base_files_by_version(base)
     head_versions = versioned_migrations(head, errors)
     if not base_versions:
         return errors
@@ -83,22 +99,24 @@ def find_violations(
                     f"크지 않습니다. 머지 직전에 {suggestion} 이상으로 번호를 바꾸세요."
                 )
             continue
-        base_path, base_blob = base_versions[version]
-        if base_path != path:
+        base_files = base_versions[version]
+        if path not in base_files:
             # 파일명이 다르면 같은 번호를 쓰는 다른 migration이다. 스택 PR에서도 충돌이다.
+            base_paths = ", ".join(sorted(base_files))
             errors.append(
-                f"{path}: base에 같은 버전 V{format_version(version)}({base_path})이 이미 있습니다. "
+                f"{path}: base에 같은 버전 V{format_version(version)}({base_paths})이 이미 있습니다. "
                 f"새 migration이면 {suggestion} 이상으로 번호를 바꾸세요."
             )
-        elif protect_existing and base_blob != blob:
+        elif protect_existing and base_files[path] != blob:
             errors.append(
                 f"{path}: 이미 머지된 migration의 내용이 바뀌었습니다. "
                 f"되돌리고 변경은 {suggestion} 이상의 새 migration으로 추가하세요."
             )
 
     if check_deleted:
-        for version, (base_path, _) in sorted(base_versions.items()):
+        for version, base_files in sorted(base_versions.items()):
             if version not in head_versions:
+                base_path = ", ".join(sorted(base_files))
                 errors.append(
                     f"{base_path}: 이미 머지된 migration V{format_version(version)}이 삭제되었습니다. "
                     f"적용된 DB에서 validate가 실패하므로 되돌리세요."
