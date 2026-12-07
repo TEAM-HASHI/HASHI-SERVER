@@ -190,12 +190,15 @@ public interface RestaurantRepository extends JpaRepository<Restaurant, Long>, J
                     or (
                         :cursorMain = false
                         and m.main = false
-                        and m.id < :cursorId
+                        and (
+                            m.name > :cursorName
+                            or (m.name = :cursorName and m.id < :cursorId)
+                        )
                     )
                 )
             order by
                 case when m.main = true then 0 else 1 end asc,
-                case when m.main = true then m.name else '' end asc,
+                m.name asc,
                 m.id desc
             """)
     List<RestaurantMenu> findMenusByRestaurantId(

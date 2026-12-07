@@ -7,6 +7,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -39,9 +40,11 @@ import org.sopt.hashi.media.MediaPort;
 import org.sopt.hashi.review.code.ReviewErrorCode;
 import org.sopt.hashi.review.domain.Review;
 import org.sopt.hashi.review.domain.ReviewImage;
+import org.sopt.hashi.review.domain.ReviewReportRepository;
 import org.sopt.hashi.review.domain.ReviewRepository;
 import org.sopt.hashi.review.domain.ReviewRepository.RatingCount;
 import org.sopt.hashi.review.dto.RestaurantReviewResponse;
+import org.sopt.hashi.review.dto.RestaurantReviewResponse.ReviewSummaryResponse;
 import org.sopt.hashi.shared.error.BusinessException;
 import org.sopt.hashi.shared.error.CommonErrorCode;
 import org.sopt.hashi.shared.storage.FileStorage;
@@ -54,6 +57,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 class ReviewServiceTest {
 
     private static final Long RESTAURANT_ID = 1L;
+    private static final List<Long> NONE = ReviewRepository.NO_EXCLUDED_USER;
 
     @Mock
     private ReviewRepository reviewRepository;
@@ -70,6 +74,12 @@ class ReviewServiceTest {
     @Mock
     private MediaPort mediaPort;
 
+    @Mock
+    private ReviewReportRepository reviewReportRepository;
+
+    @Mock
+    private ReviewViewerScope viewerScope;
+
     private ReviewService reviewService;
 
     @BeforeEach
@@ -79,7 +89,10 @@ class ReviewServiceTest {
                 restaurantPort,
                 userPort,
                 fileStorage,
-                mediaPort);
+                mediaPort,
+                reviewReportRepository,
+                viewerScope);
+        lenient().when(viewerScope.current()).thenReturn(ReviewViewerScope.Viewer.ANONYMOUS);
     }
 
     @Test
@@ -89,7 +102,7 @@ class ReviewServiceTest {
                 .toList();
 
         given(restaurantPort.existsById(RESTAURANT_ID)).willReturn(true);
-        given(reviewRepository.findLatestPage(RESTAURANT_ID, null, null, PageRequest.of(0, 6)))
+        given(reviewRepository.findLatestPage(RESTAURANT_ID, NONE, null, null, PageRequest.of(0, 6)))
                 .willReturn(reviews);
         given(reviewRepository.averageRatingByRestaurantId(RESTAURANT_ID)).willReturn(3.75);
         given(reviewRepository.countByRestaurantIdAndDeletedFalse(RESTAURANT_ID)).willReturn(6L);
@@ -162,7 +175,7 @@ class ReviewServiceTest {
         ReflectionTestUtils.setField(image, "id", 90L);
         review.replaceImages(List.of(image));
         given(restaurantPort.existsById(RESTAURANT_ID)).willReturn(true);
-        given(reviewRepository.findLatestPage(RESTAURANT_ID, null, null, PageRequest.of(0, 6)))
+        given(reviewRepository.findLatestPage(RESTAURANT_ID, NONE, null, null, PageRequest.of(0, 6)))
                 .willReturn(List.of(review));
         var request = new MediaImageRequest(assetId, MediaImageRole.REVIEW_PREVIEW);
         given(mediaPort.findImages(List.of(request))).willReturn(Map.of(request,
@@ -183,7 +196,7 @@ class ReviewServiceTest {
         given(restaurantPort.existsById(RESTAURANT_ID)).willReturn(true);
         given(reviewRepository.findByIdAndRestaurantIdAndDeletedFalse(10L, RESTAURANT_ID))
                 .willReturn(Optional.of(cursorReview));
-        given(reviewRepository.findRatingHighPage(RESTAURANT_ID, 4, 10L, PageRequest.of(0, 4)))
+        given(reviewRepository.findRatingHighPage(RESTAURANT_ID, NONE, 4, 10L, PageRequest.of(0, 4)))
                 .willReturn(List.of());
         given(reviewRepository.averageRatingByRestaurantId(RESTAURANT_ID)).willReturn(null);
         given(reviewRepository.countByRestaurantIdAndDeletedFalse(RESTAURANT_ID)).willReturn(0L);
@@ -200,7 +213,7 @@ class ReviewServiceTest {
         assertThat(response.averageRating()).isZero();
         assertThat(response.nextCursor()).isNull();
         assertThat(response.hasNext()).isFalse();
-        verify(reviewRepository).findRatingHighPage(RESTAURANT_ID, 4, 10L, PageRequest.of(0, 4));
+        verify(reviewRepository).findRatingHighPage(RESTAURANT_ID, NONE, 4, 10L, PageRequest.of(0, 4));
     }
 
     @Test
@@ -210,7 +223,7 @@ class ReviewServiceTest {
         given(restaurantPort.existsById(RESTAURANT_ID)).willReturn(true);
         given(reviewRepository.findByIdAndRestaurantIdAndDeletedFalse(10L, RESTAURANT_ID))
                 .willReturn(Optional.of(cursorReview));
-        given(reviewRepository.findRatingLowPage(RESTAURANT_ID, 2, 10L, PageRequest.of(0, 4)))
+        given(reviewRepository.findRatingLowPage(RESTAURANT_ID, NONE, 2, 10L, PageRequest.of(0, 4)))
                 .willReturn(List.of());
         given(reviewRepository.averageRatingByRestaurantId(RESTAURANT_ID)).willReturn(null);
         given(reviewRepository.countByRestaurantIdAndDeletedFalse(RESTAURANT_ID)).willReturn(0L);
@@ -227,7 +240,7 @@ class ReviewServiceTest {
         assertThat(response.averageRating()).isZero();
         assertThat(response.nextCursor()).isNull();
         assertThat(response.hasNext()).isFalse();
-        verify(reviewRepository).findRatingLowPage(RESTAURANT_ID, 2, 10L, PageRequest.of(0, 4));
+        verify(reviewRepository).findRatingLowPage(RESTAURANT_ID, NONE, 2, 10L, PageRequest.of(0, 4));
     }
 
     @Test
@@ -277,7 +290,7 @@ class ReviewServiceTest {
                 : new MediaImage(secondAssetId, MediaImageRole.PROFILE_AVATAR, status, null, List.of());
         LocalDateTime createdAt = LocalDateTime.of(2026, 7, 1, 12, 0);
         given(restaurantPort.existsById(RESTAURANT_ID)).willReturn(true);
-        given(reviewRepository.findLatestPage(RESTAURANT_ID, null, null, PageRequest.of(0, 5)))
+        given(reviewRepository.findLatestPage(RESTAURANT_ID, NONE, null, null, PageRequest.of(0, 5)))
                 .willReturn(List.of(
                         createReview(1L, 1L, 5, createdAt),
                         createReview(2L, 1L, 4, createdAt),
@@ -308,6 +321,64 @@ class ReviewServiceTest {
         verify(mediaPort).findImages(argThat(requests -> requests.size() == 2
                 && requests.containsAll(List.of(firstRequest, secondRequest))));
         verifyNoMoreInteractions(mediaPort);
+    }
+
+    @Test
+    void 로그인_회원에게는_본인_리뷰와_신고한_리뷰를_표시한다() {
+        LocalDateTime createdAt = LocalDateTime.of(2026, 7, 1, 12, 0);
+        given(restaurantPort.existsById(RESTAURANT_ID)).willReturn(true);
+        given(reviewRepository.findLatestPage(RESTAURANT_ID, NONE, null, null, PageRequest.of(0, 6)))
+                .willReturn(List.of(
+                        createReview(1L, 7L, 5, createdAt),
+                        createReview(2L, 8L, 4, createdAt),
+                        createReview(3L, 9L, 3, createdAt)));
+        given(userPort.findProfiles(anyCollection())).willReturn(List.of());
+        given(fileStorage.resolveFileUrl(anyString())).willAnswer(invocation -> invocation.getArgument(0));
+        given(viewerScope.current()).willReturn(new ReviewViewerScope.Viewer(7L, java.util.Set.of()));
+        given(reviewReportRepository.findReportedReviewIds(7L, List.of(1L, 2L, 3L))).willReturn(List.of(2L));
+
+        var response = reviewService.getRestaurantReviews(RESTAURANT_ID, null, null, null);
+
+        assertThat(response.content()).extracting(ReviewSummaryResponse::mine)
+                .containsExactly(true, false, false);
+        assertThat(response.content()).extracting(ReviewSummaryResponse::reported)
+                .containsExactly(false, true, false);
+        verify(reviewReportRepository).findReportedReviewIds(7L, List.of(1L, 2L, 3L));
+    }
+
+    @Test
+    void 비회원에게는_조회자_기준_값을_계산하지_않는다() {
+        given(restaurantPort.existsById(RESTAURANT_ID)).willReturn(true);
+        given(reviewRepository.findLatestPage(RESTAURANT_ID, NONE, null, null, PageRequest.of(0, 6)))
+                .willReturn(List.of(createReview(1L, 7L, 5, LocalDateTime.of(2026, 7, 1, 12, 0))));
+        given(userPort.findProfiles(anyCollection())).willReturn(List.of());
+        given(fileStorage.resolveFileUrl(anyString())).willAnswer(invocation -> invocation.getArgument(0));
+        var response = reviewService.getRestaurantReviews(RESTAURANT_ID, null, null, null);
+
+        assertThat(response.content().getFirst().mine()).isFalse();
+        assertThat(response.content().getFirst().reported()).isFalse();
+        verifyNoInteractions(reviewReportRepository);
+    }
+
+    @Test
+    void 차단_관계의_작성자는_페이지_조회_전에_제외한다() {
+        given(restaurantPort.existsById(RESTAURANT_ID)).willReturn(true);
+        given(viewerScope.current()).willReturn(new ReviewViewerScope.Viewer(7L, java.util.Set.of(8L, 9L)));
+        given(reviewRepository.findLatestPage(
+                argThat(id -> id.equals(RESTAURANT_ID)),
+                argThat(ids -> ids.size() == 2 && ids.containsAll(List.of(8L, 9L))),
+                org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.isNull(),
+                org.mockito.ArgumentMatchers.eq(PageRequest.of(0, 6))))
+                .willReturn(List.of(createReview(1L, 10L, 5, LocalDateTime.of(2026, 7, 1, 12, 0))));
+        given(userPort.findProfiles(anyCollection())).willReturn(List.of());
+        given(fileStorage.resolveFileUrl(anyString())).willAnswer(invocation -> invocation.getArgument(0));
+
+        var response = reviewService.getRestaurantReviews(RESTAURANT_ID, null, null, null);
+
+        assertThat(response.content()).extracting(ReviewSummaryResponse::reviewId).containsExactly(1L);
+        // 평점·리뷰 수 집계는 차단과 무관하게 전체 기준을 유지한다
+        verify(reviewRepository).countByRestaurantIdAndDeletedFalse(RESTAURANT_ID);
+        verify(reviewRepository).averageRatingByRestaurantId(RESTAURANT_ID);
     }
 
     private Review createReview(Long id, Long reviewerId, int rating, LocalDateTime createdAt) {

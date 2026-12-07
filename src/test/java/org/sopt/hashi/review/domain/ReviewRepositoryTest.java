@@ -41,6 +41,7 @@ class ReviewRepositoryTest {
 
         List<Review> result = reviewRepository.findLatestPage(
                 RESTAURANT_ID,
+                ReviewRepository.NO_EXCLUDED_USER,
                 null,
                 null,
                 PageRequest.of(0, 3)
@@ -59,6 +60,7 @@ class ReviewRepositoryTest {
 
         List<Review> result = reviewRepository.findLatestPage(
                 RESTAURANT_ID,
+                ReviewRepository.NO_EXCLUDED_USER,
                 cursor.getCreatedAt(),
                 cursor.getId(),
                 PageRequest.of(0, 3)
@@ -78,6 +80,7 @@ class ReviewRepositoryTest {
 
         List<Review> result = reviewRepository.findRatingHighPage(
                 RESTAURANT_ID,
+                ReviewRepository.NO_EXCLUDED_USER,
                 cursor.getRating(),
                 cursor.getId(),
                 PageRequest.of(0, 3)
@@ -97,6 +100,7 @@ class ReviewRepositoryTest {
 
         List<Review> result = reviewRepository.findRatingLowPage(
                 RESTAURANT_ID,
+                ReviewRepository.NO_EXCLUDED_USER,
                 cursor.getRating(),
                 cursor.getId(),
                 PageRequest.of(0, 3)
