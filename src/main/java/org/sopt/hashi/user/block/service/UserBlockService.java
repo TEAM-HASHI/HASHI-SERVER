@@ -1,5 +1,7 @@
 package org.sopt.hashi.user.block.service;
 
+import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.HashSet;
 import java.util.Set;
 import org.sopt.hashi.user.block.domain.UserBlock;
@@ -37,7 +39,9 @@ public class UserBlockService {
             return false;
         }
         UserBlock relation = UserBlock.of(blockerUserId, blockedUserId);
-        userBlockRepository.insertIfAbsent(relation.getBlockerUserId(), relation.getBlockedUserId());
+        // JPA Auditing(BaseTimeEntity)과 같은 시계를 쓴다. DATETIME(6) 정밀도에 맞춰 자른다
+        userBlockRepository.insertIfAbsent(relation.getBlockerUserId(), relation.getBlockedUserId(),
+                LocalDateTime.now().truncatedTo(ChronoUnit.MICROS));
         return true;
     }
 
