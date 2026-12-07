@@ -624,10 +624,12 @@ public class ReservationService {
         if (existing.isPresent()) {
             // 같은 내용의 재전송만 이미 만든 예약을 돌려준다. 그 예약도 실패했다면 그 예약에서 다시 요청해야 한다
             Reservation child = existing.get();
-            if (child.getReservationStatus() == ReservationStatus.FAILED || !child.sameRequestAs(draft)) {
-                throw new BusinessException(ReservationErrorCode.REBOOKING_CONFLICT);
+            if (child.getReservationStatus() != ReservationStatus.FAILED && child.sameRequestAs(draft)) {
+                return toResponse(child);
             }
-            return toResponse(child);
+            // 고객이 취소한 이전 재요청의 늦은 재전송이면 취소된 그 예약을 돌려준다(새 예약·차감 없음)
+            return findReleasedResend(id, draft).map(this::toResponse)
+                    .orElseThrow(() -> new BusinessException(ReservationErrorCode.REBOOKING_CONFLICT));
         }
         Optional<ReservationRebookEntry> entry = rebookEntryRepository.findById(id);
         boolean proven = entry.map(e -> e.usableBy(request.rebookToken())).orElse(false);
@@ -637,7 +639,7 @@ public class ReservationService {
                     .findByOriginalReservationIdAndRebookReleasedAtIsNotNullOrderByIdDesc(id);
             if (!released.isEmpty()) {
                 // 고객이 취소한 재요청 뒤인데 새 작성의 증명이 없다 — 취소 전 요청의 늦은 재전송이면 그 예약을 그대로 돌려준다
-                Optional<Reservation> resent = released.stream().filter(child -> child.sameRequestAs(draft)).findFirst();
+                Optional<Reservation> resent = findReleasedResend(id, draft);
                 if (resent.isPresent()) {
                     return toResponse(resent.get());
                 }
@@ -658,6 +660,12 @@ public class ReservationService {
         entry.ifPresent(e -> e.consume(saved.getId()));   // 이 작성의 증명은 소진 — 이 요청 뒤에는 재전송으로만 쓰인다
         log.info("예약 재요청 접수. originalReservationId={}, reservationId={}", id, saved.getId());
         return completeCreation(userId, saved);
+    }
+
+    /** 고객이 취소해 자리를 내준 재요청 중 이번 요청과 같은 내용(가장 최근 것)을 찾는다. */
+    private Optional<Reservation> findReleasedResend(Long id, Reservation.RebookDraft draft) {
+        return reservationRepository.findByOriginalReservationIdAndRebookReleasedAtIsNotNullOrderByIdDesc(id).stream()
+                .filter(child -> child.sameRequestAs(draft)).findFirst();
     }
 
     /** 방문 일시는 분 단위로 비교한다 — 초·소수 초만 바꿔 거절된 시간을 다시 요청하지 못하게 한다. */

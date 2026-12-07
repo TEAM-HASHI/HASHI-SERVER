@@ -482,6 +482,16 @@ class ReservationAlternativesMySqlTest {
         assertThat(countRebooks(six)).isEqualTo(1);
         assertThat(points.getBalance(user)).isEqualTo(1000);
         assertThat(fresh).isNotEqualTo(token);
+
+        // 8시를 새로 만든 뒤에도 7시 요청의 늦은 재전송은 취소된 7시를 돌려준다. 8시와 다른 새 내용은 기존대로 충돌이다
+        long eight = service.rebook(six, proven(full(EIGHT, 0, "예약자", null), fresh)).reservationId();
+        assertThat(service.rebook(six, sevenRequest).reservationId()).isEqualTo(seven);
+        assertThat(service.rebook(six, full(SEVEN, 1000, "예약자", null)).reservationId()).isEqualTo(seven);
+        assertThat(service.rebook(six, proven(full(EIGHT, 0, "예약자", null), fresh)).reservationId()).isEqualTo(eight);
+        assertThatThrownBy(() -> service.rebook(six, full(EIGHT.plusHours(1), 0, "예약자", null)))
+                .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.REBOOKING_CONFLICT);
+        assertThat(countRebooks(six)).isEqualTo(2);
+        assertThat(points.getBalance(user)).isEqualTo(1000);
     }
 
     @Test

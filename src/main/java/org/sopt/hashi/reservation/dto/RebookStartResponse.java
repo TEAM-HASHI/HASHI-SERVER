@@ -9,7 +9,7 @@ import java.util.List;
  * 재요청 작성 시작 응답 — 예약하기 화면을 채울 실패 예약 정보(예약자명·인원·날짜·요청사항, 시간은 앱이 미선택으로 시작)와
  * 선택할 수 없는 일시를 준다.
  *
- * @param rejectedTimes 같은 재요청 흐름에서 거절된 방문 일시(정확한 날짜·시간 조합). 다른 날짜의 같은 시간은 포함하지 않는다
+ * @param rejectedTimes 같은 재요청 흐름에서 거절된 방문 일시(정확한 날짜·시간 조합, 분 단위로 비교해 같은 분의 다른 초도 거절). 다른 날짜의 같은 시간은 포함하지 않는다
  */
 public record RebookStartResponse(
         ReservationDetailResponse reservation,
