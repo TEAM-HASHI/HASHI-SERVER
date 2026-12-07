@@ -3,12 +3,14 @@ package org.sopt.hashi.user.block;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
@@ -41,7 +43,7 @@ class UserBlockServiceTest {
 
         assertThat(service.block(1L, 2L)).isTrue();
 
-        verify(userBlockRepository).insertIfAbsent(1L, 2L);
+        verify(userBlockRepository).insertIfAbsent(eq(1L), eq(2L), any(LocalDateTime.class));
         verify(userBlockRepository, never()).saveAndFlush(any());
     }
 
@@ -54,7 +56,7 @@ class UserBlockServiceTest {
         org.mockito.InOrder order = org.mockito.Mockito.inOrder(userBlockRepository, userRepository);
         order.verify(userBlockRepository).lockUsersInOrder(4L, 9L);
         order.verify(userRepository).findByIdForUpdate(9L);
-        order.verify(userBlockRepository).insertIfAbsent(9L, 4L);
+        order.verify(userBlockRepository).insertIfAbsent(eq(9L), eq(4L), any(LocalDateTime.class));
     }
 
     @Test
@@ -64,7 +66,7 @@ class UserBlockServiceTest {
         assertThat(service.block(1L, 2L)).isFalse();
 
         verify(userBlockRepository).lockUsersInOrder(1L, 2L);
-        verify(userBlockRepository, never()).insertIfAbsent(any(), any());
+        verify(userBlockRepository, never()).insertIfAbsent(any(), any(), any());
     }
 
     @Test

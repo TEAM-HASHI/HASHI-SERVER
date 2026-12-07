@@ -11,6 +11,7 @@ import org.sopt.hashi.shared.error.CommonErrorCode;
 import org.sopt.hashi.shared.error.CommonSuccessCode;
 import org.sopt.hashi.shared.response.SuccessResponse;
 import org.sopt.hashi.shared.swagger.ApiException;
+import org.sopt.hashi.shared.swagger.ApiSuccess;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.annotation.Validated;
@@ -41,6 +42,7 @@ public class ReviewController {
             averageRating·reviewCount·ratingDistribution은 차단과 무관한 전체 기준이므로 목록 끝은 hasNext로 판단하세요.
             응답이 조회자마다 달라 Cache-Control: no-store로 내려줍니다.
             """)
+    @ApiSuccess(value = CommonSuccessCode.class, codes = {"OK"})
     @ApiException(value = CommonErrorCode.class, codes = {"INVALID_INPUT"})
     @ApiException(value = ReviewErrorCode.class, codes = {"UNSUPPORTED_SORT", "RESTAURANT_NOT_FOUND"})
     @GetMapping
