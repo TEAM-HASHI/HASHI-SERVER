@@ -17,8 +17,9 @@ public record RebookStartResponse(
         @Schema(description = "서버가 기록한 작성 시작 시각")
         Instant startedAt,
         @Schema(description = "작성 증명. 이 작성 화면의 재요청 제출(`rebook`)에 함께 보내면 유효기간이 지나도 제출할 수 있다. "
-                + "이미 접수된 재요청이 있으면 null", example = "3f2b8c1e-6a7d-4e0f-9b1a-2c3d4e5f6a7b")
+                + "취소되지 않은 재요청이 있으면 null", example = "3f2b8c1e-6a7d-4e0f-9b1a-2c3d4e5f6a7b")
         String rebookToken,
         @Schema(description = "대안 안내 만료 시각(실패 처리 + 24시간)") Instant expiresAt,
-        @Schema(description = "이미 접수된 재요청 ID. 있으면 새로 작성하지 않고 해당 예약으로 이동한다")
+        @Schema(description = "취소되지 않은 재요청 ID. 있으면 새로 작성하지 않고 해당 예약으로 이동한다. "
+                + "사용자가 재요청 예약을 취소했으면 null이고 유효기간 안에서 새로 작성할 수 있다")
         Long rebookedReservationId) {}

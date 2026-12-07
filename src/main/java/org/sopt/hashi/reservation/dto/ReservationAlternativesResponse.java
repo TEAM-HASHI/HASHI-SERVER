@@ -33,7 +33,7 @@ public record ReservationAlternativesResponse(
     public record Alternatives(
             @Deprecated @Schema(deprecated = true, description = "사용 중단. 항상 빈 목록") List<LocalDateTime> times,
             List<ReservationAlternativesInfo.Restaurant> restaurants,
-            Long rebookedReservationId) {
+            @Schema(description = "취소되지 않은 재요청 ID. 사용자가 재요청 예약을 취소하면 null") Long rebookedReservationId) {
 
         public static Alternatives from(ReservationAlternativesInfo info) {
             return new Alternatives(List.of(), info.restaurants(), info.rebookedReservationId());
