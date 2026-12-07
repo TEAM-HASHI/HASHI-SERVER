@@ -134,6 +134,8 @@ class RestaurantMenuSortMySqlTest {
         do {
             RestaurantMenuListResponse page = service.getRestaurantMenus(restaurantId, excludeMenuId, cursor, size);
             page.content().forEach(menu -> ids.add(menu.menuId()));
+            // 커서가 제자리에 머물면 무한 반복 대신 즉시 실패시킨다
+            assertThat(ids).doesNotHaveDuplicates();
             assertThat(page.hasNext()).isEqualTo(page.nextCursor() != null);
             cursor = page.nextCursor();
         } while (cursor != null);
