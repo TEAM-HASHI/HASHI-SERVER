@@ -46,6 +46,7 @@ import org.sopt.hashi.review.dto.CreateReviewRequest;
 import org.sopt.hashi.review.service.ReviewWriteService;
 import org.sopt.hashi.shared.error.BusinessException;
 import org.sopt.hashi.shared.storage.FileStorage;
+import org.sopt.hashi.user.block.service.UserBlockService;
 import org.sopt.hashi.user.domain.User;
 import org.sopt.hashi.user.domain.UserRepository;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -72,7 +73,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Import({ReviewWriteService.class, PointService.class, PointPortImpl.class,
-        JpaAuditingConfig.class, ReviewRewardConcurrencyTest.PortAdapters.class})
+        JpaAuditingConfig.class, UserBlockService.class, ReviewRewardConcurrencyTest.PortAdapters.class})
 @TestPropertySource(properties = {"spring.flyway.enabled=true", "spring.jpa.hibernate.ddl-auto=validate"})
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)

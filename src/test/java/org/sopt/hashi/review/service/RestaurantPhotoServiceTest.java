@@ -9,6 +9,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -29,16 +30,22 @@ class RestaurantPhotoServiceTest {
     private final ReviewPhotoRepository reviews = mock(ReviewPhotoRepository.class);
     private final MediaPort media = mock(MediaPort.class);
     private final FileStorage storage = mock(FileStorage.class);
-    private final RestaurantPhotoService service = new RestaurantPhotoService(restaurants, reviews, media, storage);
+    private final ReviewViewerScope viewerScope = mock(ReviewViewerScope.class);
+    private final RestaurantPhotoService service = new RestaurantPhotoService(restaurants, reviews, media, storage,
+            viewerScope);
+
+    {
+        when(viewerScope.current()).thenReturn(ReviewViewerScope.Viewer.ANONYMOUS);
+    }
 
     @Test
     void 리뷰_asset은_DETAIL로_bulk조회하고_누락된_슬롯도_원본없이_유지한다() {
         UUID readyId = UUID.randomUUID();
         UUID missingId = UUID.randomUUID();
         when(restaurants.existsActiveById(1L)).thenReturn(true);
-        when(reviews.count(1L, false, List.of())).thenReturn(2L);
-        when(reviews.count(1L, true, List.of())).thenReturn(2L);
-        when(reviews.find(1L, false, List.of(), null, 21)).thenReturn(List.of(
+        when(reviews.count(1L, Set.of(), false, List.of())).thenReturn(2L);
+        when(reviews.count(1L, Set.of(), true, List.of())).thenReturn(2L);
+        when(reviews.find(1L, Set.of(), false, List.of(), null, 21)).thenReturn(List.of(
                 new ReviewPhotoRepository.Photo(10L, null, readyId,
                         new ReviewPhotoRepository.Position(null, 5L, 0, 10L)),
                 new ReviewPhotoRepository.Photo(11L, "private-key", missingId,

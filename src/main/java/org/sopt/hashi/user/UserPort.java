@@ -3,6 +3,7 @@ package org.sopt.hashi.user;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import org.springframework.data.domain.Page;
 
 /**
@@ -26,6 +27,18 @@ public interface UserPort {
      * 탈퇴 회원은 익명 닉네임·프로필 이미지 없음으로 포함한다 — 탈퇴 회원의 리뷰도 작성자와 함께 보여주기 위해서다(REVIEW_POLICY).
      */
     List<UserProfileInfo> findProfiles(Collection<Long> userIds);
+
+    /**
+     * 활성 회원이 다른 회원을 차단한다. 호출자의 트랜잭션 안에서만 쓰며 두 회원의 users 행을 ID 오름차순으로 잠근다.
+     * 이미 차단한 관계면 새로 만들지 않고 true(멱등). 차단한 회원이 탈퇴했으면 false. 본인 차단은 호출자가 먼저 막는다.
+     */
+    boolean blockUser(Long blockerUserId, Long blockedUserId);
+
+    /**
+     * 조회자가 차단했거나 조회자를 차단한 회원 ID. 차단은 양방향 노출 제한이므로 두 방향을 합쳐 돌려준다.
+     * 비회원(null)이면 빈 집합.
+     */
+    Set<Long> findBlockRelatedUserIds(Long viewerUserId);
 
     /** [어드민] 활성 회원 목록 — offset 페이지네이션. nicknameKeyword가 있으면 닉네임 부분 일치로 검색한다. */
     Page<AdminUserInfo> findPageByAdmin(AdminUserSortType sortType, String nicknameKeyword, int page, int size);

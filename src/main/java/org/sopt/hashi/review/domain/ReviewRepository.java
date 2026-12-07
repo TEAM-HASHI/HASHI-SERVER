@@ -13,6 +13,13 @@ import org.springframework.data.repository.query.Param;
 
 public interface ReviewRepository extends JpaRepository<Review, Long> {
 
+    /** 회원 ID는 1부터 시작하므로 제외 대상이 없을 때 IN 목록을 채우는 값으로 쓴다. */
+    List<Long> NO_EXCLUDED_USER = List.of(0L);
+
+    static Collection<Long> excludedUsersOrNone(Collection<Long> userIds) {
+        return userIds == null || userIds.isEmpty() ? NO_EXCLUDED_USER : userIds;
+    }
+
     boolean existsByReservationId(Long reservationId);
 
     Optional<Review> findByReservationId(Long reservationId);
@@ -22,6 +29,19 @@ public interface ReviewRepository extends JpaRepository<Review, Long> {
     Optional<Review> findByIdAndUserIdAndDeletedFalse(Long reviewId, Long userId);
 
     Optional<Review> findByIdAndDeletedFalse(Long reviewId);
+
+    @Query("""
+            select r.id
+            from Review r
+            where r.restaurantId = :restaurantId
+              and r.userId = :userId
+              and r.deleted = false
+            order by r.id desc
+            """)
+    List<Long> findActiveIdsByRestaurantIdAndUserId(
+            @Param("restaurantId") Long restaurantId,
+            @Param("userId") Long userId
+    );
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("""
@@ -64,11 +84,16 @@ public interface ReviewRepository extends JpaRepository<Review, Long> {
             """)
     List<RatingCount> countByRating(@Param("restaurantId") Long restaurantId);
 
+    /**
+     * 공개 리뷰 목록 페이지. excludedUserIds는 조회자와 차단 관계인 작성자이며 페이지 조회 전에 제외한다.
+     * 빈 IN 목록을 피하려고 제외 대상이 없으면 존재하지 않는 ID(0) 하나를 넘긴다({@link #NO_EXCLUDED_USER}).
+     */
     @Query("""
             select r
             from Review r
             where r.restaurantId = :restaurantId
               and r.deleted = false
+              and r.userId not in :excludedUserIds
               and (:cursorCreatedAt is null
                    or r.createdAt < :cursorCreatedAt
                    or (r.createdAt = :cursorCreatedAt and r.id < :cursorId))
@@ -76,6 +101,7 @@ public interface ReviewRepository extends JpaRepository<Review, Long> {
             """)
     List<Review> findLatestPage(
             @Param("restaurantId") Long restaurantId,
+            @Param("excludedUserIds") Collection<Long> excludedUserIds,
             @Param("cursorCreatedAt") LocalDateTime cursorCreatedAt,
             @Param("cursorId") Long cursorId,
             Pageable pageable
@@ -86,6 +112,7 @@ public interface ReviewRepository extends JpaRepository<Review, Long> {
             from Review r
             where r.restaurantId = :restaurantId
               and r.deleted = false
+              and r.userId not in :excludedUserIds
               and (:cursorRating is null
                    or r.rating.value < :cursorRating
                    or (r.rating.value = :cursorRating and r.id < :cursorId))
@@ -93,6 +120,7 @@ public interface ReviewRepository extends JpaRepository<Review, Long> {
             """)
     List<Review> findRatingHighPage(
             @Param("restaurantId") Long restaurantId,
+            @Param("excludedUserIds") Collection<Long> excludedUserIds,
             @Param("cursorRating") Integer cursorRating,
             @Param("cursorId") Long cursorId,
             Pageable pageable
@@ -103,6 +131,7 @@ public interface ReviewRepository extends JpaRepository<Review, Long> {
             from Review r
             where r.restaurantId = :restaurantId
               and r.deleted = false
+              and r.userId not in :excludedUserIds
               and (:cursorRating is null
                    or r.rating.value > :cursorRating
                    or (r.rating.value = :cursorRating and r.id < :cursorId))
@@ -110,6 +139,7 @@ public interface ReviewRepository extends JpaRepository<Review, Long> {
             """)
     List<Review> findRatingLowPage(
             @Param("restaurantId") Long restaurantId,
+            @Param("excludedUserIds") Collection<Long> excludedUserIds,
             @Param("cursorRating") Integer cursorRating,
             @Param("cursorId") Long cursorId,
             Pageable pageable
