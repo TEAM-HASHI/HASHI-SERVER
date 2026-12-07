@@ -17,6 +17,7 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.sopt.hashi.auth.AuthAccountPort;
 import org.sopt.hashi.auth.internal.jwt.AuthRoles;
 import org.sopt.hashi.auth.internal.jwt.MemberPrincipal;
 import org.sopt.hashi.restaurant.domain.PriceCurrency;
@@ -32,6 +33,7 @@ import org.sopt.hashi.review.dto.RestaurantReviewResponse;
 import org.sopt.hashi.user.block.service.UserBlockService;
 import org.sopt.hashi.user.domain.User;
 import org.sopt.hashi.user.domain.UserRepository;
+import org.sopt.hashi.user.service.UserWithdrawalService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
@@ -42,6 +44,7 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.MySQLContainer;
 import org.testcontainers.junit.jupiter.Container;
@@ -69,6 +72,9 @@ class ReviewAuthorBlockMySqlTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired UserBlockService userBlocks;
     @Autowired TransactionTemplate transactions;
+    @Autowired UserWithdrawalService withdrawals;
+    // 탈퇴 시 인증 계정·토큰 정리(Redis)는 이 테스트 범위가 아니다
+    @MockitoBean AuthAccountPort authAccounts;
 
     private static long sequence = 0;
     private long restaurantId;
@@ -202,6 +208,26 @@ class ReviewAuthorBlockMySqlTest {
         assertThat(readAll(null)).hasSize(19);
         authenticate(viewer);
         assertThat(reviewService.getRestaurantReviews(restaurantId, null, null, 5).reviewCount()).isEqualTo(19);
+    }
+
+    @Test
+    void 차단한_회원이_탈퇴해도_차단은_유지되어_상대에게_탈퇴_회원의_리뷰가_보이지_않는다() {
+        long blocker = member();
+        long blocked = member();
+        long blockerReview = review(blocker, List.of());
+        long blockedReview = review(blocked, List.of());
+        authenticate(blocker);
+        blocks.blockAuthor(blockedReview);
+
+        // 실제 탈퇴 경로를 탄다. 탈퇴 회원 리뷰는 익명으로 남으므로 차단 행을 지우면 상대에게 다시 보인다(해제 불가 정책 위반)
+        withdrawals.withdraw();
+
+        assertThat(jdbc.queryForObject("select count(*) from user_block where blocker_user_id = ? and blocked_user_id = ?",
+                Integer.class, blocker, blocked)).isEqualTo(1);
+        authenticate(blocked);
+        assertThat(readAll(null)).doesNotContain(blockerReview).contains(blockedReview);
+        SecurityContextHolder.clearContext();
+        assertThat(readAll(null)).contains(blockerReview, blockedReview);
     }
 
     @Test
