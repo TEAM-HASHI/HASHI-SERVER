@@ -11,6 +11,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -19,6 +20,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.sopt.hashi.media.ImageReference;
@@ -101,6 +103,31 @@ class ReviewPhotoDetailServiceTest {
         assertThat(response.photos().get(1).image()).isEqualTo(ready);
         // 사진 수와 무관하게 media 조회는 한 번이다
         verify(mediaPort, times(1)).findImages(anyCollection());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void asset_사진이_여러_장이어도_프로필과_함께_media를_한_번에_조회한다() {
+        UUID profileAsset = UUID.randomUUID();
+        List<UUID> photoAssets = List.of(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID());
+        givenReview(review(List.of(
+                ReviewImage.createAsset(photoAssets.get(0), 0),
+                ReviewImage.createAsset(photoAssets.get(1), 1),
+                ReviewImage.createAsset(photoAssets.get(2), 2)), List.of(501L, 502L, 503L)));
+        given(userPort.findProfiles(List.of(AUTHOR_ID)))
+                .willReturn(List.of(new UserProfileInfo(AUTHOR_ID, "하루", ImageReference.asset(profileAsset))));
+        given(mediaPort.findImages(anyCollection())).willReturn(Map.of());
+
+        var response = service.getReviewPhotos(RESTAURANT_ID, REVIEW_ID, null);
+
+        assertThat(response.photos()).hasSize(3);
+        ArgumentCaptor<Collection<MediaImageRequest>> requests = ArgumentCaptor.forClass(Collection.class);
+        verify(mediaPort, times(1)).findImages(requests.capture());
+        assertThat(requests.getValue()).containsExactlyInAnyOrder(
+                new MediaImageRequest(profileAsset, MediaImageRole.PROFILE_AVATAR),
+                new MediaImageRequest(photoAssets.get(0), MediaImageRole.REVIEW_DETAIL),
+                new MediaImageRequest(photoAssets.get(1), MediaImageRole.REVIEW_DETAIL),
+                new MediaImageRequest(photoAssets.get(2), MediaImageRole.REVIEW_DETAIL));
     }
 
     @Test
