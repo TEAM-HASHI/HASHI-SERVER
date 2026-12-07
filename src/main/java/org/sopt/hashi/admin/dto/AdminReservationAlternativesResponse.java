@@ -6,7 +6,10 @@ import java.time.LocalDateTime;
 import java.util.List;
 import org.sopt.hashi.reservation.ReservationAlternativesInfo;
 
-/** @param times 사용 중단. 이전 어드민 화면 호환을 위해 항상 빈 목록 */
+/**
+ * @param times 사용 중단. 이전 어드민 화면 호환을 위해 항상 빈 목록
+ * @param rebookedReservationId 재요청 자리를 차지한 예약 ID. 고객이 직접 취소해 자리가 풀렸으면 null
+ */
 public record AdminReservationAlternativesResponse(
         @Deprecated @Schema(deprecated = true, description = "사용 중단. 항상 빈 목록") List<LocalDateTime> times,
         List<Restaurant> restaurants, Long rebookedReservationId) {

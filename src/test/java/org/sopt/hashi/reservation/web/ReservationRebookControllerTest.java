@@ -28,7 +28,7 @@ import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
-/** 재요청 API의 요청 계약(이전 버전 본문 호환·검증)과 오류 응답(410/013, 409/012, 400/014)을 확인한다. */
+/** 재요청 API의 요청 계약(이전 버전 본문 호환·검증)과 오류 응답(410/013, 409/012, 409/015, 400/014)을 확인한다. */
 @WebMvcTest(
         controllers = ReservationController.class,
         excludeFilters = @Filter(
@@ -94,6 +94,17 @@ class ReservationRebookControllerTest {
                         .content("{\"reservedAt\":\"2090-04-02T19:00:00\",\"usedPoint\":0}"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("RESERVATION-012"));
+    }
+
+    @Test
+    void 취소_뒤_새_작성_없이_다른_내용을_보내면_409와_RESERVATION_015를_준다() throws Exception {
+        given(reservationService.rebook(eq(3L), any()))
+                .willThrow(new BusinessException(ReservationErrorCode.REBOOK_RESTART_REQUIRED));
+        mockMvc.perform(post("/api/v1/reservations/{id}/rebook", 3L)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reservedAt\":\"2090-04-02T20:00:00\",\"usedPoint\":0}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("RESERVATION-015"));
     }
 
     @Test

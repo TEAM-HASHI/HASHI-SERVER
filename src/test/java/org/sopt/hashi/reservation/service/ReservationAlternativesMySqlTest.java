@@ -594,6 +594,44 @@ class ReservationAlternativesMySqlTest {
     }
 
     @Test
+    void 일곱시를_취소하고_요청한_여덟시를_식당이_거절하면_여덟시_실패에서_이어가고_취소한_일곱시는_고를_수_있다() {
+        long user = 1109L;
+        given(currentUser.currentUserId()).willReturn(user);
+        long six = failedAtSix(user, 0);
+        long seven = service.rebook(six, full(SEVEN, 0, "예약자", null)).reservationId();
+        service.cancel(seven);
+        String token = service.startRebook(six).rebookToken();
+        long eight = service.rebook(six, proven(full(EIGHT, 0, "예약자", null), token)).reservationId();
+        service.changeStatusByAdmin(eight, ReservationStatus.FAILED);
+
+        assertThat(service.startRebook(six).rebookedReservationId()).isEqualTo(eight);
+        assertThat(service.getMyAlternatives(eight).rejectedTimes()).containsExactly(SIX, EIGHT);
+        for (LocalDateTime rejected : List.of(SIX, EIGHT)) {
+            assertThatThrownBy(() -> service.rebook(eight, full(rejected, 0, "예약자", null)))
+                    .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.REJECTED_TIME);
+        }
+        long sevenAgain = service.rebook(eight, full(SEVEN, 0, "예약자", null)).reservationId();
+        assertThat(sevenAgain).isNotEqualTo(seven);
+        assertThat(reservations.findById(sevenAgain).orElseThrow().getOriginalReservationId()).isEqualTo(eight);
+    }
+
+    @Test
+    void 입금_대기_중인_재요청을_고객이_취소해도_재요청_자리를_비운다() {
+        long user = 1110L;
+        given(currentUser.currentUserId()).willReturn(user);
+        long six = failedAtSix(user, 0);
+        long seven = service.rebook(six, full(SEVEN, 0, "예약자", null)).reservationId();
+        service.changeStatusByAdmin(seven, ReservationStatus.AWAITING_PAYMENT);
+        service.cancel(seven);
+
+        assertThat(reservations.findById(seven).orElseThrow().getRebookReleasedAt()).isNotNull();
+        var restarted = service.startRebook(six);
+        assertThat(restarted.rebookedReservationId()).isNull();
+        long eight = service.rebook(six, proven(full(EIGHT, 0, "예약자", null), restarted.rebookToken())).reservationId();
+        assertThat(reservations.findActiveRebook(six).orElseThrow().getId()).isEqualTo(eight);
+    }
+
+    @Test
     void 관리자_취소나_확정_뒤_취소된_재요청은_재요청_자리를_비우지_않는다() {
         long user = 1107L;
         given(currentUser.currentUserId()).willReturn(user);

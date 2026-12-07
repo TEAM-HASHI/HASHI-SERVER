@@ -351,6 +351,9 @@ public class Reservation extends BaseTimeEntity {
      * <p>입금 대기로 바꾸면 전환 시각부터 24시간을 임시 입금 기한으로 둔다. 입금 안내 앱 알림이 저장되면
      * {@link #recordPaymentNotice(Instant)}가 그 시각부터 24시간으로 한 번 확정한다(후불 결제 정책). 알림 모듈이 아직
      * 확정 호출을 하지 않는 배포에서도 기존처럼 기한이 보이도록 임시 기한을 남기는 하위 호환 단계다.
+     *
+     * <p>취소(CANCELED)는 종료 상태라 다른 상태로 되돌리지 않는다. 고객이 직접 취소한 재요청 예약은
+     * {@code rebook_released_at}으로 재요청 자리를 내주므로, 되살리면 같은 원래 예약에 진행 중 재요청이 둘 생길 수 있다.
      */
     public void changeStatusByAdmin(ReservationStatus targetStatus, Instant now) {
         if (reservationStatus == targetStatus) {

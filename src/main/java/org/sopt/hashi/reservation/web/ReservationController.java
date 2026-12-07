@@ -96,7 +96,9 @@ public class ReservationController {
      * 같은 식당에 새 예약을 요청한다. 유효기간 안이거나, 유효기간 안에 받은 작성 증명(rebookToken)을 보내야 하며, 같은 흐름에서 거절된 날짜·시간은
      * 받지 않는다. 같은 내용을 재전송하면 이미 만든 예약을 반환한다. 새 예약이 다시 실패하면 그 예약으로 다시 요청한다.
      * 고객이 재요청을 확정·입금 전에 직접 취소했으면, 취소 뒤 rebook/start로 받은 새 증명을 보낸 요청만 새 예약을 만든다. 증명이
-     * 없거나 이미 쓴 증명이면 취소 전 요청의 늦은 재전송으로 보고 같은 내용이면 취소된 예약을, 다르면 409(RESERVATION-015)를 준다.
+     * 없거나 이미 쓴 증명이면 취소 전 요청의 늦은 재전송으로 본다. 같은 내용이면 취소된 예약(reservationStatus=CANCELED)을 200으로
+     * 돌려주므로 앱은 "요청 완료"로 보이지 말고 rebook/start부터 다시 진행한다. 다른 내용이면 유효기간 안에는
+     * 409(RESERVATION-015), 만료 뒤에는 410(RESERVATION-013)이다.
      */
     @ApiException(value = ReservationErrorCode.class,
             codes = {"NOT_FOUND", "RESERVER_NOT_FOUND", "RESTAURANT_NOT_FOUND", "INVALID_ALTERNATIVES",
