@@ -626,6 +626,24 @@ class ReservationAlternativesMySqlTest {
     }
 
     @Test
+    void 취소한_일곱시를_다시_요청했다가_식당이_거절하면_그_요청의_재전송은_취소된_예약이_아니라_충돌이다() {
+        long user = 1111L;
+        given(currentUser.currentUserId()).willReturn(user);
+        long six = failedAtSix(user, 0);
+        long seven = service.rebook(six, full(SEVEN, 0, "예약자", null)).reservationId();
+        service.cancel(seven);
+        String token = service.startRebook(six).rebookToken();
+        long sevenAgain = service.rebook(six, proven(full(SEVEN, 0, "예약자", null), token)).reservationId();
+        service.changeStatusByAdmin(sevenAgain, ReservationStatus.FAILED);
+
+        // 실패한 재요청과 같은 내용은 그 실패 예약에서 다시 요청해야 하므로, 같은 내용의 취소 기록이 있어도 충돌이다
+        assertThatThrownBy(() -> service.rebook(six, full(SEVEN, 0, "예약자", null)))
+                .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.REBOOKING_CONFLICT);
+        assertThat(service.startRebook(six).rebookedReservationId()).isEqualTo(sevenAgain);
+        assertThat(countRebooks(six)).isEqualTo(2);
+    }
+
+    @Test
     void 입금_대기_중인_재요청을_고객이_취소해도_재요청_자리를_비운다() {
         long user = 1110L;
         given(currentUser.currentUserId()).willReturn(user);

@@ -624,7 +624,10 @@ public class ReservationService {
         if (existing.isPresent()) {
             // 같은 내용의 재전송만 이미 만든 예약을 돌려준다. 그 예약도 실패했다면 그 예약에서 다시 요청해야 한다
             Reservation child = existing.get();
-            if (child.getReservationStatus() != ReservationStatus.FAILED && child.sameRequestAs(draft)) {
+            if (child.sameRequestAs(draft)) {
+                if (child.getReservationStatus() == ReservationStatus.FAILED) {
+                    throw new BusinessException(ReservationErrorCode.REBOOKING_CONFLICT);
+                }
                 return toResponse(child);
             }
             // 고객이 취소한 이전 재요청의 늦은 재전송이면 취소된 그 예약을 돌려준다(새 예약·차감 없음)
@@ -639,7 +642,7 @@ public class ReservationService {
                     .findByOriginalReservationIdAndRebookReleasedAtIsNotNullOrderByIdDesc(id);
             if (!released.isEmpty()) {
                 // 고객이 취소한 재요청 뒤인데 새 작성의 증명이 없다 — 취소 전 요청의 늦은 재전송이면 그 예약을 그대로 돌려준다
-                Optional<Reservation> resent = findReleasedResend(id, draft);
+                Optional<Reservation> resent = released.stream().filter(child -> child.sameRequestAs(draft)).findFirst();
                 if (resent.isPresent()) {
                     return toResponse(resent.get());
                 }
