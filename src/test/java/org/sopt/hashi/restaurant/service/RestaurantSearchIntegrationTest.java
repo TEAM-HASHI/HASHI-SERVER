@@ -249,7 +249,7 @@ class RestaurantSearchIntegrationTest {
     }
 
     @Test
-    void 리뷰수_기준_추가전_별점순_커서로도_다음_페이지를_누락없이_조회한다() {
+    void 리뷰수_기준_추가전_별점순_커서는_기준_식당의_현재_리뷰수_위치부터_이어간다() {
         Restaurant first = restaurant("A", List.of(), List.of());
         Restaurant tieMany = restaurant("B", List.of(), List.of());
         Restaurant tieFew = restaurant("C", List.of(), List.of());

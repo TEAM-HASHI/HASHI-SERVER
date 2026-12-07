@@ -95,7 +95,10 @@ class RestaurantCursorCodecTest {
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings = {
             "RATING|0|1E+999999999|5", "RATING|0|-0.1|5", "RATING|0|5.1|5", "RATING|0|4.55|5",
-            "POPULAR|1|1E+999999999|5", "RATING||9.9|5"})
+            "POPULAR|1|1E+999999999|5", "RATING||9.9|5",
+            "RATING|0|0E-999999999|5", "POPULAR|1|0E-999999999|5", "RATING|0|0E-80000000|5",
+            "RATING|0|4.50|5", "RATING|0|+4.5|5", "RATING|0|45E-1|5", "RATING|0|.5|5", "RATING|0| 4.5|5",
+            "RATING|0|٤.٥|5"})
     void 평점_범위를_벗어난_커서는_조회_전에_거절한다(String value) {
         assertThatThrownBy(() -> RestaurantCursorCodec.decode(
                 raw(value), RestaurantSort.from(value.startsWith("RATING") ? "rating" : "popular").orElseThrow(),
@@ -110,6 +113,8 @@ class RestaurantCursorCodecTest {
                 .isEqualByComparingTo("0");
         assertThat(RestaurantCursorCodec.decode(raw("RATING|3|5.0|5"), RestaurantSort.RATING).rating())
                 .isEqualByComparingTo("5");
+        assertThat(RestaurantCursorCodec.decode(raw("RATING|3|4|5"), RestaurantSort.RATING).rating())
+                .isEqualByComparingTo("4");
     }
 
     private static String raw(String value) {
