@@ -57,6 +57,23 @@ class FindViolationsTest(unittest.TestCase):
         head = tree("V2__a.sql", "R__view.sql", "README.md")
         self.assertEqual(find_violations(base, head, True), [])
 
+    def test_duplicate_versions_inside_head_fail(self):
+        base = tree("V61__a.sql")
+        head = tree("V61__a.sql", "V62__b.sql", "V62__c.sql")
+        self.assertEqual(len(find_violations(base, head, True)), 1)
+
+    def test_duplicate_versions_only_in_base_are_not_blamed_on_head(self):
+        base = tree("V52__a.sql", "V52__b.sql")
+        head = tree("V52__a.sql", "V53__b.sql")
+        self.assertEqual(find_violations(base, head, False), [])
+
+    def test_renumbering_a_blocked_migration_passes_against_last_deployment(self):
+        deployed = tree("V61__late.sql")
+        fixed = tree("V61__late.sql", "V62__early.sql")  # 막힌 V57을 V62로 바꾼 develop
+        self.assertEqual(find_violations(deployed, fixed, True, check_deleted=True), [])
+        blocked = tree("V61__late.sql", "V57__early.sql")
+        self.assertEqual(len(find_violations(deployed, blocked, True, check_deleted=True)), 1)
+
     def test_normalize_version(self):
         self.assertEqual(normalize_version("1"), normalize_version("1.0"))
         self.assertEqual(normalize_version("1.1"), normalize_version("1_1"))

@@ -6,12 +6,12 @@ Flyway 설정이 out-of-order=false, validate-on-migrate=true라서 base에 이�
 
 사용법: python3 flyway_migration_order.py <base-ref> <head-ref> [--protect-existing]
   base-ref  비교 기준. PR 검사에서는 실행 시점의 최신 base(예: origin/develop),
-            develop 배포 전 검사에서는 push 직전 커밋을 넣는다.
-  head-ref  PR head 커밋 또는 push 이후 커밋.
+            develop 배포 전 검사에서는 마지막으로 배포에 성공한 커밋을 넣는다.
+  head-ref  PR head 커밋 또는 이번에 배포할 커밋.
   --protect-existing  base에 있는 migration의 내용 변경도 실패로 본다
                       (develop/main처럼 머지된 migration만 있는 base에 사용).
-  --check-deleted     base에 있는 migration이 head에 없으면 실패로 본다. head가 base의
-                      자손일 때만 쓴다(develop push 전후 비교). 뒤처진 PR head에는 쓰지 않는다.
+  --check-deleted     base에 있는 migration이 head에 없으면 실패로 본다. base가 이미 배포된
+                      커밋일 때만 쓴다. 뒤처진 PR head에는 쓰지 않는다.
 """
 from __future__ import annotations
 
@@ -40,7 +40,7 @@ def format_version(version: tuple[int, ...]) -> str:
 def versioned_migrations(
     entries: dict[str, str], errors: list[str]
 ) -> dict[tuple[int, ...], tuple[str, str]]:
-    """경로 → blob id 목록을 버전 → (경로, blob id)로 바꾼다. 같은 트리 안의 중복 버전은 별도 단계가 검사한다."""
+    """경로 → blob id 목록을 버전 → (경로, blob id)로 바꾼다. 같은 트리 안의 중복 버전은 errors에 넣는다."""
     result: dict[tuple[int, ...], tuple[str, str]] = {}
     for path, blob in entries.items():
         match = VERSIONED.match(path.rsplit("/", 1)[-1])
@@ -50,6 +50,11 @@ def versioned_migrations(
             version = normalize_version(match.group(1))
         except ValueError as error:
             errors.append(f"{path}: {error}")
+            continue
+        if version in result:
+            errors.append(
+                f"{path}: 같은 트리에 V{format_version(version)}({result[version][0]})이 이미 있습니다."
+            )
             continue
         result[version] = (path, blob)
     return result
@@ -62,7 +67,8 @@ def find_violations(
     check_deleted: bool = False,
 ) -> list[str]:
     errors: list[str] = []
-    base_versions = versioned_migrations(base, errors)
+    # base 쪽 문제는 이 변경의 책임이 아니므로 버린다. head 쪽 중복·형식 오류만 알린다.
+    base_versions = versioned_migrations(base, [])
     head_versions = versioned_migrations(head, errors)
     if not base_versions:
         return errors
@@ -123,6 +129,14 @@ def main(argv: list[str]) -> int:
         print(__doc__)
         return 2
     base_ref, head_ref = args
+    for ref in (base_ref, head_ref):
+        resolved = subprocess.run(
+            ["git", "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"],
+            capture_output=True,
+        )
+        if resolved.returncode != 0:
+            print(f"Flyway migration 순서 검사 실패: 커밋 {ref}을 찾을 수 없습니다.")
+            return 1
     errors = find_violations(
         list_tree(base_ref),
         list_tree(head_ref),

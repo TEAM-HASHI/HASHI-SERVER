@@ -8,6 +8,8 @@ on:
 
 permissions:
   contents: read
+  # 배포 전 migration 순서 검사가 마지막 성공 배포 커밋을 조회한다.
+  actions: read
 
 concurrency:
   group: cd-dev
@@ -33,14 +35,24 @@ jobs:
           fetch-depth: 0
 
       - name: Validate Flyway migration order before deploy
-        if: github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000'
+        # 수동 배포(workflow_dispatch)는 이 검사를 건너뛴다. 검사가 잘못 막은 경우의 우회 경로다.
+        if: github.event_name == 'push'
         env:
-          BEFORE_SHA: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           # out-of-order=false라서 이미 더 높은 버전이 적용된 dev DB에 낮은 버전이 들어오면 앱이 기동하지 못한다.
-          # 컨테이너를 바꾸기 전에 멈춰 dev 서버를 이전 버전으로 유지한다.
+          # 직전 push가 아니라 마지막으로 배포에 성공한 커밋과 비교한다. 직전 push가 이 검사에 막혔거나
+          # 대기 중에 취소되었어도 그 사이에 들어온 migration을 놓치지 않는다.
           python3 -m unittest discover -s scripts/ci -p 'test_*.py'
-          python3 scripts/ci/flyway_migration_order.py "${BEFORE_SHA}" "${GITHUB_SHA}" --protect-existing --check-deleted
+
+          deployed_sha="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/cd-dev.yml/runs?branch=develop&status=success&per_page=1" \
+            --jq '.workflow_runs[0].head_sha // empty')"
+          if [ -z "${deployed_sha}" ]; then
+            echo "마지막 성공 배포를 찾지 못해 migration 순서 검사를 건너뜁니다."
+            exit 0
+          fi
+
+          python3 scripts/ci/flyway_migration_order.py "${deployed_sha}" "${GITHUB_SHA}" --protect-existing --check-deleted
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
