@@ -29,6 +29,8 @@ import org.sopt.hashi.user.code.UserErrorCode;
 import org.sopt.hashi.user.domain.User;
 import org.sopt.hashi.user.domain.UserRepository;
 import org.sopt.hashi.user.dto.CompleteOnboardingRequest;
+import org.sopt.hashi.user.dto.MyInfoResponse;
+import org.sopt.hashi.user.dto.UpdateMyInfoRequest;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
@@ -43,7 +45,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 
 @Testcontainers
 @SpringBootTest(properties = {"spring.jpa.hibernate.ddl-auto=validate", "jwt.secret=test-secret-key-must-be-at-least-32-bytes-long",
-        "hashi.signup-phone.enabled=true", "hashi.signup-phone.api-key=local-fixture",
+        "hashi.signup-phone.enabled=true", "hashi.signup-phone.member-enabled=true", "hashi.signup-phone.api-key=local-fixture",
         "hashi.signup-phone.hmac-key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
         "kakao.client-id=test-client-id", "kakao.redirect-uri=https://app.hashi.test/callback",
         "hashi.storage.cloudfront-domain=https://cdn.hashi.test"})
@@ -52,6 +54,7 @@ class FriendInviteMySqlTest {
     @Container @ServiceConnection static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.4");
     @Autowired OnboardingService onboarding;
     @Autowired SignupPhoneService phone;
+    @Autowired MemberPhoneService memberPhone;
     @Autowired org.sopt.hashi.user.domain.SignupPhoneStore phoneStore;
     @Autowired SignupPhonePolicy policy;
     @Autowired UserProfileService profiles;
@@ -384,6 +387,119 @@ class FriendInviteMySqlTest {
         } finally {
             pool.shutdownNow();
         }
+    }
+
+    @Test
+    void 기존_회원은_자기_연락처만_인증하고_보상은_생기지_않는다() {
+        long owner = existing(81);
+        long other = existing(82);
+        authenticate(new MemberPrincipal(owner), AuthRoles.USER);
+        assertThat(profiles.getMyInfo().phoneVerified()).isFalse();
+        assertThat(profiles.getMyInfo().phoneVerificationEnabled()).isTrue();
+        var challenge = memberPhone.issue();
+        authenticate(new MemberPrincipal(other), AuthRoles.USER);
+        var otherChallenge = memberPhone.issue();
+        assertThatThrownBy(() -> memberPhone.confirm(challenge.challengeId()))
+                .hasFieldOrPropertyWithValue("errorCode", UserErrorCode.PHONE_PROOF_REQUIRED);
+        assertThat(profiles.getMyInfo().phoneVerified()).isFalse();
+        assertThat(memberPhone.confirm(otherChallenge.challengeId())).isTrue();
+        authenticate(new MemberPrincipal(owner), AuthRoles.USER);
+        when(octomo.exists(anyString(), anyString())).thenReturn(false, true);
+        assertThat(memberPhone.confirm(challenge.challengeId())).isFalse();
+        assertThat(profiles.getMyInfo().phoneVerified()).isFalse();
+        assertThat(memberPhone.confirm(challenge.challengeId())).isTrue();
+        assertThat(memberPhone.confirm(challenge.challengeId())).isTrue();
+        assertThat(profiles.getMyInfo().phoneVerified()).isTrue();
+        assertThat(points.getBalance(owner)).isZero();
+    }
+
+    @Test
+    void 가입때_인증한_번호는_확인되고_번호를_바꿨다가_되돌려도_이전_인증은_무효다() {
+        var signup = request(83, null);
+        authenticate(new OnboardingPrincipal(83L), AuthRoles.ONBOARDING);
+        prove(signup.phone());
+        long id = onboarding.completeOnboarding(signup).userId();
+        authenticate(new MemberPrincipal(id), AuthRoles.USER);
+        assertThat(profiles.getMyInfo().phoneVerified()).isTrue();
+        var challenge = memberPhone.issue();
+        // 닉네임만 바꿔도 users UPDATE가 같은 phone 값을 다시 쓰지만, 값이 그대로면 FK의 ON UPDATE SET NULL은 동작하지 않는다.
+        assertThat(profiles.updateMyInfo(new UpdateMyInfoRequest("닉네임변경83", null, null, null, null, null))
+                .phoneVerified()).isTrue();
+        assertThat(changePhone(signup.phone()).phoneVerified()).isTrue();
+        assertThat(changePhone(request(84, null).phone()).phoneVerified()).isFalse();
+        assertThat(changePhone(signup.phone()).phoneVerified()).isFalse();
+        assertThatThrownBy(() -> memberPhone.confirm(challenge.challengeId()))
+                .hasFieldOrPropertyWithValue("errorCode", UserErrorCode.PHONE_PROOF_REQUIRED);
+    }
+
+    @Test
+    void 문자_확인_중_프로필_번호가_변경되면_새_번호를_인증하지_않는다() {
+        long owner = existing(85);
+        authenticate(new MemberPrincipal(owner), AuthRoles.USER);
+        var challenge = memberPhone.issue();
+        when(octomo.exists(anyString(), anyString())).thenAnswer(call -> {
+            changePhone(request(86, null).phone());
+            return true;
+        });
+        assertThatThrownBy(() -> memberPhone.confirm(challenge.challengeId()))
+                .hasFieldOrPropertyWithValue("errorCode", UserErrorCode.PHONE_PROOF_REQUIRED);
+        assertThat(profiles.getMyInfo().phoneVerified()).isFalse();
+    }
+
+    @Test
+    void 이전_서버가_연락처를_수정해도_이전_인증을_재사용하지_않는다() {
+        long owner = existing(87);
+        authenticate(new MemberPrincipal(owner), AuthRoles.USER);
+        var challenge = memberPhone.issue();
+        assertThat(memberPhone.confirm(challenge.challengeId())).isTrue();
+        jdbc.update("UPDATE users SET phone = ? WHERE id = ?", "0212345678", owner);
+        assertThat(profiles.getMyInfo().phoneVerified()).isFalse();
+        assertThatThrownBy(memberPhone::issue)
+                .hasFieldOrPropertyWithValue("errorCode", UserErrorCode.UNSUPPORTED_MEMBER_PHONE);
+        jdbc.update("UPDATE users SET phone = ? WHERE id = ?", request(87, null).phone(), owner);
+        assertThatThrownBy(() -> memberPhone.confirm(challenge.challengeId()))
+                .hasFieldOrPropertyWithValue("errorCode", UserErrorCode.PHONE_PROOF_REQUIRED);
+    }
+
+    @Test
+    void 회원_인증_요청은_발급_5분_뒤_만료되고_재발급하면_이전_요청을_쓸_수_없다() {
+        long owner = existing(88);
+        authenticate(new MemberPrincipal(owner), AuthRoles.USER);
+        var expired = memberPhone.issue();
+        jdbc.update("UPDATE signup_phone_challenge SET expires_at=UTC_TIMESTAMP(6) - INTERVAL 1 SECOND WHERE challenge_id=?",
+                expired.challengeId().toString());
+        assertThatThrownBy(() -> memberPhone.confirm(expired.challengeId()))
+                .hasFieldOrPropertyWithValue("errorCode", UserErrorCode.PHONE_PROOF_REQUIRED);
+
+        var replaced = memberPhone.issue();
+        var latest = memberPhone.issue();
+        assertThatThrownBy(() -> memberPhone.confirm(replaced.challengeId()))
+                .hasFieldOrPropertyWithValue("errorCode", UserErrorCode.PHONE_PROOF_REQUIRED);
+        assertThat(profiles.getMyInfo().phoneVerified()).isFalse();
+        assertThat(memberPhone.confirm(latest.challengeId())).isTrue();
+        assertThat(profiles.getMyInfo().phoneVerified()).isTrue();
+    }
+
+    @Test
+    void 인증한_회원이_탈퇴하면_인증이_해제되고_같은_번호로_재가입하면_새로_인증한다() {
+        var signup = request(89, null);
+        authenticate(new OnboardingPrincipal(89L), AuthRoles.ONBOARDING);
+        prove(signup.phone());
+        long first = onboarding.completeOnboarding(signup).userId();
+        transactions.executeWithoutResult(tx -> {
+            users.findByIdForUpdate(first).orElseThrow().withdraw();
+            phoneStore.releaseOnWithdrawal(first);
+        });
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM member_phone_verification WHERE phone=?",
+                Integer.class, signup.phone())).isZero();
+
+        long rejoined = existing(89);
+        authenticate(new MemberPrincipal(rejoined), AuthRoles.USER);
+        assertThat(profiles.getMyInfo().phoneVerified()).isFalse();
+    }
+
+    private MyInfoResponse changePhone(String number) {
+        return profiles.updateMyInfo(new UpdateMyInfoRequest(null, null, null, number, null, null));
     }
 
     private long existing(long id) {
