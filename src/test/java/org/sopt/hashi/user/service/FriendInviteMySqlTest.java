@@ -347,6 +347,9 @@ class FriendInviteMySqlTest {
         authenticate(new MemberPrincipal(id), AuthRoles.USER);
         assertThat(profiles.getMyInfo().phoneVerified()).isTrue();
         var challenge = memberPhone.issue();
+        // 닉네임만 바꿔도 users UPDATE가 같은 phone 값을 다시 쓰지만, 값이 그대로면 FK의 ON UPDATE SET NULL은 동작하지 않는다.
+        assertThat(profiles.updateMyInfo(new UpdateMyInfoRequest("닉네임변경83", null, null, null, null, null))
+                .phoneVerified()).isTrue();
         assertThat(changePhone(signup.phone()).phoneVerified()).isTrue();
         assertThat(changePhone(request(84, null).phone()).phoneVerified()).isFalse();
         assertThat(changePhone(signup.phone()).phoneVerified()).isFalse();

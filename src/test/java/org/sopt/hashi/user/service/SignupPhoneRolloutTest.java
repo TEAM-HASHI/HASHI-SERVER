@@ -3,6 +3,7 @@ package org.sopt.hashi.user.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.sopt.hashi.shared.error.BusinessException;
 import org.sopt.hashi.user.code.UserErrorCode;
@@ -16,6 +17,16 @@ class SignupPhoneRolloutTest {
         assertThat(signup.consumeForSignup("01000000000", false)).isNull();
         assertThatThrownBy(() -> signup.consumeForSignup("01000000000", true))
                 .hasFieldOrPropertyWithValue("errorCode", UserErrorCode.INVITE_REWARD_UNAVAILABLE);
+    }
+
+    @Test
+    void 회원_인증이_꺼져_있으면_발급과_확인은_USER_022로_거절한다() {
+        var signupOnly = new SignupPhonePolicy(true, false, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", "test");
+        var member = new MemberPhoneService(null, null, null, signupOnly, null, null);
+        assertThatThrownBy(member::issue)
+                .hasFieldOrPropertyWithValue("errorCode", UserErrorCode.PHONE_PROOF_UNAVAILABLE);
+        assertThatThrownBy(() -> member.confirm(UUID.randomUUID()))
+                .hasFieldOrPropertyWithValue("errorCode", UserErrorCode.PHONE_PROOF_UNAVAILABLE);
     }
 
     @Test
