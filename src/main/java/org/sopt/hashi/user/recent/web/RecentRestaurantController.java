@@ -44,7 +44,9 @@ class RecentRestaurantController {
             1970년 이전이거나 허용 오차를 넘는 시각은 기록 시각이 없는 것으로 처리합니다.
             시각이 없는 이전 버전 기록은 기존 이력 뒤에 입력 순서로 추가합니다. 삭제되거나 없는 식당은 생략합니다.
             병합은 새 가져오기로 처리하므로, 회원이 다른 화면이나 기기에서 삭제한 식당도 병합 요청에 있으면 다시 추가됩니다.
-            앱은 2xx 응답을 받은 뒤에만 기기 이력을 비웁니다. 응답을 받지 못하면 같은 이력을 그대로 다시 보내도 결과가 같습니다.
+            앱은 2xx 응답을 받은 뒤에만 기기 이력을 비웁니다. 응답을 받지 못하면 같은 이력을 그대로 다시 보냅니다.
+            이미 반영된 식당은 중복 추가되지 않고 더 최근 시각만 남습니다. 단, 첫 요청에서 허용 오차를 넘어 시각 없이 저장된 기록은
+            재전송 시점에 시각이 유효해지면 그 시각으로 순위가 바뀔 수 있습니다.
             """)
     @ApiException(value = CommonErrorCode.class, codes = {"UNAUTHORIZED", "FORBIDDEN", "INVALID_INPUT"})
     @ApiException(value = UserErrorCode.class, codes = {"NOT_FOUND"})
