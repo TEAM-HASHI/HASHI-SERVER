@@ -1,0 +1,51 @@
+package org.sopt.hashi.auth.internal.apple;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.nimbusds.jose.jwk.Curve;
+import com.nimbusds.jose.jwk.gen.ECKeyGenerator;
+import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import software.amazon.awssdk.core.ResponseInputStream;
+import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.model.GetObjectRequest;
+import software.amazon.awssdk.services.s3.model.GetObjectResponse;
+
+class AppleProviderConfigTest {
+    private static final AppleProperties PROPERTIES = new AppleProperties("team", "key", "app.hashi",
+            "private-bucket", "prod/apple.p8", "ap-northeast-2");
+
+    @Test
+    void disabledAppleLoginStartsWithoutKeySettingsOrAwsAccess() {
+        new ApplicationContextRunner().withUserConfiguration(AppleProviderConfig.class).run(context -> {
+            assertThat(context).hasNotFailed();
+            assertThat(context).doesNotHaveBean(AppleProviderClient.class);
+        });
+    }
+
+    @Test
+    void readsOnlyConfiguredObjectAndParsesItsEcSigningKey() throws Exception {
+        var key = new ECKeyGenerator(Curve.P_256).generate().toECPrivateKey();
+        var pem = "-----BEGIN PRIVATE KEY-----\n" + Base64.getEncoder().encodeToString(key.getEncoded())
+                + "\n-----END PRIVATE KEY-----";
+        var s3 = mock(S3Client.class);
+        var object = GetObjectRequest.builder().bucket("private-bucket").key("prod/apple.p8").build();
+        when(s3.getObject(object)).thenReturn(new ResponseInputStream<>(GetObjectResponse.builder().build(),
+                new ByteArrayInputStream(pem.getBytes(StandardCharsets.US_ASCII))));
+        assertThat(AppleProviderConfig.loadSigningKey(s3, PROPERTIES).getEncoded()).isEqualTo(key.getEncoded());
+        verify(s3).getObject(object);
+    }
+
+    @Test
+    void rejectsPublicKeyOrMalformedPem() {
+        assertThatThrownBy(() -> AppleProviderConfig.parseKey("public data".getBytes(StandardCharsets.US_ASCII)))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+}

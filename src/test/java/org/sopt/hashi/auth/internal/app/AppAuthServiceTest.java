@@ -50,6 +50,18 @@ class AppAuthServiceTest {
     }
 
     @Test
+    void 애플_식별자가_같은_카카오_계정에_연결되어_있어도_애플_미가입자로_처리한다() {
+        when(accounts.findUserId(AuthProvider.KAKAO, "17")).thenReturn(Optional.of(7L));
+
+        var result = service.loginVerifiedAccount(AuthProvider.APPLE, "17");
+
+        assertThat(result.registered()).isFalse();
+        assertThat(result.tokens()).isNull();
+        verify(accounts).findUserId(AuthProvider.APPLE, "17");
+        verifyNoInteractions(sessions);
+    }
+
+    @Test
     void 미가입자는_정식_토큰을_받지_않는다() {
         when(kakao.verify("sdk")).thenReturn(17L);
         when(accounts.findUserId(AuthProvider.KAKAO, "17")).thenReturn(Optional.empty());

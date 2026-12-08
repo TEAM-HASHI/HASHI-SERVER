@@ -35,7 +35,7 @@ class AuthAccount {
     @Column(name = "provider", length = 20, nullable = false)
     private AuthProvider provider;
 
-    @Column(name = "provider_user_id", length = 100, nullable = false)
+    @Column(name = "provider_user_id", length = 255, nullable = false)
     private String providerUserId;
 
     private AuthAccount(Long userId, AuthProvider provider, String providerUserId) {

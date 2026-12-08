@@ -39,6 +39,30 @@ class FlywayMigrationTest {
     }
 
     @Test
+    void V62는_기존_카카오_계정을_보존하고_Apple_식별자를_대소문자까지_구별한다() throws SQLException {
+        Flyway previous = Flyway.configure()
+                .dataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword())
+                .target("61").cleanDisabled(false).load();
+        previous.clean();
+        previous.migrate();
+        execute("INSERT INTO auth_account (user_id, provider, provider_user_id) VALUES (1, 'KAKAO', '123')");
+
+        flyway().migrate();
+        execute("""
+                INSERT INTO auth_account (user_id, provider, provider_user_id) VALUES
+                    (2, 'APPLE', CONCAT(REPEAT('a', 254), 'X')),
+                    (3, 'APPLE', CONCAT(REPEAT('a', 254), 'x'))
+                """);
+
+        assertThat(rows("SELECT user_id FROM auth_account WHERE provider = 'KAKAO' AND provider_user_id = '123'"))
+                .containsExactly(List.of("1"));
+        assertThat(rows("""
+                SELECT user_id FROM auth_account
+                 WHERE provider = 'APPLE' AND provider_user_id = CONCAT(REPEAT('a', 254), 'X')
+                """)).containsExactly(List.of("2"));
+    }
+
+    @Test
     void V37의_식당과_컬렉션을_보존하고_지도_외부호출은_비활성으로_추가한다() throws SQLException {
         Flyway throughV37 = Flyway.configure()
                 .dataSource(database)

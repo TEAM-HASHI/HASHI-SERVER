@@ -42,7 +42,11 @@ public class AppAuthService {
 
     public AppLoginResponse login(String kakaoAccessToken) {
         Long kakaoId = kakao.verify(kakaoAccessToken);
-        Long userId = accounts.findUserId(AuthProvider.KAKAO, kakaoId.toString()).orElse(null);
+        return loginVerifiedAccount(AuthProvider.KAKAO, kakaoId.toString());
+    }
+
+    AppLoginResponse loginVerifiedAccount(AuthProvider provider, String providerUserId) {
+        Long userId = accounts.findUserId(provider, providerUserId).orElse(null);
         if (userId == null) {
             return new AppLoginResponse(false, null);
         }
