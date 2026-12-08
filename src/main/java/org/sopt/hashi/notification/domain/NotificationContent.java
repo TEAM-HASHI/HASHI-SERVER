@@ -10,7 +10,8 @@ import java.util.Locale;
  * 다시 생기지 않게 하는 사건 키를 여기서 정한다. 푸시도 같은 제목·본문을 쓴다.
  *
  * <p>사건 키는 {@code 유형:대상 ID}다 — 같은 예약에서 같은 유형의 알림은 한 번만 생긴다. 어드민이 예약을 `연락 중`으로
- * 되돌렸다가 다시 바꿔도 알림은 처음 한 번만 간다. 포인트 지급은 예약이 아니라 리뷰가 사건의 단위다.
+ * 되돌렸다가 다시 바꿔도 알림은 처음 한 번만 간다. 포인트 지급은 예약이 아니라 리뷰가 사건의 단위다. 환불 완료만
+ * 포인트 반환과 현금 환불이 따로 생길 수 있어 현금 환불의 키를 구분한다({@link #refundCompleted}).
  *
  * <p>날짜·시간은 {@code 11월 12일 오후 7시 30분}으로 쓰고 정각이면 분을 뺀다. 방문 일시는 식당 현지(일본) 시각 그대로,
  * 입금 기한은 한국 시각으로 쓴다. 입금 기한을 `내일`·`오늘`로 쓰지 않는 것은 알림이 발송 당시 문구로 남아 다음 날
@@ -21,6 +22,7 @@ import java.util.Locale;
 public record NotificationContent(NotificationType type, String title, String body, Long targetId, String dedupKey) {
 
     private static final ZoneId KOREA = ZoneId.of("Asia/Seoul");
+    private static final String CASH_REFUND_KEY_SUFFIX = ":CASH";
 
     public static NotificationContent reservationRequested(long reservationId) {
         return ofReservation(NotificationType.RESERVATION_REQUESTED, reservationId,
@@ -55,6 +57,10 @@ public record NotificationContent(NotificationType type, String title, String bo
      * 환불 완료. 현금으로 돌려준 금액이 있으면 포인트를 함께 썼더라도 환불 금액만 안내하고, 현금 환불 없이 포인트만
      * 돌려줬으면 포인트 반환으로 안내한다. 둘 다 없으면 보낼 알림이 없다.
      *
+     * <p>포인트 반환은 취소·실패 때, 현금 환불은 어드민이 환불 완료 처리할 때 생기는 서로 다른 사건이라 한 예약에서 둘 다
+     * 나갈 수 있다. 현금 환불 알림의 사건 키에 {@code :CASH}를 붙여, 먼저 나간 포인트 반환 알림 때문에 환불 금액 알림이
+     * 중복으로 걸러지지 않게 한다.
+     *
      * @param refundedAmount 실제로 환불한 금액(원)
      * @param returnedPoint  돌려준 포인트
      * @throws IllegalArgumentException 환불 금액과 반환 포인트가 모두 0이거나 음수가 있으면
@@ -64,8 +70,10 @@ public record NotificationContent(NotificationType type, String title, String bo
             throw new IllegalArgumentException("환불 알림에는 환불 금액이나 반환 포인트가 있어야 한다");
         }
         if (refundedAmount > 0) {
-            return ofReservation(NotificationType.REFUND_COMPLETED, reservationId,
-                    "예약 수수료 " + number(refundedAmount) + "원이 환불됐어요", "입금하신 계좌로 보내드렸어요.");
+            NotificationType type = NotificationType.REFUND_COMPLETED;
+            return new NotificationContent(type,
+                    "예약 수수료 " + number(refundedAmount) + "원이 환불됐어요", "입금하신 계좌로 보내드렸어요.",
+                    reservationId, type.name() + ":" + reservationId + CASH_REFUND_KEY_SUFFIX);
         }
         return ofReservation(NotificationType.REFUND_COMPLETED, reservationId,
                 "사용한 포인트가 반환됐어요", "예약에 사용한 " + number(returnedPoint) + "P를 돌려드렸어요.");

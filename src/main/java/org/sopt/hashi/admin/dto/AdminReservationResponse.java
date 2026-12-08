@@ -36,7 +36,11 @@ public record AdminReservationResponse(
         Long confirmDDay,
         Instant paymentWaitStartedAt,
         @Schema(description = "입금 기한. 입금 대기 전환 시각부터 24시간입니다. 알림 연동 후에는 입금 안내 앱 알림이 알림함에 처음 저장된 시각부터 24시간으로 한 번 확정될 수 있습니다. 이때 기한은 전환 시각과 저장 시각 사이의 지연만큼 늦춰지며, 저장이 늦을수록 그만큼 늦춰집니다(상한 없음). 확정 후에는 다시 바뀌지 않으며, 경과 후에도 입금 확인이 가능합니다. 입금 대기를 거치지 않은 예약은 null입니다.", nullable = true)
-        Instant paymentDeadline) {
+        Instant paymentDeadline,
+        @Schema(description = "어드민이 환불 완료 처리하며 입력한 실제 환불 금액(원). 처리하지 않은 예약은 null입니다.", nullable = true)
+        BigDecimal refundedAmount,
+        @Schema(description = "환불 완료 처리 시각(UTC). 송금 시각이 아니라 어드민이 처리한 시각입니다. 처리하지 않은 예약은 null입니다.", nullable = true)
+        Instant refundedAt) {
 
     public static AdminReservationResponse from(
             AdminReservationInfo info,
@@ -64,6 +68,8 @@ public record AdminReservationResponse(
                 info.amount(),
                 info.confirmDDay(),
                 info.paymentWaitStartedAt(),
-                info.paymentDeadline());
+                info.paymentDeadline(),
+                info.refundedAmount(),
+                info.refundedAt());
     }
 }
