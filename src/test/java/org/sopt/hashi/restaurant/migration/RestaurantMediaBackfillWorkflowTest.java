@@ -35,7 +35,10 @@ class RestaurantMediaBackfillWorkflowTest {
         assertThat(permissions.get("contents")).isEqualTo("read");
         assertThat((String) checkout.get("uses")).matches("actions/checkout@[0-9a-f]{40}");
         assertThat(checkoutInputs.get("ref")).isEqualTo("${{ github.event.pull_request.head.sha }}");
-        assertThat(commands).contains("docker info", "bash ./gradlew clean build --no-daemon");
+        assertThat(commands).contains("docker info");
+        assertThat(commands).anySatisfy(command -> assertThat(command)
+                .startsWith("bash ./gradlew test ")
+                .contains("--tests org.sopt.hashi.restaurant.migration.RestaurantMediaBackfillPersistenceIntegrationTest"));
         assertThat(commands).anySatisfy(command -> {
             assertThat(command).contains("RestaurantMediaBackfillPersistenceIntegrationTest.xml");
             assertThat(command).contains("\"failures\", \"errors\", \"skipped\"");

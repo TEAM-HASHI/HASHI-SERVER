@@ -3,6 +3,7 @@ package org.sopt.hashi.reservation.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.sql.SQLException;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
@@ -25,24 +26,22 @@ import org.sopt.hashi.reservation.domain.Reservation;
 import org.sopt.hashi.reservation.domain.ReservationRepository;
 import org.sopt.hashi.restaurant.RestaurantPort;
 import org.sopt.hashi.user.UserPort;
+import org.sopt.testsupport.SharedMySql;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.IllegalTransactionStateException;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.testcontainers.containers.MySQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 /** 입금 안내 성공 시각으로 확정하는 입금 기한이 동시 요청과 롤백에서도 한 값으로 남는지 실제 MySQL 잠금으로 확인한다. */
-@Testcontainers
 @DataJpaTest
 @Import({ReservationService.class, TimeConfig.class})
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
@@ -54,9 +53,10 @@ class ReservationPaymentNoticeMySqlTest {
     private static final Instant WAIT_START = Instant.parse("2026-11-27T01:00:00.123456Z");
     private static final Instant PROVISIONAL = WAIT_START.plusSeconds(86_400);
 
-    @Container
-    @ServiceConnection
-    static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.4");
+    @DynamicPropertySource
+    static void mysql(DynamicPropertyRegistry registry) throws SQLException {
+        SharedMySql.registerDatabase(registry);
+    }
 
     @Autowired ReservationRepository reservations;
     @Autowired TransactionTemplate transactions;

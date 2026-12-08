@@ -120,6 +120,16 @@ tasks.named('test') {
     useJUnitPlatform {
         excludeTags 'map-load', 'map-live', 'push-live'
     }
+    def shard = providers.gradleProperty('ciTestShard').orNull
+    def domainPackages = ['org/sopt/hashi/restaurant/**', 'org/sopt/hashi/user/**', 'org/sopt/hashi/migration/**']
+    if (shard == 'domain') {
+        include domainPackages
+    } else if (shard == 'remaining') {
+        exclude domainPackages
+    } else if (shard != null) {
+        throw new GradleException("Unknown ciTestShard: ${shard}")
+    }
+
     // Limit retained Spring contexts during the full suite.
     maxParallelForks = 1
     systemProperty 'spring.test.context.cache.maxSize', '8'
