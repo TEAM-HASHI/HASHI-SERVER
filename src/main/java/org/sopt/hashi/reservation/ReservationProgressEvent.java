@@ -13,6 +13,7 @@ import java.time.LocalDateTime;
  * @param reservedAt      방문 일시(식당 현지 시각)
  * @param paymentDeadline 입금 기한. 입금 대기에 들어간 적이 없으면 null
  * @param returnedPoint   이 사건으로 예약자에게 되돌린 사용 포인트. 없으면 0
+ * @param refundedAmount  이 사건으로 기록한 실제 환불 금액(원). 환불 완료 단계가 아니면 0
  */
 public record ReservationProgressEvent(
         long reservationId,
@@ -21,8 +22,15 @@ public record ReservationProgressEvent(
         String restaurantName,
         LocalDateTime reservedAt,
         Instant paymentDeadline,
-        long returnedPoint
+        long returnedPoint,
+        long refundedAmount
 ) {
+
+    /** 환불 금액이 없는 단계의 이벤트. */
+    public ReservationProgressEvent(long reservationId, long userId, Step step, String restaurantName,
+                                    LocalDateTime reservedAt, Instant paymentDeadline, long returnedPoint) {
+        this(reservationId, userId, step, restaurantName, reservedAt, paymentDeadline, returnedPoint, 0L);
+    }
 
     /** 예약자에게 알리는 진행 단계. 어드민이 확정한 예약을 정정하려고 상태를 되돌리는 변경은 단계가 아니다. */
     public enum Step {
@@ -45,6 +53,8 @@ public record ReservationProgressEvent(
         /** 어드민이 취소함(식당 사정). */
         CANCELED_BY_RESTAURANT,
         /** 입금 기한이 지나 어드민이 취소함. */
-        PAYMENT_EXPIRED
+        PAYMENT_EXPIRED,
+        /** 운영이 송금한 환불을 어드민이 환불 완료로 기록함. */
+        REFUND_COMPLETED
     }
 }

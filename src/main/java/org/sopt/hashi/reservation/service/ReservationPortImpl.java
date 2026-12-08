@@ -107,6 +107,11 @@ class ReservationPortImpl implements ReservationPort {
     }
 
     @Override
+    public AdminReservationInfo completeRefundByAdmin(Long reservationId, long refundedAmount) {
+        return reservationService.completeRefundByAdmin(reservationId, refundedAmount);
+    }
+
+    @Override
     public Page<AdminReservationInfo> findPageByAdmin(ReservationStatus statusFilter, int page, int size) {
         return reservationService.findPageByAdmin(statusFilter, page, size);
     }

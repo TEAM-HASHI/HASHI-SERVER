@@ -115,7 +115,7 @@ class AdminReservationServiceTest {
                 PaymentStatus.PENDING,
                 0L,
                 BigDecimal.valueOf(4_000),
-                2L, null, null);
+                2L, null, null, null, null);
     }
 
     private MediaImageRequest request(UUID assetId) {

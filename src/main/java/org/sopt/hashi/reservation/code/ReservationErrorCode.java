@@ -26,7 +26,11 @@ public enum ReservationErrorCode implements ErrorCode {
     ALTERNATIVES_EXPIRED(HttpStatus.GONE, "RESERVATION-013", "대안 선택 기간이 지났습니다"),
     REJECTED_TIME(HttpStatus.BAD_REQUEST, "RESERVATION-014", "이전에 예약이 어려웠던 날짜와 시간은 다시 요청할 수 없습니다"),
     // 고객이 취소한 재요청 뒤에는 새로 작성을 시작해 받은 작성 증명이 있어야 새 재요청을 받는다(취소 전 요청의 늦은 재전송과 구분)
-    REBOOK_RESTART_REQUIRED(HttpStatus.CONFLICT, "RESERVATION-015", "다시 예약하기를 처음부터 진행해 주세요");
+    REBOOK_RESTART_REQUIRED(HttpStatus.CONFLICT, "RESERVATION-015", "다시 예약하기를 처음부터 진행해 주세요"),
+    // 어드민 환불 완료 처리(#347) — 취소된 예약에 한 번만, 입금할 수수료 이하의 금액으로 기록한다
+    REFUND_NOT_ALLOWED(HttpStatus.CONFLICT, "RESERVATION-016", "취소된 예약만 환불 완료 처리할 수 있습니다"),
+    ALREADY_REFUNDED(HttpStatus.CONFLICT, "RESERVATION-017", "이미 환불 완료 처리된 예약입니다"),
+    INVALID_REFUND_AMOUNT(HttpStatus.BAD_REQUEST, "RESERVATION-018", "환불 금액은 1원 이상, 예약 수수료 이하여야 합니다");
 
     private final HttpStatus status;
     private final String code;
