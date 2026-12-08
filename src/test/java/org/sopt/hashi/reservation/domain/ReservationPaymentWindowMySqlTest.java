@@ -78,6 +78,7 @@ class ReservationPaymentWindowMySqlTest {
                 jdbc.execute("set time_zone = '+09:00'");
                 Reservation booking = Reservation.anywhere(1L, "예약자", "식당", "도쿄",
                         LocalDateTime.of(2041, 5, 2, 18, 0), 2, 0, 0, null, 1_000, Reservation.BASE_FEE - 1_000);
+                booking.changeStatusByAdmin(ReservationStatus.AWAITING_PAYMENT, refundedAt.minusSeconds(86_400));
                 booking.cancel();
                 reservations.saveAndFlush(booking);
                 assertThat(jdbc.queryForObject("""

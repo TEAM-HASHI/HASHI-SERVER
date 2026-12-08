@@ -15,7 +15,7 @@ import org.sopt.hashi.reservation.code.ReservationErrorCode;
 import org.sopt.hashi.shared.error.BusinessException;
 import org.springframework.test.util.ReflectionTestUtils;
 
-/** 어드민 환불 완료 처리의 도메인 규칙 — 취소된 예약에 한 번만, 1원 이상 수수료 이하의 금액으로 기록한다. */
+/** 어드민 환불 완료 처리의 도메인 규칙 — 입금 안내 후 취소된 예약에 한 번만, 1원 이상 수수료 이하의 금액으로 기록한다. */
 class ReservationRefundTest {
 
     private static final Instant NOW = Instant.parse("2026-12-08T03:00:00.123456789Z");
@@ -89,6 +89,18 @@ class ReservationRefundTest {
     }
 
     @Test
+    void 입금_안내가_나간_적_없이_취소된_예약은_환불_완료_처리할_수_없다() {
+        Reservation booking = booking(0);
+        booking.cancel();
+
+        assertThatThrownBy(() -> booking.completeRefund(4_000, NOW))
+                .isInstanceOfSatisfying(BusinessException.class, e ->
+                        assertThat(e.getErrorCode()).isEqualTo(ReservationErrorCode.REFUND_NOT_ALLOWED));
+        assertThat(booking.getRefundedAmount()).isNull();
+        assertThat(booking.getRefundedAt()).isNull();
+    }
+
+    @Test
     void 포인트만으로_결제한_예약은_입금한_수수료가_없어_환불_완료_처리할_수_없다() {
         Reservation booking = canceled(Reservation.BASE_FEE);
 
@@ -97,8 +109,12 @@ class ReservationRefundTest {
                         assertThat(e.getErrorCode()).isEqualTo(ReservationErrorCode.INVALID_REFUND_AMOUNT));
     }
 
+    /** 입금 안내를 받은 뒤 취소된 예약. 포인트만으로 결제한 예약은 입금 안내 없이 취소된다. */
     private static Reservation canceled(long usedPoint) {
         Reservation booking = booking(usedPoint);
+        if (usedPoint < Reservation.BASE_FEE) {
+            booking.changeStatusByAdmin(ReservationStatus.AWAITING_PAYMENT, NOW.minusSeconds(3_600));
+        }
         booking.cancel();
         return booking;
     }

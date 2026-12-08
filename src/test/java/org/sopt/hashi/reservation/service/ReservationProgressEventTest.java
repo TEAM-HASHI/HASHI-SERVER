@@ -350,6 +350,7 @@ class ReservationProgressEventTest {
         assertThatThrownBy(() -> service.completeRefundByAdmin(RESERVATION_ID, 4_000L))
                 .isInstanceOfSatisfying(BusinessException.class, e ->
                         assertThat(e.getErrorCode()).isEqualTo(ReservationErrorCode.REFUND_NOT_ALLOWED));
+        service.changeStatusByAdmin(RESERVATION_ID, ReservationStatus.AWAITING_PAYMENT);
         service.changeStatusByAdmin(RESERVATION_ID, ReservationStatus.CANCELED);
         // 수수료보다 큰 금액
         assertThatThrownBy(() -> service.completeRefundByAdmin(RESERVATION_ID, 4_001L))

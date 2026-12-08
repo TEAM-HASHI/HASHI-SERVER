@@ -54,7 +54,7 @@ public interface ReservationPort {
     /**
      * 어드민 환불 완료 처리 — 운영이 송금을 마친 실제 환불 금액(원)과 처리 시각을 기록하고, 예약자에게 그 금액으로
      * 환불 완료를 알릴 진행 단계를 발행한다. 취소된 예약에 한 번만 기록할 수 있다.
-     * 예약이 없으면 RESERVATION-001, 취소된 예약이 아니면 RESERVATION-016, 이미 처리했으면 RESERVATION-017,
+     * 예약이 없으면 RESERVATION-001, 입금 안내 후 취소된 예약이 아니면 RESERVATION-016, 이미 처리했으면 RESERVATION-017,
      * 금액이 1원 미만이거나 예약 수수료보다 크면 RESERVATION-018.
      */
     AdminReservationInfo completeRefundByAdmin(Long reservationId, long refundedAmount);
