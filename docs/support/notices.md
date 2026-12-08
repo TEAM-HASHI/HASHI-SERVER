@@ -34,6 +34,15 @@ spec v3 NOTICE_DETAIL은 inside resize로 원본 비율을 유지하고 metadata
 공지 migration 적용과 새 worker 배포·검증을 마친 후 media config의 현재 spec을 v3/digest로 전환하는 운영 gate가 필요하다.
 본 PR은 config 활성화·AWS 호출을 수행하지 않는다. 기존 pipeline 비활성화/v1/v2 환경에서는 NOTICE 발급이 거절된다.
 
+## 유형·읽음 (#346)
+기획: NOTIFICATION_NOTICE §4.1. 공지 푸시 발송(§4.3)은 이 범위가 아니다.
+- `type`: `NOTICE`(공지) / `EVENT`(이벤트) / `UPDATE`(업데이트). 공개 목록·상세, 관리자 목록·상세 응답에 내려준다.
+- 관리자 POST·PUT 요청의 `type`은 선택이다. 생략하면 등록은 `NOTICE`, 수정은 기존 유형을 유지한다. 게시 후 유형만 바꿔도 수정으로 기록한다.
+- 공개 목록 항목은 `noticeId/type/title/lastModifiedAt/read`다. `read`는 로그인 회원 본인 기준이며 비로그인은 항상 false다.
+- 읽음 처리 API는 따로 없다. 로그인 회원(ROLE_USER)이 GET /api/v1/notices/{id}에 성공하면 서버가 기록한다. 목록 조회, 비로그인 조회, 404, 관리자 상세 조회는 기록하지 않는다.
+- 만료·무효 토큰으로 조회하면 비로그인으로 처리한다.
+- V62: `support_notice.notice_type`(기존 행은 `NOTICE`), `support_notice_read(user_id, notice_id, read_at)` PK (user_id, notice_id). 다시 읽어도 최초 `read_at`을 유지한다.
+
 ## Migration 적용 순서
 현재 develop의 V32(회원 탈퇴) 이후 공지 V36 → V36.1, 약관 V37 순서로 적용한다.
 미병합 지도 migration은 V38 이상으로 재번호한 뒤 별도로 적용한다.
