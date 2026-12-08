@@ -56,9 +56,9 @@ import org.sopt.hashi.review.ReviewPort;
 import org.sopt.hashi.review.ReviewRewardedEvent;
 import org.sopt.hashi.user.UserPort;
 import org.sopt.hashi.user.UserWithdrawnEvent;
+import org.sopt.testsupport.SharedMySql;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.context.annotation.Bean;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -72,8 +72,6 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.testcontainers.containers.MySQLContainer;
-import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 /**
@@ -91,18 +89,12 @@ import org.testcontainers.junit.jupiter.Testcontainers;
         "hashi.notification.push.enabled=true"
 })
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
+@SharedMySql
 class NotificationModuleTest {
 
     private static final Long USER_ID = 7L;
     private static final Long OTHER_USER_ID = 8L;
     private static final Duration WAIT = Duration.ofSeconds(10);
-
-    @Container
-    @ServiceConnection
-    private static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.4")
-            .withDatabaseName("hashi_notification")
-            .withUsername("hashi")
-            .withPassword("hashi");
 
     @Autowired
     private NotificationService notificationService;

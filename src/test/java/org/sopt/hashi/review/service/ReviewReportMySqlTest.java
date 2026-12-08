@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.sql.SQLException;
-import java.sql.SQLException;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
@@ -37,8 +36,6 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.annotation.DirtiesContext;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 /** Flyway V58 스키마와 실제 MySQL 유니크 제약·잠금으로 리뷰 신고의 중복 방지를 검증한다. */
@@ -48,12 +45,8 @@ import org.testcontainers.junit.jupiter.Testcontainers;
         "kakao.client-id=test-client-id", "kakao.redirect-uri=https://app.hashi.test/callback",
         "hashi.storage.cloudfront-domain=https://cdn.hashi.test"})
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
+@SharedMySql
 class ReviewReportMySqlTest {
-
-    @DynamicPropertySource
-    static void mysql(DynamicPropertyRegistry registry) throws SQLException {
-        SharedMySql.registerDatabase(registry);
-    }
 
     @Autowired ReviewReportService reports;
     @Autowired ReviewRepository reviews;

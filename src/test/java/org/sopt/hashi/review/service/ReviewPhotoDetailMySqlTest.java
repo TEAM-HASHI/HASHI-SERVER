@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.math.BigDecimal;
-import java.sql.SQLException;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
@@ -38,8 +37,6 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.annotation.DirtiesContext;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 /** 실제 MySQL에서 사진 탭의 리뷰 사진이 리뷰 사진 상세로 이어지고, 삭제·차단·다른 식당을 막는지 검증한다. */
@@ -51,12 +48,8 @@ import org.testcontainers.junit.jupiter.Testcontainers;
         "spring.jpa.properties.hibernate.session_factory.statement_inspector="
                 + "org.sopt.hashi.review.service.ReviewPhotoDetailMySqlTest$CallerThreadSqlCounter"})
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
+@SharedMySql
 class ReviewPhotoDetailMySqlTest {
-
-    @DynamicPropertySource
-    static void mysql(DynamicPropertyRegistry registry) throws SQLException {
-        SharedMySql.registerDatabase(registry);
-    }
 
     @Autowired ReviewPhotoDetailService details;
     @Autowired RestaurantPhotoService photos;

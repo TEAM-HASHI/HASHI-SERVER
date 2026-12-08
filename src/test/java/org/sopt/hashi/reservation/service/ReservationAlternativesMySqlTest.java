@@ -7,7 +7,6 @@ import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.mock;
 
 import java.math.BigDecimal;
-import java.sql.SQLException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -52,8 +51,6 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.ComponentScan;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.annotation.DirtiesContext;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.annotation.Propagation;
@@ -66,6 +63,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 @Import({ReservationService.class, ReservationAlternativesMySqlTest.TestConfig.class})
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
+@SharedMySql
 class ReservationAlternativesMySqlTest {
 
     private static final Instant START = Instant.parse("2026-12-05T00:00:00Z");
@@ -78,11 +76,6 @@ class ReservationAlternativesMySqlTest {
         MutableClock japanClock() {
             return new MutableClock(new AtomicReference<>(START), JAPAN);
         }
-    }
-
-    @DynamicPropertySource
-    static void mysql(DynamicPropertyRegistry registry) throws SQLException {
-        SharedMySql.registerDatabase(registry);
     }
 
     private static final LocalDateTime SIX = LocalDateTime.of(2090, 4, 2, 18, 0);

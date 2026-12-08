@@ -2,7 +2,6 @@ package org.sopt.hashi.reservation.domain;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.sql.SQLException;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -20,8 +19,6 @@ import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.annotation.DirtiesContext;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -32,12 +29,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 @TestPropertySource(properties = "spring.jpa.hibernate.ddl-auto=validate")
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
+@SharedMySql
 class ReservationPaymentWindowMySqlTest {
-
-    @DynamicPropertySource
-    static void mysql(DynamicPropertyRegistry registry) throws SQLException {
-        SharedMySql.registerDatabase(registry);
-    }
 
     @Autowired ReservationRepository reservations;
     @Autowired TransactionTemplate transactions;

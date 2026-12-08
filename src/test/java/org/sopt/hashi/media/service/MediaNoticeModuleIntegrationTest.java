@@ -44,10 +44,10 @@ import org.sopt.hashi.media.internal.storage.MediaOriginalStorage;
 import org.sopt.hashi.media.internal.storage.OriginalObjectMetadata;
 import org.sopt.hashi.media.internal.storage.PresignedOriginalUpload;
 import org.sopt.hashi.shared.storage.FileStorage;
+import org.sopt.testsupport.SharedMySql;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.auditing.DateTimeProvider;
@@ -59,11 +59,7 @@ import org.springframework.modulith.test.Scenario;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
-import org.testcontainers.containers.MySQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
-@Testcontainers
 @ApplicationModuleTest
 @Import(MediaNoticeModuleIntegrationTest.Infrastructure.class)
 @TestPropertySource(properties = {
@@ -77,17 +73,11 @@ import org.testcontainers.junit.jupiter.Testcontainers;
         "hashi.storage.cloudfront-domain=https://cdn.hashi.test"
 })
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
+@SharedMySql
 class MediaNoticeModuleIntegrationTest {
 
     private static final CurrentActor ADMIN = new CurrentActor(ActorType.ADMIN, 7L);
     private static final String CHECKSUM = "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=";
-
-    @Container
-    @ServiceConnection
-    private static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.4")
-            .withDatabaseName("hashi_notice_media")
-            .withUsername("hashi")
-            .withPassword("hashi");
 
     @Autowired
     private MediaAssetService assetService;

@@ -3,7 +3,6 @@ package org.sopt.hashi.reservation.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import java.sql.SQLException;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
@@ -32,8 +31,6 @@ import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabas
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.annotation.DirtiesContext;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.IllegalTransactionStateException;
@@ -48,15 +45,11 @@ import org.springframework.transaction.support.TransactionTemplate;
 @TestPropertySource(properties = "spring.jpa.hibernate.ddl-auto=validate")
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
+@SharedMySql
 class ReservationPaymentNoticeMySqlTest {
 
     private static final Instant WAIT_START = Instant.parse("2026-11-27T01:00:00.123456Z");
     private static final Instant PROVISIONAL = WAIT_START.plusSeconds(86_400);
-
-    @DynamicPropertySource
-    static void mysql(DynamicPropertyRegistry registry) throws SQLException {
-        SharedMySql.registerDatabase(registry);
-    }
 
     @Autowired ReservationRepository reservations;
     @Autowired TransactionTemplate transactions;

@@ -2,7 +2,6 @@ package org.sopt.hashi.exchangerate.domain;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import java.math.BigDecimal;
-import java.sql.SQLException;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.util.List;
@@ -24,8 +23,6 @@ import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.modulith.test.ApplicationModuleTest;
 import org.springframework.test.annotation.DirtiesContext;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
@@ -35,6 +32,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
         "kakao.client-id=test-client-id", "kakao.redirect-uri=https://app.hashi.test/callback",
         "hashi.storage.cloudfront-domain=https://cdn.hashi.test"})
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
+@SharedMySql
 class ExchangeRateMySqlTest {
     @TestConfiguration(proxyBeanMethods = false)
     static class Clocks {
@@ -44,10 +42,6 @@ class ExchangeRateMySqlTest {
         }
     }
 
-    @DynamicPropertySource
-    static void mysql(DynamicPropertyRegistry registry) throws SQLException {
-        SharedMySql.registerDatabase(registry);
-    }
     @Autowired ExchangeRateStore store;
     @Autowired JdbcTemplate db;
     @MockitoBean CurrentActorProvider actors;

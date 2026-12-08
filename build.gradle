@@ -121,7 +121,7 @@ tasks.named('test') {
         excludeTags 'map-load', 'map-live', 'push-live'
     }
     def shard = providers.gradleProperty('ciTestShard').orNull
-    def domainPackages = ['org/sopt/hashi/restaurant/**', 'org/sopt/hashi/user/**', 'org/sopt/hashi/migration/**']
+    def domainPackages = ['org/sopt/hashi/restaurant/**', 'org/sopt/hashi/user/**']
     if (shard == 'domain') {
         include domainPackages
     } else if (shard == 'remaining') {
