@@ -181,6 +181,35 @@ class ReservationServiceTest {
     }
 
     @Test
+    void 예약_상세는_등록_식당의_지역과_음식_카테고리를_내려준다() {
+        ReservationService service = createService();
+        given(currentUserProvider.currentUserId()).willReturn(7L);
+        given(reservationRepository.findById(101L)).willReturn(Optional.of(standardReservation(101L, 10L)));
+        given(restaurantPort.findDetailById(10L)).willReturn(Optional.of(new RestaurantDetailInfo(
+                10L, "스시야", "寿司屋", "도쿄도 주오구", "도쿄", "교자", null, List.of(), null, null, null, 0L)));
+
+        ReservationDetailResponse response = service.getMyReservation(101L);
+
+        assertThat(response.restaurantArea()).isEqualTo("도쿄");
+        assertThat(response.restaurantFoodCategory()).isEqualTo("교자");
+    }
+
+    @Test
+    void 예약_상세는_어디든_예약이거나_식당을_찾지_못하면_지역과_음식_카테고리가_없다() {
+        ReservationService service = createService();
+        given(currentUserProvider.currentUserId()).willReturn(7L);
+        given(reservationRepository.findById(101L)).willReturn(Optional.of(anywhereReservation(101L)));
+        given(reservationRepository.findById(102L)).willReturn(Optional.of(standardReservation(102L, 10L)));
+        given(restaurantPort.findDetailById(10L)).willReturn(Optional.empty());
+
+        assertThat(List.of(service.getMyReservation(101L), service.getMyReservation(102L)))
+                .allSatisfy(response -> {
+                    assertThat(response.restaurantArea()).isNull();
+                    assertThat(response.restaurantFoodCategory()).isNull();
+                });
+    }
+
+    @Test
     void 예약_상세의_PROCESSING_asset은_legacy_URL로_우회하지_않는다() {
         ReservationService service = createService();
         UUID assetId = UUID.randomUUID();

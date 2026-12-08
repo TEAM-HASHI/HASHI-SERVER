@@ -358,7 +358,7 @@ public class ReservationService {
     }
 
     /**
-     * 유형별로 식당 표시 정보를 해석해 상세 응답을 만든다. ANYWHERE는 저장된 식당명·주소를 쓰고 일본어명·이미지는 없다.
+     * 유형별로 식당 표시 정보를 해석해 상세 응답을 만든다. ANYWHERE는 저장된 식당명·주소를 쓰고 일본어명·지역·음식 카테고리·이미지는 없다.
      * STANDARD는 RestaurantPort.findDetailById로 enrich하며, 식당이 없으면 이름만 fallback한다.
      */
     private ReservationDetailResponse toDetailResponse(Reservation reservation) {
@@ -376,6 +376,8 @@ public class ReservationService {
                 detail.map(RestaurantDetailInfo::name).orElse(UNKNOWN_RESTAURANT_NAME),
                 detail.map(RestaurantDetailInfo::nameJa).orElse(null),
                 detail.map(RestaurantDetailInfo::address).orElse(null),
+                detail.map(RestaurantDetailInfo::area).orElse(null),
+                detail.map(RestaurantDetailInfo::foodCategory).orElse(null),
                 thumbnail.url(),
                 thumbnail.image());
     }
