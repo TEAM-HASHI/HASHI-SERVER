@@ -44,6 +44,14 @@ public class AdminReservationService {
         return toResponse(info, mediaProjection);
     }
 
+    /** 환불 완료 처리 — 금액·상태 검증과 기록, 예약자 알림 발행은 reservation이 한다. */
+    public AdminReservationResponse completeRefund(Long reservationId, long refundedAmount) {
+        AdminReservationInfo info = reservationPort.completeRefundByAdmin(reservationId, refundedAmount);
+        MediaProjection mediaProjection = loadThumbnailProjection(
+                referenceList(info.restaurantImageReference()));
+        return toResponse(info, mediaProjection);
+    }
+
     public ReservationAlternativesInfo setAlternatives(Long id, SetReservationAlternativesRequest request) {
         return reservationPort.setAlternativesByAdmin(id, request.restaurantIds());
     }

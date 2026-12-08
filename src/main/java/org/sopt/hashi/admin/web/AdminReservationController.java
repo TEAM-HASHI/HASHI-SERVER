@@ -7,6 +7,7 @@ import org.sopt.hashi.admin.dto.AdminReservationListResponse;
 import org.sopt.hashi.admin.dto.AdminReservationResponse;
 import org.sopt.hashi.admin.dto.AdminReservationUserResponse;
 import org.sopt.hashi.admin.dto.ChangeReservationStatusRequest;
+import org.sopt.hashi.admin.dto.CompleteReservationRefundRequest;
 import org.sopt.hashi.admin.dto.SetReservationAlternativesRequest;
 import org.sopt.hashi.admin.service.AdminReservationService;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
@@ -25,7 +26,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-/** 어드민 예약 관리 API — 상태 변경·목록·예약자 조회. */
+/** 어드민 예약 관리 API — 상태 변경·환불 완료 처리·목록·예약자 조회. */
 @RestController
 @RequestMapping("/api/v1/admin/reservations")
 public class AdminReservationController {
@@ -46,6 +47,23 @@ public class AdminReservationController {
             @Valid @RequestBody ChangeReservationStatusRequest request) {
         return SuccessResponse.of(AdminSuccessCode.RESERVATION_STATUS_CHANGED,
                 adminReservationService.changeStatus(reservationId, request.status()));
+    }
+
+    /**
+     * 환불 완료 처리 — 운영이 송금을 마친 뒤 실제 환불 금액을 입력한다. 금액과 처리 시각을 기록하고 예약자에게 그 금액으로
+     * 환불 완료 알림을 보낸다. 취소된 예약에 한 번만 처리할 수 있고 처리한 뒤에는 금액을 바꿀 수 없다.
+     */
+    @ApiException(value = CommonErrorCode.class, codes = {"INVALID_INPUT", "UNAUTHORIZED", "FORBIDDEN"})
+    @ApiResponse(responseCode = "400", description = "환불 금액이 1원 미만이거나 예약 수수료보다 큽니다")
+    @ApiResponse(responseCode = "404", description = "예약을 찾을 수 없습니다")
+    @ApiResponse(responseCode = "409", description = "취소된 예약이 아니거나 이미 환불 완료 처리된 예약입니다")
+    @ApiSuccess(value = AdminSuccessCode.class, codes = {"RESERVATION_REFUND_COMPLETED"})
+    @PostMapping("/{reservationId}/refund")
+    public SuccessResponse<AdminReservationResponse> completeRefund(
+            @PathVariable Long reservationId,
+            @Valid @RequestBody CompleteReservationRefundRequest request) {
+        return SuccessResponse.of(AdminSuccessCode.RESERVATION_REFUND_COMPLETED,
+                adminReservationService.completeRefund(reservationId, request.refundedAmount()));
     }
 
     /** 자리를 확보하지 못한 예약을 실패 처리하고 확인된 대안 식당(0~3곳)을 교체한다. 대안 시간 등록은 중단됐다. */
