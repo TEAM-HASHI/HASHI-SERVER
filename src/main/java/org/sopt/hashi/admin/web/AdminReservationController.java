@@ -56,7 +56,7 @@ public class AdminReservationController {
     @ApiException(value = CommonErrorCode.class, codes = {"INVALID_INPUT", "UNAUTHORIZED", "FORBIDDEN"})
     @ApiResponse(responseCode = "400", description = "환불 금액이 1원 미만이거나 예약 수수료보다 큽니다")
     @ApiResponse(responseCode = "404", description = "예약을 찾을 수 없습니다")
-    @ApiResponse(responseCode = "409", description = "취소된 예약이 아니거나 이미 환불 완료 처리된 예약입니다")
+    @ApiResponse(responseCode = "409", description = "입금 안내 후 취소된 예약이 아니거나 이미 환불 완료 처리된 예약입니다")
     @ApiSuccess(value = AdminSuccessCode.class, codes = {"RESERVATION_REFUND_COMPLETED"})
     @PostMapping("/{reservationId}/refund")
     public SuccessResponse<AdminReservationResponse> completeRefund(
