@@ -3,34 +3,28 @@ package org.sopt.hashi.reservation.domain;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import java.sql.DriverManager;
 import java.sql.SQLIntegrityConstraintViolationException;
 import java.time.LocalDateTime;
+import javax.sql.DataSource;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
-import org.testcontainers.containers.MySQLContainer;
-import org.testcontainers.junit.jupiter.Container;
+import org.sopt.testsupport.MySqlSchema;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 /** V60: 기존 실패 예약의 실패 시각 백필, 재요청 작성 기록 테이블, 진행 중 재요청 유일성을 기존 데이터 위에서 검증한다. */
 @Testcontainers(disabledWithoutDocker = true)
 class ReservationRebookingMigrationTest {
 
-    @Container
-    static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.4")
-            .withDatabaseName("hashi").withUsername("hashi").withPassword("hashi");
-
     private static final String INSERT = "insert into reservation(id,user_id,reserver_name,reservation_type,"
             + "restaurant_name,restaurant_address,reserved_at,adult_count,teen_count,child_count,reservation_status,"
             + "payment_status,amount,used_point,created_at,updated_at) values ";
 
     @Test
-    void V60_기존_실패_예약만_수정_시각으로_실패_시각을_채우고_대안_시간_테이블은_남긴다() throws Exception {
-        Flyway beforeV60 = Flyway.configure().dataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword())
-                .locations("classpath:db/migration").target("59?").cleanDisabled(false).load();
-        beforeV60.clean();
+    void V60_기존_실패_예약만_수정_시각으로_실패_시각을_채우고_대안_시간_테이블은_남긴다(@MySqlSchema DataSource database) throws Exception {
+        Flyway beforeV60 = Flyway.configure().dataSource(database)
+                .locations("classpath:db/migration").target("59?").load();
         beforeV60.migrate();
-        try (var connection = DriverManager.getConnection(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
+        try (var connection = database.getConnection();
              var statement = connection.createStatement()) {
             statement.executeUpdate(INSERT
                     + "(1,7,'예약자','ANYWHERE','식당','주소','2090-01-01 18:00:00',1,0,0,'FAILED','CANCELED',4000,0,"
@@ -40,11 +34,11 @@ class ReservationRebookingMigrationTest {
             statement.executeUpdate("insert into reservation_alternative_time(reservation_id,reserved_at) "
                     + "values (1,'2090-01-01 19:00:00')");
         }
-        Flyway latest = Flyway.configure().dataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword())
+        Flyway latest = Flyway.configure().dataSource(database)
                 .locations("classpath:db/migration").validateOnMigrate(true).load();
         latest.migrate();
         assertThat(latest.validateWithResult().validationSuccessful).isTrue();
-        try (var connection = DriverManager.getConnection(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
+        try (var connection = database.getConnection();
              var statement = connection.createStatement()) {
             try (var result = statement.executeQuery("select id, failed_at, updated_at from reservation order by id")) {
                 assertThat(result.next()).isTrue();
@@ -77,23 +71,22 @@ class ReservationRebookingMigrationTest {
     }
 
     @Test
-    void V60_실패_예약당_재요청_자리는_하나이고_고객이_취소해_비운_재요청만_유일성에서_빠진다() throws Exception {
-        Flyway beforeV60 = Flyway.configure().dataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword())
-                .locations("classpath:db/migration").target("59?").cleanDisabled(false).load();
-        beforeV60.clean();
+    void V60_실패_예약당_재요청_자리는_하나이고_고객이_취소해_비운_재요청만_유일성에서_빠진다(@MySqlSchema DataSource database) throws Exception {
+        Flyway beforeV60 = Flyway.configure().dataSource(database)
+                .locations("classpath:db/migration").target("59?").load();
         beforeV60.migrate();
         String row = "7,'예약자','ANYWHERE','식당','주소','2090-01-01 18:00:00',1,0,0,";
-        try (var connection = DriverManager.getConnection(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
+        try (var connection = database.getConnection();
              var statement = connection.createStatement()) {
             // V60 전에 이미 있던 재요청(원 예약당 1건)
             statement.executeUpdate(INSERT.replace("updated_at)", "updated_at,original_reservation_id)")
                     + "(1," + row + "'FAILED','CANCELED',4000,0,'2026-12-01 09:00:00','2026-12-01 09:00:00',null),"
                     + "(2," + row + "'REQUESTED','PENDING',4000,0,'2026-12-01 09:00:00','2026-12-01 09:00:00',1)");
         }
-        Flyway.configure().dataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword())
+        Flyway.configure().dataSource(database)
                 .locations("classpath:db/migration").load().migrate();
         String insertChild = INSERT.replace("updated_at)", "updated_at,original_reservation_id)");
-        try (var connection = DriverManager.getConnection(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
+        try (var connection = database.getConnection();
              var statement = connection.createStatement()) {
             // 진행 중인 재요청이 있으면 같은 실패 예약에 두 번째 재요청을 넣을 수 없다
             assertThatThrownBy(() -> statement.executeUpdate(insertChild + "(3," + row

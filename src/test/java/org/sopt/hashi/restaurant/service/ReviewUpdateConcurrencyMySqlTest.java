@@ -4,11 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.BDDMockito.given;
 
 import java.math.BigDecimal;
-import java.sql.Connection;
-import java.sql.DriverManager;
-import java.sql.ResultSet;
-import java.sql.SQLException;
-import java.sql.Statement;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -33,10 +28,11 @@ import org.sopt.hashi.review.service.MyReviewService;
 import org.sopt.hashi.shared.storage.FileStorage;
 import org.sopt.hashi.point.PointPort;
 import org.sopt.hashi.user.UserPort;
+import org.sopt.testsupport.MySqlLockWaits;
+import org.sopt.testsupport.SharedMySql;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.annotation.DirtiesContext;
@@ -45,8 +41,6 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.testcontainers.containers.MySQLContainer;
-import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 @Testcontainers(disabledWithoutDocker = true)
@@ -56,16 +50,12 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 @TestPropertySource(properties = "spring.jpa.hibernate.ddl-auto=validate")
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
+@SharedMySql
 class ReviewUpdateConcurrencyMySqlTest {
-
     private static final Long USER_ID = 7L;
 
-    @Container
-    @ServiceConnection
-    private static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.4")
-            .withDatabaseName("hashi")
-            .withUsername("hashi")
-            .withPassword("hashi");
+    @Autowired
+    private MySqlLockWaits lockWaits;
 
     @Autowired
     private MyReviewService myReviewService;
@@ -154,7 +144,7 @@ class ReviewUpdateConcurrencyMySqlTest {
                 reviewId,
                 updateRequest(4, "두 번째 요청이 반영한 리뷰 내용입니다.")));
         try {
-            awaitMySqlRowLockCompetition("review");
+            lockWaits.awaitOn("review");
         } finally {
             allowFirstCommit.countDown();
         }
@@ -184,7 +174,7 @@ class ReviewUpdateConcurrencyMySqlTest {
 
         Future<?> delete = executor.submit(() -> myReviewService.deleteMyReview(reviewId));
         try {
-            awaitMySqlRowLockCompetition("review");
+            lockWaits.awaitOn("review");
         } finally {
             allowUpdateCommit.countDown();
         }
@@ -217,7 +207,7 @@ class ReviewUpdateConcurrencyMySqlTest {
                 secondReviewId,
                 updateRequest(4, "두 번째 리뷰에 반영되는 수정 내용입니다.")));
         try {
-            awaitMySqlRowLockCompetition("restaurant");
+            lockWaits.awaitOn("restaurant");
         } finally {
             allowFirstCommit.countDown();
         }
@@ -288,34 +278,6 @@ class ReviewUpdateConcurrencyMySqlTest {
         assertThat(restaurant.getRatingSum()).isEqualTo(ratingSum);
         assertThat(restaurant.getReviewCount()).isEqualTo(reviewCount);
         assertThat(restaurant.getRating()).isEqualByComparingTo(rating);
-    }
-
-    private void awaitMySqlRowLockCompetition(String tableName)
-            throws SQLException, InterruptedException {
-        try (Connection connection = DriverManager.getConnection(
-                MYSQL.getJdbcUrl(), "root", MYSQL.getPassword());
-             Statement statement = connection.createStatement()) {
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-            while (System.nanoTime() < deadline) {
-                try (ResultSet resultSet = statement.executeQuery("""
-                        SELECT COUNT(*)
-                        FROM performance_schema.data_lock_waits waits
-                        JOIN performance_schema.data_locks requested
-                          ON requested.engine = waits.engine
-                         AND requested.engine_lock_id = waits.requesting_engine_lock_id
-                        WHERE requested.object_schema = DATABASE()
-                          AND requested.object_name = '%s'
-                        """.formatted(tableName))) {
-                    resultSet.next();
-                    if (resultSet.getInt(1) > 0) {
-                        return;
-                    }
-                }
-                Thread.sleep(50);
-            }
-        }
-        throw new AssertionError("MySQL %s row lock 경쟁이 제한 시간 안에 관찰되지 않았습니다"
-                .formatted(tableName));
     }
 
     private void await(CountDownLatch latch, String description) {

@@ -6,10 +6,8 @@ import static org.mockito.BDDMockito.given;
 
 import java.math.BigDecimal;
 import java.sql.Connection;
-import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
-import java.sql.SQLException;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -47,17 +45,16 @@ import org.sopt.hashi.restaurant.migration.RestaurantMediaBackfillCheckpointStor
 import org.sopt.hashi.restaurant.migration.RestaurantMediaBackfillCheckpointStore.Lease;
 import org.sopt.hashi.restaurant.migration.RestaurantMediaBackfillCheckpointStore.Snapshot;
 import org.sopt.hashi.restaurant.service.RestaurantService;
+import org.sopt.testsupport.MySqlLockWaits;
+import org.sopt.testsupport.SharedMySql;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.InvalidDataAccessApiUsageException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.testcontainers.containers.MySQLContainer;
-import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 /** 실제 media claim과 식당 association·checkpoint의 교차 transaction을 검증하는 전체 통합 gate. */
@@ -72,20 +69,16 @@ import org.testcontainers.junit.jupiter.Testcontainers;
         "hashi.restaurant.media-backfill.enabled=false"
 })
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
+@SharedMySql
 class RestaurantMediaBackfillPersistenceIntegrationTest {
-
     private static final Duration LEASE_DURATION = Duration.ofMinutes(5);
     private static final String SPEC_DIGEST =
             "1b5759a9285732133699114e21101b3b9b43b5cd8e208bf1246d059f4293634f";
     private static final String SOURCE_CHECKSUM =
             "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=";
 
-    @Container
-    @ServiceConnection
-    private static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.4")
-            .withDatabaseName("hashi")
-            .withUsername("hashi")
-            .withPassword("hashi");
+    @Autowired
+    private MySqlLockWaits lockWaits;
 
     @Autowired
     private RestaurantMediaBackfillCheckpointStore checkpointStore;
@@ -192,8 +185,7 @@ class RestaurantMediaBackfillPersistenceIntegrationTest {
                 RestaurantMediaBackfillMode.ATTACH, 10L, Duration.ofSeconds(3)).lease();
         ExecutorService executor = Executors.newSingleThreadExecutor();
 
-        try (Connection connection = DriverManager.getConnection(
-                MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword())) {
+        try (Connection connection = jdbcTemplate.getDataSource().getConnection()) {
             connection.setAutoCommit(false);
             try (PreparedStatement statement = connection.prepareStatement("""
                     SELECT run_id FROM restaurant_media_backfill_checkpoint WHERE run_id = ? FOR UPDATE
@@ -206,7 +198,7 @@ class RestaurantMediaBackfillPersistenceIntegrationTest {
             Future<?> progress = executor.submit(() -> checkpointStore.recordProgress(
                     lease, 1L, RestaurantMediaBackfillOutcome.SKIPPED, LEASE_DURATION));
             try {
-                awaitTableLockWait("restaurant_media_backfill_checkpoint");
+                lockWaits.awaitOn("restaurant_media_backfill_checkpoint");
                 awaitLeaseExpiry(runId);
             } finally {
                 connection.commit();
@@ -231,8 +223,7 @@ class RestaurantMediaBackfillPersistenceIntegrationTest {
                 RestaurantMediaBackfillMode.ATTACH, 10L, Duration.ofSeconds(3)).lease();
         ExecutorService executor = Executors.newSingleThreadExecutor();
 
-        try (Connection connection = DriverManager.getConnection(
-                MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword())) {
+        try (Connection connection = jdbcTemplate.getDataSource().getConnection()) {
             connection.setAutoCommit(false);
             try (PreparedStatement statement = connection.prepareStatement("""
                     SELECT run_id FROM restaurant_media_backfill_checkpoint WHERE run_id = ? FOR UPDATE
@@ -244,7 +235,7 @@ class RestaurantMediaBackfillPersistenceIntegrationTest {
             }
             Future<Boolean> pause = executor.submit(() -> checkpointStore.pause(lease));
             try {
-                awaitTableLockWait("restaurant_media_backfill_checkpoint");
+                lockWaits.awaitOn("restaurant_media_backfill_checkpoint");
                 awaitLeaseExpiry(runId);
             } finally {
                 connection.commit();
@@ -473,7 +464,7 @@ class RestaurantMediaBackfillPersistenceIntegrationTest {
             Future<RestaurantMediaBackfillOutcome> attach = executor.submit(() ->
                     attachmentService.attachAndRecord(stale, info(asset), lease, LEASE_DURATION));
             try {
-                awaitTableLockWait("restaurant");
+                lockWaits.awaitOn("restaurant");
             } finally {
                 allowCommit.countDown();
             }
@@ -583,32 +574,6 @@ class RestaurantMediaBackfillPersistenceIntegrationTest {
                         menuId, "변경 메뉴", "변경 설명", "menus/new.jpg", null,
                         "JPY", BigDecimal.valueOf(2_000), false)),
                 null, null, null);
-    }
-
-    private void awaitTableLockWait(String tableName) throws SQLException, InterruptedException {
-        try (Connection connection = DriverManager.getConnection(
-                MYSQL.getJdbcUrl(), "root", MYSQL.getPassword());
-             PreparedStatement statement = connection.prepareStatement("""
-                     SELECT COUNT(*)
-                     FROM performance_schema.data_lock_waits waits
-                     JOIN performance_schema.data_locks requested
-                       ON requested.ENGINE_LOCK_ID = waits.REQUESTING_ENGINE_LOCK_ID
-                     WHERE requested.OBJECT_SCHEMA = ? AND requested.OBJECT_NAME = ?
-                     """)) {
-            statement.setString(1, MYSQL.getDatabaseName());
-            statement.setString(2, tableName);
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-            while (System.nanoTime() < deadline) {
-                try (ResultSet resultSet = statement.executeQuery()) {
-                    resultSet.next();
-                    if (resultSet.getInt(1) > 0) {
-                        return;
-                    }
-                }
-                Thread.sleep(50);
-            }
-        }
-        throw new AssertionError("backfill row-lock wait was not observed");
     }
 
     private void awaitLeaseExpiry(UUID runId) throws InterruptedException {

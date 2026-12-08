@@ -81,6 +81,7 @@ import org.sopt.hashi.restaurant.internal.map.MapSessionProperties;
 import org.sopt.hashi.restaurant.internal.map.MapSessionLimits;
 import org.sopt.hashi.restaurant.internal.map.RedisMapSessionStore;
 import org.sopt.hashi.shared.storage.FileStorage;
+import org.sopt.testsupport.SharedMySql;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.config.BeanFactoryPostProcessor;
 import org.springframework.beans.factory.config.BeanPostProcessor;
@@ -120,7 +121,6 @@ import org.springframework.web.servlet.HandlerInterceptor;
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.MySQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.utility.DockerImageName;
@@ -132,6 +132,7 @@ import org.testcontainers.utility.DockerImageName;
         JwtAuthenticationFilter.class, JwtProvider.class, CookieUtil.class, OriginValidator.class,
         JwtAuthenticationEntryPoint.class, JwtAccessDeniedHandler.class})
 @TestPropertySource(properties = {
+        "spring.datasource.hikari.data-source-properties.[serverTimezone]=Asia/Seoul",
         "spring.jpa.hibernate.ddl-auto=validate", "spring.flyway.enabled=true",
         "spring.jpa.properties.hibernate.generate_statistics=true",
         "jwt.secret=test-secret-key-must-be-at-least-32-bytes-long",
@@ -145,6 +146,7 @@ import org.testcontainers.utility.DockerImageName;
         "hashi.restaurant.map.supported-bounds.west=-1", "hashi.restaurant.map.supported-bounds.east=2"
 })
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
+@SharedMySql
 class RestaurantMapPageIntegrationTest {
     private static final Clock CLOCK = Clock.system(ZoneId.of("Asia/Tokyo"));
     private static final DateTimeFormatter UTC_DATETIME = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss.SSSSSS");
@@ -153,10 +155,6 @@ class RestaurantMapPageIntegrationTest {
     private static final MapSearchCriteria CRITERIA = MapSearchCriteria.of(
             MapQueryBounds.parse("0", "1", "0", "1"), null, "sushi", "restaurant", "fixture");
 
-    @Container @ServiceConnection
-    static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.4")
-            .withDatabaseName("map_pages").withUsername("hashi").withPassword("hashi")
-            .withUrlParam("serverTimezone", "Asia/Seoul");
     @Container @ServiceConnection(name = "redis")
     static final GenericContainer<?> REDIS = new GenericContainer<>(DockerImageName.parse(
             "redis@sha256:858f009f9709ce576febc734aa78b8f6d624b82571f9ddb6bda4377c833b3499"))

@@ -12,8 +12,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.math.BigDecimal;
-import java.sql.DriverManager;
-import java.sql.SQLException;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -44,6 +42,8 @@ import org.sopt.hashi.restaurant.internal.map.MapSessionProperties;
 import org.sopt.hashi.restaurant.internal.map.GeocodingProvider;
 import org.sopt.hashi.restaurant.internal.map.LocationJobScheduler;
 import org.sopt.hashi.shared.storage.FileStorage;
+import org.sopt.testsupport.MySqlLockWaits;
+import org.sopt.testsupport.SharedMySql;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -59,7 +59,6 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.MySQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.utility.DockerImageName;
@@ -78,13 +77,11 @@ import org.testcontainers.utility.DockerImageName;
         "hashi.restaurant.map.supported-bounds.west=-1", "hashi.restaurant.map.supported-bounds.east=2"
 })
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
+@SharedMySql
 class MapRegionAdminIntegrationTest {
     private static final Clock CLOCK = Clock.systemUTC();
     private static final String REGIONS = "/api/v1/admin/map-regions";
     private static final String ASSIGN = "/api/v1/admin/restaurants/{id}/map-region";
-    @Container @ServiceConnection
-    static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.4")
-            .withDatabaseName("admin_regions").withUsername("hashi").withPassword("hashi");
     @Container @ServiceConnection(name = "redis")
     static final GenericContainer<?> REDIS = new GenericContainer<>(DockerImageName.parse(
             "redis@sha256:858f009f9709ce576febc734aa78b8f6d624b82571f9ddb6bda4377c833b3499"))
@@ -95,6 +92,9 @@ class MapRegionAdminIntegrationTest {
         registry.add("hashi.restaurant.map.redis.host", REDIS::getHost);
         registry.add("hashi.restaurant.map.redis.port", () -> REDIS.getMappedPort(6379));
     }
+
+    @Autowired
+    private MySqlLockWaits lockWaits;
 
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper mapper;
@@ -384,7 +384,7 @@ class MapRegionAdminIntegrationTest {
             java.util.concurrent.Future<Long> attempt = transactions.execute(status -> {
                 Restaurant locked = restaurants.findByIdForUpdate(id).orElseThrow();
                 var future = executor.submit(() -> port.assignMapRegionByAdmin(id, region));
-                awaitRestaurantLock();
+                lockWaits.awaitOn("restaurant");
                 if (deleted) {
                     locked.softDelete();
                 } else {
@@ -402,34 +402,6 @@ class MapRegionAdminIntegrationTest {
                         .isEqualTo(region);
             }
         }
-    }
-
-    private void awaitRestaurantLock() {
-        try (var connection = DriverManager.getConnection(MYSQL.getJdbcUrl(), "root", MYSQL.getPassword());
-             var statement = connection.createStatement()) {
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-            while (System.nanoTime() < deadline) {
-                try (var result = statement.executeQuery("""
-                        SELECT COUNT(*) FROM performance_schema.data_lock_waits waits
-                        JOIN performance_schema.data_locks requested
-                          ON requested.engine = waits.engine
-                         AND requested.engine_lock_id = waits.requesting_engine_lock_id
-                        WHERE requested.object_schema = DATABASE() AND requested.object_name = 'restaurant'
-                        """)) {
-                    result.next();
-                    if (result.getInt(1) > 0) {
-                        return;
-                    }
-                }
-                TimeUnit.MILLISECONDS.sleep(25);
-            }
-        } catch (SQLException exception) {
-            throw new IllegalStateException(exception);
-        } catch (InterruptedException exception) {
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException(exception);
-        }
-        throw new AssertionError("식당 row lock 대기를 제한 시간 안에 관찰하지 못했습니다.");
     }
 
     private long fixture() {

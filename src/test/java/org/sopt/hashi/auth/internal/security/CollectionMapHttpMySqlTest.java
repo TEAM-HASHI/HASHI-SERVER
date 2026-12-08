@@ -42,12 +42,11 @@ import org.sopt.hashi.user.collection.domain.RestaurantCollectionRepository;
 import org.sopt.hashi.user.collection.domain.SavedRestaurantRepository;
 import org.sopt.hashi.user.collection.dto.MoveSavedRestaurantsRequest;
 import org.sopt.hashi.user.collection.dto.UpdateRestaurantCollectionRequest;
-import org.sopt.hashi.user.collection.service.CollectionMapQueryService;
-import org.sopt.hashi.user.collection.service.CollectionMapSnapshotStore;
 import org.sopt.hashi.user.collection.service.RestaurantCollectionService;
 import org.sopt.hashi.user.collection.web.CollectionMapController;
 import org.sopt.hashi.user.domain.User;
 import org.sopt.hashi.user.domain.UserRepository;
+import org.sopt.testsupport.SharedMySql;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.ImportAutoConfiguration;
 import org.springframework.boot.autoconfigure.domain.EntityScan;
@@ -67,14 +66,10 @@ import org.springframework.orm.jpa.EntityManagerHolder;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
-import org.testcontainers.containers.MySQLContainer;
-import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 /** 실제 HTTP/OSIV/컬렉션 JPA만 로딩한다. 다른 도메인 구현은 Port로 격리한다. */
@@ -94,17 +89,8 @@ import org.testcontainers.junit.jupiter.Testcontainers;
         "kakao.redirect-uri=https://app.hashi.com/callback", "hashi.cors.allowed-origins=https://app.hashi.com",
         "springdoc.api-docs.enabled=false", "springdoc.swagger-ui.enabled=false"
 })
+@SharedMySql
 class CollectionMapHttpMySqlTest {
-    @Container
-    static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.4")
-            .withDatabaseName("hashi").withUsername("hashi").withPassword("hashi");
-
-    @DynamicPropertySource
-    static void database(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", MYSQL::getJdbcUrl);
-        registry.add("spring.datasource.username", MYSQL::getUsername);
-        registry.add("spring.datasource.password", MYSQL::getPassword);
-    }
 
     @TestConfiguration
     @EntityScan(basePackageClasses = RestaurantCollection.class)

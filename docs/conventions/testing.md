@@ -87,6 +87,60 @@ class ReviewModuleTest {
 }
 ```
 
+### 공유 MySQL로 통합 테스트 작성하기
+
+Spring 테스트에서 실제 MySQL의 제약 조건, 정렬, 트랜잭션을 검증할 때는 테스트 클래스에 `@SharedMySql`을 붙인다. 같은 테스트 JVM의 클래스들이 MySQL 8.4 서버 하나를 사용하고, 각 클래스의 Spring 컨텍스트에는 전용 DB와 계정이 주어진다. 테이블을 조회할 때는 주입받은 Repository나 `JdbcTemplate`을 사용한다.
+
+아래 예시는 Flyway가 만든 메뉴 이미지의 유일 인덱스를 확인한다. `@DataJpaTest`에서는 `replace = NONE`으로 Spring이 공유 MySQL 연결을 유지하게 한다.
+
+```java
+package org.sopt.hashi.restaurant.domain;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import org.junit.jupiter.api.Test;
+import org.sopt.testsupport.SharedMySql;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
+import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
+import org.springframework.jdbc.core.JdbcTemplate;
+
+@DataJpaTest(properties = {"spring.flyway.enabled=true", "spring.jpa.hibernate.ddl-auto=validate"})
+@AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
+@SharedMySql
+class RestaurantMenuIndexTest {
+    @Autowired JdbcTemplate jdbc;
+
+    @Test
+    void 메뉴_이미지_asset_ID에는_유일_인덱스가_있다() {
+        Integer count = jdbc.queryForObject("""
+                SELECT COUNT(*) FROM information_schema.statistics
+                WHERE table_schema = DATABASE() AND table_name = 'restaurant_menu'
+                  AND index_name = 'uq_restaurant_menu_asset_id'
+                  AND column_name = 'image_asset_id' AND non_unique = 0
+                """, Integer.class);
+        assertThat(count).isEqualTo(1);
+    }
+}
+```
+
+Docker를 켜고 저장소 루트에서 `bash gradlew test --tests 'org.sopt.hashi.restaurant.domain.RestaurantMenuIndexTest'`로 실행한다. `@DataJpaTest`의 기본 트랜잭션은 테스트가 끝나면 롤백된다. 같은 클래스의 메서드는 DB를 공유하므로 실제 커밋, 별도 스레드, HTTP 요청의 변경까지 매번 초기화해야 하는 Spring 클래스에는 `@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)`를 추가한다. Spring 컨텍스트와 Flyway가 메서드마다 새 DB에서 시작한다. [서비스 테스트 예시](../../src/test/java/org/sopt/hashi/restaurant/service/RestaurantMenuSortMySqlTest.java)
+
+Flyway 버전을 지정하거나 JDBC로 DDL을 실행하는 테스트는 메서드에 `@MySqlSchema DataSource`를 받는다. 파라미터 테스트의 각 케이스도 빈 DB에서 시작한다. 같은 케이스의 `@BeforeEach`와 테스트 메서드는 같은 DB를 받고, JUnit이 종료 처리에서 DB와 계정을 삭제한다. 작성자가 테이블명에 접두사를 붙이거나 `Flyway.clean()`을 호출할 필요가 없다. [버전별 마이그레이션 예시](../../src/test/java/org/sopt/hashi/migration/FlywayMigrationTest.java)
+
+```java
+@Test
+void V15에서_미디어_설정이_생성된다(@MySqlSchema DataSource database) {
+    Flyway.configure().dataSource(database).target("15").load().migrate();
+    var jdbc = new JdbcTemplate(database);
+    assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM media_pipeline_config", Integer.class)).isOne();
+}
+```
+
+잠금 경합을 검증하는 Spring 테스트에서는 `@Autowired MySqlLockWaits lockWaits`를 주입하고 `lockWaits.awaitOn("image_asset")`를 호출한다. 두 트랜잭션이 모두 대기해야 하면 두 번째 인자로 `2`를 전달한다. 관찰 범위는 현재 DB의 해당 테이블이다. [잠금 경합 예시](../../src/test/java/org/sopt/hashi/media/service/MediaPortIntegrationTest.java)
+
+기존 테스트를 옮길 때는 MySQL `@Container` 필드와 그 필드의 `@ServiceConnection` 또는 MySQL 접속 정보를 등록하던 `@DynamicPropertySource`를 제거한다. 서버 전역 설정(`SET GLOBAL`), 기동 옵션 또는 특정 버전 자체를 검증하는 테스트는 전용 MySQL을 사용한다. Redis처럼 함께 사용하는 컨테이너도 기존 설정을 유지한다. [전역 로그 설정 예시](../../src/test/java/org/sopt/hashi/restaurant/migration/LocationMaintenanceMySqlTest.java)
+
 ---
 
 ## 3. 이벤트 테스트

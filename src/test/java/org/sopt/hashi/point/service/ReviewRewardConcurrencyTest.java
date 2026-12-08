@@ -8,10 +8,6 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 
 import java.math.BigDecimal;
-import java.sql.Connection;
-import java.sql.DriverManager;
-import java.sql.ResultSet;
-import java.sql.Statement;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -49,11 +45,12 @@ import org.sopt.hashi.shared.storage.FileStorage;
 import org.sopt.hashi.user.block.service.UserBlockService;
 import org.sopt.hashi.user.domain.User;
 import org.sopt.hashi.user.domain.UserRepository;
+import org.sopt.testsupport.MySqlLockWaits;
+import org.sopt.testsupport.SharedMySql;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
 import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.context.annotation.ComponentScan;
 import org.springframework.context.annotation.FilterType;
 import org.springframework.context.annotation.Import;
@@ -65,11 +62,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.testcontainers.containers.MySQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
-@Testcontainers
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Import({ReviewWriteService.class, PointService.class, PointPortImpl.class,
@@ -77,14 +70,10 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 @TestPropertySource(properties = {"spring.flyway.enabled=true", "spring.jpa.hibernate.ddl-auto=validate"})
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
+@SharedMySql
 class ReviewRewardConcurrencyTest {
-
-    @Container
-    @ServiceConnection
-    static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.4")
-            .withDatabaseName("review_reward_test")
-            .withUsername("hashi")
-            .withPassword("hashi");
+    @Autowired
+    private MySqlLockWaits lockWaits;
 
     @Autowired ReservationRepository reservations;
     @Autowired ReviewWriteService reviewService;
@@ -149,7 +138,7 @@ class ReviewRewardConcurrencyTest {
         try {
             assertThat(firstReviewWritten.await(10, TimeUnit.SECONDS)).isTrue();
             second = executor.submit(() -> reviewService.create(reviewRequest(secondReservation)));
-            awaitUserRowLockWait();
+            lockWaits.awaitOn("users");
         } finally {
             allowFirstCommit.countDown();
         }
@@ -208,32 +197,6 @@ class ReviewRewardConcurrencyTest {
         } catch (ExecutionException exception) {
             return exception.getCause();
         }
-    }
-
-    private void awaitUserRowLockWait() throws Exception {
-        try (Connection connection = DriverManager.getConnection(
-                MYSQL.getJdbcUrl(), "root", MYSQL.getPassword());
-             Statement statement = connection.createStatement()) {
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-            while (System.nanoTime() < deadline) {
-                try (ResultSet result = statement.executeQuery("""
-                        SELECT COUNT(*)
-                        FROM performance_schema.data_lock_waits waits
-                        JOIN performance_schema.data_locks requested
-                          ON requested.engine = waits.engine
-                         AND requested.engine_lock_id = waits.requesting_engine_lock_id
-                        WHERE requested.object_schema = DATABASE()
-                          AND requested.object_name = 'users'
-                        """)) {
-                    result.next();
-                    if (result.getInt(1) > 0) {
-                        return;
-                    }
-                }
-                Thread.sleep(25);
-            }
-        }
-        throw new AssertionError("the second review did not wait on the real users row lock");
     }
 
     private static void await(CountDownLatch latch, String description) {

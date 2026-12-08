@@ -3,21 +3,16 @@ package org.sopt.hashi.reservation.domain;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import java.sql.DriverManager;
 import java.sql.SQLException;
+import javax.sql.DataSource;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
-import org.testcontainers.containers.MySQLContainer;
-import org.testcontainers.junit.jupiter.Container;
+import org.sopt.testsupport.MySqlSchema;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 /** V61: 어디든 예약 식당명 컬럼을 200자로 넓히고 기존 식당명·200자 초과 주소를 보존한다. */
 @Testcontainers(disabledWithoutDocker = true)
 class AnywhereRestaurantTextMigrationTest {
-
-    @Container
-    static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.4")
-            .withDatabaseName("hashi").withUsername("hashi").withPassword("hashi");
 
     private static String insert(long id, String name, String address) {
         return "insert into reservation(id,user_id,reserver_name,reservation_type,restaurant_name,restaurant_address,"
@@ -27,24 +22,23 @@ class AnywhereRestaurantTextMigrationTest {
     }
 
     @Test
-    void V61_식당명을_200자까지_저장하고_기존_데이터를_자르지_않는다() throws Exception {
+    void V61_식당명을_200자까지_저장하고_기존_데이터를_자르지_않는다(@MySqlSchema DataSource database) throws Exception {
         String oldName = "名".repeat(100);
         String longAddress = "住".repeat(255);
-        Flyway beforeV61 = Flyway.configure().dataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword())
-                .locations("classpath:db/migration").target("60?").cleanDisabled(false).load();
-        beforeV61.clean();
+        Flyway beforeV61 = Flyway.configure().dataSource(database)
+                .locations("classpath:db/migration").target("60?").load();
         beforeV61.migrate();
-        try (var connection = DriverManager.getConnection(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
+        try (var connection = database.getConnection();
              var statement = connection.createStatement()) {
             statement.executeUpdate(insert(1, oldName, longAddress));
             assertThatThrownBy(() -> statement.executeUpdate(insert(2, "名".repeat(101), "도쿄")))
                     .isInstanceOf(SQLException.class);
         }
-        Flyway latest = Flyway.configure().dataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword())
+        Flyway latest = Flyway.configure().dataSource(database)
                 .locations("classpath:db/migration").validateOnMigrate(true).load();
         latest.migrate();
         assertThat(latest.validateWithResult().validationSuccessful).isTrue();
-        try (var connection = DriverManager.getConnection(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
+        try (var connection = database.getConnection();
              var statement = connection.createStatement()) {
             statement.executeUpdate(insert(3, "名".repeat(200), "住".repeat(200)));
             assertThatThrownBy(() -> statement.executeUpdate(insert(4, "名".repeat(201), "도쿄")))

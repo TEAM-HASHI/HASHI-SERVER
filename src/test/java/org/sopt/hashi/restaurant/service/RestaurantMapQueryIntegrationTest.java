@@ -60,12 +60,12 @@ import org.sopt.hashi.restaurant.internal.map.MapQueryProperties;
 import org.sopt.hashi.shared.error.BusinessException;
 import org.sopt.hashi.shared.error.CommonErrorCode;
 import org.sopt.hashi.shared.storage.FileStorage;
+import org.sopt.testsupport.SharedMySql;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.support.BeanDefinitionRegistry;
 import org.springframework.beans.factory.config.BeanFactoryPostProcessor;
 import org.springframework.boot.autoconfigure.orm.jpa.HibernatePropertiesCustomizer;
 import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.jpa.repository.config.EnableJpaAuditing;
@@ -79,14 +79,11 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.testcontainers.containers.MySQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
-@Testcontainers
 @ApplicationModuleTest
 @Import(RestaurantMapQueryIntegrationTest.Infrastructure.class)
 @TestPropertySource(properties = {
+        "spring.datasource.hikari.data-source-properties.[serverTimezone]=Asia/Seoul",
         "spring.jpa.hibernate.ddl-auto=validate",
         "spring.jpa.properties.hibernate.generate_statistics=true",
         "spring.datasource.hikari.transaction-isolation=TRANSACTION_READ_COMMITTED",
@@ -98,6 +95,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 })
 @Transactional
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
+@SharedMySql
 class RestaurantMapQueryIntegrationTest {
 
     private static final Instant NOW = Instant.parse("2026-01-01T00:00:00Z");
@@ -106,12 +104,6 @@ class RestaurantMapQueryIntegrationTest {
     private static final MapQueryBounds BOUNDS = MapQueryBounds.parse("0", "1", "0", "1");
     private static final List<String> SQL = new CopyOnWriteArrayList<>();
     private static final AtomicReference<AggregateBarrier> AGGREGATE_BARRIER = new AtomicReference<>();
-
-    @Container
-    @ServiceConnection
-    private static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.4")
-            .withDatabaseName("hashi_map_query").withUsername("hashi").withPassword("hashi")
-            .withUrlParam("serverTimezone", "Asia/Seoul");
 
     @Autowired private RestaurantMapService service;
     @Autowired private RestaurantService restaurantService;
