@@ -47,10 +47,10 @@ import org.sopt.hashi.user.collection.dto.SavedRestaurantListResponse;
 import org.sopt.hashi.user.collection.dto.SavedRestaurantListResponse.SavedRestaurantResponse;
 import org.sopt.hashi.user.domain.User;
 import org.sopt.hashi.user.domain.UserRepository;
+import org.sopt.testsupport.SharedMySql;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
 import org.springframework.context.annotation.Import;
-import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -59,18 +59,14 @@ import org.springframework.transaction.annotation.Transactional;
  * 컬렉션 서비스와 실제 저장소·트랜잭션을 함께 검증한다(testing.md §4 트랜잭션 경계). 타 모듈은 포트로 모킹한다.
  * 테스트 자체는 트랜잭션 밖에서 돌려 서비스 트랜잭션의 커밋·롤백 결과를 DB에서 다시 읽는다.
  */
+@SharedMySql
 @DataJpaTest
 @Import({RestaurantCollectionService.class, SavedRestaurantQueryService.class,
         RestaurantCollectionFinder.class, SavedRestaurantEnricher.class, JpaAuditingConfig.class,
         RestaurantSaveSummaryService.class, CollectionMapSnapshotStore.class, CollectionMapQueryService.class,
         TimeConfig.class})
-@TestPropertySource(properties = {
-        "spring.flyway.enabled=false",
-        "spring.jpa.hibernate.ddl-auto=create-drop",
-        "spring.datasource.url=jdbc:h2:mem:restaurant-collection-integration-test;MODE=MySQL;DATABASE_TO_LOWER=TRUE"
-})
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
-class RestaurantCollectionIntegrationTest {
+abstract class RestaurantCollectionIntegrationTest {
 
     /** 저장·제거·삭제도 생성처럼 회원 행을 잠그므로(#263) 실제 회원 행을 만들어 쓴다. */
     protected Long ownerId;

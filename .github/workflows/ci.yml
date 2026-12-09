@@ -63,6 +63,22 @@ jobs:
 
       - name: Checkout source code
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Set up JDK 21 for test policy checks
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Check test pyramid and shared database fixtures
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -eo pipefail
+          python3 -m unittest discover -s scripts/ci -p 'test_test_pyramid.py'
+          ./scripts/ci/test-pyramid "$BASE_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Set up Node for deployment guard tests
         uses: actions/setup-node@v4

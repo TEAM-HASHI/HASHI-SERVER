@@ -21,20 +21,15 @@ import org.sopt.hashi.user.collection.domain.SavedRestaurantRepository;
 import org.sopt.hashi.user.collection.dto.MoveSavedRestaurantsRequest;
 import org.sopt.hashi.user.collection.dto.SaveRestaurantRequest;
 import org.sopt.hashi.user.collection.dto.UpdateRestaurantCollectionRequest;
-import org.sopt.testsupport.SharedMySql;
 import org.springframework.orm.jpa.EntityManagerHolder;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
 import org.springframework.test.context.TestPropertySource;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
-/** H2 회귀 전체를 실제 MySQL/Flyway에서도 실행한다. Docker가 없으면 성공으로 간주하지 않고 skip을 보고한다. */
+/** 공통 컬렉션 시나리오와 MySQL 잠금·쿼리 수 검증을 같은 스키마 설정으로 실행한다. */
 @Testcontainers(disabledWithoutDocker = true)
-@AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
-@TestPropertySource(properties = {"spring.flyway.enabled=true", "spring.jpa.hibernate.ddl-auto=validate",
-        "spring.jpa.properties.hibernate.generate_statistics=true"})
-@SharedMySql
+@TestPropertySource(properties = "spring.jpa.properties.hibernate.generate_statistics=true")
 class CollectionMySqlIntegrationTest extends RestaurantCollectionIntegrationTest {
 
     @Autowired RestaurantCollectionService service;

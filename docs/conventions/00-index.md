@@ -9,7 +9,7 @@ HASHI(Spring Modulith 모듈러 모놀리스 · Java 21) 프로젝트의 컨벤�
 | [`coding-style.md`](./coding-style.md) | 네이밍, 포맷팅, DI, API 설계, DTO/VO/엔티티, 조건문 리팩토링, Validation | Controller·Service·Repository·DTO 등 실제 코드 작성/리뷰 |
 | [`error-handling.md`](./error-handling.md) | `ErrorCode`/`SuccessCode` 계약, `BusinessException`, `GlobalExceptionHandler`, 도메인 코드 배치(각 모듈 `code/`) | 새 에러·성공 코드 추가, 예외 처리 로직 작업 |
 | [`auth.md`](./auth.md) | `auth`(횡단·shared) 규칙, `CurrentUserProvider`로 현재 사용자 조회, 인증 흐름 | 인증이 필요한 API 작업 |
-| [`testing.md`](./testing.md) | `@ApplicationModuleTest`(모듈 단위), [MySQL 테스트 격리](./testing.md#공유-mysql로-통합-테스트-작성하기), `ApplicationModules.verify()`(구조 검증), ArchUnit 규칙 | 테스트 작성, 모듈 경계·의존 검증 |
+| [`testing.md`](./testing.md) | `@ApplicationModuleTest`(모듈 통합), [단위 테스트 비율](./testing.md#단위-테스트-우선과-테스트-비율), [MySQL 테스트 격리](./testing.md#공유-mysql로-통합-테스트-작성하기), `ApplicationModules.verify()`(구조 검증), ArchUnit 규칙 | 테스트 작성, 모듈 경계·의존 검증 |
 | [`database.md`](./database.md) | Flyway migration 작성 규칙, DB 제약·seed 데이터 분리, baseline 정책 | DB schema 변경, migration 추가 |
 | [`git-convention.md`](./git-convention.md) | 커밋(Angular)·브랜치(Git Flow)·이슈/PR 규칙, scope=모듈명, 커밋 단위 | 커밋·브랜치 생성·PR 작성 |
 
