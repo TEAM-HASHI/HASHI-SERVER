@@ -12,10 +12,10 @@ import org.sopt.hashi.point.domain.PointTransactionRepository;
 import org.sopt.hashi.point.domain.PointTransactionType;
 import org.sopt.hashi.point.event.UserWithdrawnListener;
 import org.sopt.hashi.user.UserWithdrawnEvent;
+import org.sopt.testsupport.SharedMySql;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
 import org.springframework.context.annotation.Import;
-import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -24,13 +24,9 @@ import org.springframework.transaction.annotation.Transactional;
  * 탈퇴 이벤트 리스너의 멱등성(testing.md §3) — 같은 이벤트를 두 번 받아도 잔액은 한 번만 소멸하고 FORFEIT 원장은 하나여야 한다.
  * 리스너를 실제 저장소와 함께 직접 호출한다(REQUIRES_NEW 트랜잭션이 커밋되도록 테스트는 트랜잭션 밖에서 돈다).
  */
+@SharedMySql
 @DataJpaTest
 @Import({PointService.class, UserWithdrawnListener.class, JpaAuditingConfig.class})
-@TestPropertySource(properties = {
-        "spring.flyway.enabled=false",
-        "spring.jpa.hibernate.ddl-auto=create-drop",
-        "spring.datasource.url=jdbc:h2:mem:point-forfeit-integration-test;MODE=MySQL;DATABASE_TO_LOWER=TRUE"
-})
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 class PointForfeitIntegrationTest {
 

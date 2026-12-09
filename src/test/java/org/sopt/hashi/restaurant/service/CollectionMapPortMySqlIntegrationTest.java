@@ -54,13 +54,13 @@ import org.sopt.hashi.user.collection.service.RestaurantCollectionService;
 import org.sopt.hashi.user.collection.service.RestaurantSaveSummaryService;
 import org.sopt.hashi.user.domain.User;
 import org.sopt.hashi.user.domain.UserRepository;
+import org.sopt.testsupport.SharedMySql;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.orm.jpa.HibernatePropertiesCustomizer;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
 import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.ComponentScan;
 import org.springframework.context.annotation.Import;
@@ -70,8 +70,6 @@ import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
-import org.testcontainers.containers.MySQLContainer;
-import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 /** user→실제 RestaurantPort→MapService→MySQL을 검증한다. 미사용 admin/detail Service와 외부 media/storage만 격리한다. */
@@ -83,6 +81,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 @TestPropertySource(properties = {"spring.flyway.enabled=true", "spring.jpa.hibernate.ddl-auto=validate",
         "spring.jpa.properties.hibernate.generate_statistics=true"})
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
+@SharedMySql
 class CollectionMapPortMySqlIntegrationTest {
     private static final Instant NOW = Instant.parse("2026-10-01T00:00:00Z");
     private static final Clock FIXED = Clock.fixed(NOW, ZoneOffset.UTC);
@@ -90,11 +89,6 @@ class CollectionMapPortMySqlIntegrationTest {
     private static final String PRIVATE_CAUSE = "private-address 35.654321 139.123456";
     private static final AtomicInteger BATCHES = new AtomicInteger();
     private static volatile boolean failSecondBatch;
-
-    @Container
-    @ServiceConnection
-    static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.4")
-            .withDatabaseName("hashi").withUsername("hashi").withPassword("hashi");
 
     @TestConfiguration
     @EnableConfigurationProperties(MapQueryProperties.class)

@@ -23,17 +23,15 @@ import org.sopt.hashi.user.domain.User;
 import org.sopt.hashi.user.domain.UserRepository;
 import org.sopt.hashi.user.dto.CompleteOnboardingRequest;
 import org.sopt.hashi.user.dto.OnboardingResponse;
+import org.sopt.testsupport.SharedMySql;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.testcontainers.containers.MySQLContainer;
-import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 /** auth/media Port를 모킹하지 않고 세 모듈의 실제 MySQL transaction을 검증한다. */
@@ -46,6 +44,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
         "hashi.storage.cloudfront-domain=https://cdn.hashi.test"
 })
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
+@SharedMySql
 class OnboardingMediaAtomicityIntegrationTest {
 
     private static final Long ONBOARDING_SUBJECT_ID = 99L;
@@ -53,13 +52,6 @@ class OnboardingMediaAtomicityIntegrationTest {
             "1b5759a9285732133699114e21101b3b9b43b5cd8e208bf1246d059f4293634f";
     private static final String SOURCE_CHECKSUM =
             "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=";
-
-    @Container
-    @ServiceConnection
-    private static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.4")
-            .withDatabaseName("hashi")
-            .withUsername("hashi")
-            .withPassword("hashi");
 
     @Autowired
     private OnboardingService onboardingService;

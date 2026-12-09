@@ -12,32 +12,24 @@ import org.sopt.hashi.HashiApplication;
 import org.sopt.hashi.media.code.MediaErrorCode;
 import org.sopt.hashi.media.service.MediaAssetTransactionService;
 import org.sopt.hashi.shared.error.BusinessException;
+import org.sopt.testsupport.MySqlSchema;
 import org.springframework.boot.SpringApplication;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.testcontainers.containers.MySQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 /**
  * 모듈 업무 로직이 아니라 Flyway와 실제 애플리케이션 시작 과정을 검증한다.
  * 같은 MySQL에 SpringApplication을 다시 실행해 시작 코드가 운영 설정을 덮어쓰지 않는지 확인한다.
  */
-@Testcontainers
 class MediaPipelineConfigLifecycleTest {
 
-    @Container
-    private final MySQLContainer<?> mysql = new MySQLContainer<>("mysql:8.4")
-            .withDatabaseName("hashi")
-            .withUsername("hashi")
-            .withPassword("hashi");
-
     @Test
-    void 변경한_설정은_migration_재실행과_애플리케이션_재시작_후에도_유지된다() {
+    void 변경한_설정은_migration_재실행과_애플리케이션_재시작_후에도_유지된다(@MySqlSchema DriverManagerDataSource database) {
         Map<String, Object> expectedConfig;
         long migrationCount;
 
-        try (ConfigurableApplicationContext initial = startApplication()) {
+        try (ConfigurableApplicationContext initial = startApplication(database)) {
             JdbcTemplate jdbcTemplate = initial.getBean(JdbcTemplate.class);
             assertThat(readConfig(jdbcTemplate).get("issuance_enabled")).isEqualTo(false);
 
@@ -59,7 +51,7 @@ class MediaPipelineConfigLifecycleTest {
             assertThat(readConfig(jdbcTemplate)).isEqualTo(expectedConfig);
         }
 
-        try (ConfigurableApplicationContext restarted = startApplication()) {
+        try (ConfigurableApplicationContext restarted = startApplication(database)) {
             JdbcTemplate jdbcTemplate = restarted.getBean(JdbcTemplate.class);
 
             assertThat(countAppliedMigrations(jdbcTemplate)).isEqualTo(migrationCount);
@@ -69,15 +61,15 @@ class MediaPipelineConfigLifecycleTest {
     }
 
     @Test
-    void 설정이_없으면_재시작해도_재생성하지_않고_새_작업_발급을_차단한다() {
-        try (ConfigurableApplicationContext initial = startApplication()) {
+    void 설정이_없으면_재시작해도_재생성하지_않고_새_작업_발급을_차단한다(@MySqlSchema DriverManagerDataSource database) {
+        try (ConfigurableApplicationContext initial = startApplication(database)) {
             JdbcTemplate jdbcTemplate = initial.getBean(JdbcTemplate.class);
 
             assertThat(jdbcTemplate.update("DELETE FROM media_pipeline_config WHERE id = 1"))
                     .isEqualTo(1);
         }
 
-        try (ConfigurableApplicationContext restarted = startApplication()) {
+        try (ConfigurableApplicationContext restarted = startApplication(database)) {
             JdbcTemplate jdbcTemplate = restarted.getBean(JdbcTemplate.class);
             MediaAssetTransactionService service = restarted.getBean(MediaAssetTransactionService.class);
 
@@ -104,20 +96,20 @@ class MediaPipelineConfigLifecycleTest {
                 """, Long.class);
     }
 
-    private ConfigurableApplicationContext startApplication() {
+    private ConfigurableApplicationContext startApplication(DriverManagerDataSource database) {
         SpringApplication application = new SpringApplication(HashiApplication.class);
         application.setRegisterShutdownHook(false);
 
-        // 로컬/운영 설정을 읽지 않고 datasource와 Flyway 모두 이 테스트의 컨테이너만 사용한다.
+        // 로컬/운영 설정을 읽지 않고 datasource와 Flyway 모두 이 시나리오의 DB만 사용한다.
         return application.run(
                 "--spring.config.location=classpath:/application.yml",
                 "--spring.profiles.active=media-config-test",
-                "--spring.datasource.url=" + mysql.getJdbcUrl(),
-                "--spring.datasource.username=" + mysql.getUsername(),
-                "--spring.datasource.password=" + mysql.getPassword(),
-                "--spring.flyway.url=" + mysql.getJdbcUrl(),
-                "--spring.flyway.user=" + mysql.getUsername(),
-                "--spring.flyway.password=" + mysql.getPassword(),
+                "--spring.datasource.url=" + database.getUrl(),
+                "--spring.datasource.username=" + database.getUsername(),
+                "--spring.datasource.password=" + database.getPassword(),
+                "--spring.flyway.url=" + database.getUrl(),
+                "--spring.flyway.user=" + database.getUsername(),
+                "--spring.flyway.password=" + database.getPassword(),
                 "--spring.flyway.enabled=true",
                 "--spring.flyway.clean-disabled=true",
                 "--spring.jpa.hibernate.ddl-auto=validate",

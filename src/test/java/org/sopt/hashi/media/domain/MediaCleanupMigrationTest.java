@@ -8,17 +8,16 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import javax.sql.DataSource;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.sopt.testsupport.MySqlSchema;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
-import org.testcontainers.containers.MySQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
-@Testcontainers
 class MediaCleanupMigrationTest {
+
+    private DataSource database;
 
     private static final LocalDateTime STARTED = LocalDateTime.of(2026, 8, 20, 12, 0);
     private static final String INSERT_ASSET = """
@@ -42,21 +41,14 @@ class MediaCleanupMigrationTest {
             LIMIT 5
             """;
 
-    @Container
-    private static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.4")
-            .withDatabaseName("hashi_cleanup_migration")
-            .withUsername("hashi")
-            .withPassword("hashi");
-
     private JdbcTemplate jdbc;
 
     @BeforeEach
-    void V24의_격리된_테스트_스키마를_준비한다() {
+    void V24의_격리된_테스트_스키마를_준비한다(@MySqlSchema DataSource database) {
+        this.database = database;
         Flyway baseline = flyway("24");
-        baseline.clean();
         baseline.migrate();
-        jdbc = new JdbcTemplate(new DriverManagerDataSource(
-                MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword()));
+        jdbc = new JdbcTemplate(database);
     }
 
     @Test
@@ -145,12 +137,11 @@ class MediaCleanupMigrationTest {
 
     private Flyway flyway(String target) {
         return Flyway.configure()
-                .dataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword())
+                .dataSource(database)
                 .locations("classpath:db/migration")
                 .target(target)
                 .validateOnMigrate(true)
                 .baselineOnMigrate(false)
-                .cleanDisabled(false)
                 .load();
     }
 }

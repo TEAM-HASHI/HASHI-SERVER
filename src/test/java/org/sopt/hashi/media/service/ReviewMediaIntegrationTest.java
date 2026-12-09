@@ -6,7 +6,6 @@ import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.doThrow;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import java.sql.DriverManager;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
@@ -45,10 +44,11 @@ import org.sopt.hashi.shared.error.BusinessException;
 import org.sopt.hashi.shared.error.CommonErrorCode;
 import org.sopt.hashi.shared.storage.FileStorage;
 import org.sopt.hashi.user.UserPort;
+import org.sopt.testsupport.MySqlLockWaits;
+import org.sopt.testsupport.SharedMySql;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.annotation.DirtiesContext;
@@ -57,9 +57,6 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.testcontainers.containers.MySQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 /** 실제 MySQL/Flyway와 media port를 사용해 콘텐츠 저장과 binding의 원자성을 확인한다. */
 @DataJpaTest(showSql = false)
@@ -68,11 +65,12 @@ import org.testcontainers.junit.jupiter.Testcontainers;
         MediaPurposeAccessPolicy.class, MediaSpecRegistry.class, ObjectMapper.class, JpaAuditingConfig.class})
 @TestPropertySource(properties = {"spring.flyway.enabled=true", "spring.jpa.hibernate.ddl-auto=validate"})
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
-@Testcontainers
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
+@SharedMySql
 class ReviewMediaIntegrationTest {
-    @Container @ServiceConnection
-    static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.4");
+    @Autowired
+    private MySqlLockWaits lockWaits;
+
     @Autowired MyReviewService myReviews;
     @Autowired ReviewWriteService writeReviews;
     @Autowired ReviewRepository reviews;
@@ -252,7 +250,7 @@ class ReviewMediaIntegrationTest {
                                     assertThat(exception.getErrorCode()).isEqualTo(MediaErrorCode.ALREADY_BOUND));
                 });
                 try {
-                    awaitRowLock("image_asset");
+                    lockWaits.awaitOn("image_asset");
                 } finally {
                     allowCommit.countDown();
                 }
@@ -293,7 +291,7 @@ class ReviewMediaIntegrationTest {
                         new UpdateReviewRequest.Image(null, lastAdded.getPublicId()),
                         new UpdateReviewRequest.Image(originalIds.getFirst(), null)))));
                 try {
-                    awaitRowLock("review");
+                    lockWaits.awaitOn("review");
                 } finally {
                     allowCommit.countDown();
                 }
@@ -323,30 +321,6 @@ class ReviewMediaIntegrationTest {
         assertThat(binding(invalid)).isEqualTo(previousBinding);
         assertThat(reviews.count()).isZero();
         assertThat(jdbc.queryForObject("select count(*) from review_image", Integer.class)).isZero();
-    }
-
-    private void awaitRowLock(String table) throws Exception {
-        try (var connection = DriverManager.getConnection(MYSQL.getJdbcUrl(), "root", MYSQL.getPassword());
-             var statement = connection.prepareStatement("""
-                     select count(*) from performance_schema.data_lock_waits waits
-                     join performance_schema.data_locks requested
-                       on requested.engine = waits.engine
-                      and requested.engine_lock_id = waits.requesting_engine_lock_id
-                     where requested.object_schema = database() and requested.object_name = ?
-                     """)) {
-            statement.setString(1, table);
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-            while (System.nanoTime() < deadline) {
-                try (var result = statement.executeQuery()) {
-                    result.next();
-                    if (result.getInt(1) > 0) {
-                        return;
-                    }
-                }
-                Thread.sleep(50);
-            }
-        }
-        throw new AssertionError("MySQL " + table + " 잠금 대기를 확인하지 못했습니다");
     }
 
     private void await(CountDownLatch latch) {

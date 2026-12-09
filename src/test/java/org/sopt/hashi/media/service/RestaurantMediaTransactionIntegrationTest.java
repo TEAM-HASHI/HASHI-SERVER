@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import org.sopt.hashi.auth.ActorType;
 import org.sopt.hashi.auth.CurrentActor;
 import org.sopt.hashi.auth.CurrentActorProvider;
+import org.sopt.hashi.config.JpaAuditingConfig;
 import org.sopt.hashi.config.TimeConfig;
 import org.sopt.hashi.exchangerate.ExchangeRatePort;
 import org.sopt.hashi.media.domain.ImageAsset;
@@ -30,27 +31,24 @@ import org.sopt.hashi.restaurant.domain.RestaurantRepository;
 import org.sopt.hashi.restaurant.service.RestaurantService;
 import org.sopt.hashi.restaurant.service.RestaurantLocationService;
 import org.sopt.hashi.shared.storage.FileStorage;
+import org.sopt.testsupport.SharedMySql;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
 import org.springframework.context.annotation.Import;
-import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
+@SharedMySql
 @DataJpaTest
 @Import({
         MediaPortImpl.class,
         MediaPurposeAccessPolicy.class,
         RestaurantService.class,
         RestaurantLocationService.class,
+        JpaAuditingConfig.class,
         TimeConfig.class
-})
-@TestPropertySource(properties = {
-        "spring.flyway.enabled=false",
-        "spring.jpa.hibernate.ddl-auto=create-drop",
-        "spring.datasource.url=jdbc:h2:mem:restaurant-media-transaction-test;MODE=MySQL;DATABASE_TO_LOWER=TRUE"
 })
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 class RestaurantMediaTransactionIntegrationTest {

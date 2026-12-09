@@ -7,9 +7,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.yaml.snakeyaml.Yaml;
 
+@Tag("integration")
 class UserProfileBackfillWorkflowTest {
 
     @Test
@@ -44,7 +46,10 @@ class UserProfileBackfillWorkflowTest {
         assertThat(paths).anyMatch("src/test/java/org/sopt/hashi/shared/migration/**"::equals);
         assertThat((String) checkout.get("uses")).matches("actions/checkout@[0-9a-f]{40}");
         assertThat(checkoutInputs.get("ref")).isEqualTo("${{ github.event.pull_request.head.sha }}");
-        assertThat(commands).contains("docker info", "bash ./gradlew clean build --no-daemon");
+        assertThat(commands).contains("docker info");
+        assertThat(commands).anySatisfy(command -> assertThat(command)
+                .startsWith("bash ./gradlew test ")
+                .contains("--tests org.sopt.hashi.user.migration.UserProfileBackfillPersistenceIntegrationTest"));
         assertThat(commands).anySatisfy(command -> {
             assertThat(command).contains("RestaurantMediaBackfillPersistenceIntegrationTest.xml",
                     "UserProfileBackfillPersistenceIntegrationTest.xml");

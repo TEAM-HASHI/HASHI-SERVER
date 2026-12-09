@@ -57,6 +57,7 @@ import org.sopt.hashi.restaurant.service.LocationJobTransactions.Outcome;
 import org.sopt.hashi.shared.storage.FileStorage;
 import org.sopt.hashi.user.domain.User;
 import org.sopt.hashi.user.domain.UserRepository;
+import org.sopt.testsupport.SharedMySql;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -69,7 +70,6 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.testcontainers.containers.MySQLContainer;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -78,6 +78,8 @@ import org.testcontainers.utility.DockerImageName;
 /** 관리자 HTTP 저장부터 durable worker, 실제 DB 지도 조회까지 하나의 서버 조립으로 검증한다. */
 @Testcontainers
 @SpringBootTest(properties = {
+        "spring.datasource.hikari.data-source-properties.[connectionTimeZone]=Asia/Seoul",
+        "spring.datasource.hikari.data-source-properties.[forceConnectionTimeZoneToSession]=true",
         "spring.jpa.hibernate.ddl-auto=validate", "spring.flyway.enabled=true",
         "jwt.secret=test-secret-key-must-be-at-least-32-bytes-long",
         "kakao.client-id=test-client-id", "kakao.redirect-uri=https://app.hashi.test/callback",
@@ -96,6 +98,7 @@ import org.testcontainers.utility.DockerImageName;
 @AutoConfigureMockMvc
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @Isolated("Verifies JVM UTC with a JDBC Asia/Seoul session")
+@SharedMySql
 class RestaurantMapFlowIntegrationTest {
     private static final String ADDRESS = "東京都試験区架空町1丁目2番3号";
     private static final TimeZone ORIGINAL_ZONE = TimeZone.getDefault();
@@ -110,12 +113,6 @@ class RestaurantMapFlowIntegrationTest {
         TimeZone.setDefault(ORIGINAL_ZONE);
     }
 
-    @Container
-    @ServiceConnection
-    static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.4")
-            .withDatabaseName("map_flow").withUsername("hashi").withPassword("hashi")
-            .withUrlParam("connectionTimeZone", "Asia/Seoul")
-            .withUrlParam("forceConnectionTimeZoneToSession", "true");
     @Container
     @ServiceConnection(name = "redis")
     static final GenericContainer<?> REDIS = new GenericContainer<>(DockerImageName.parse(

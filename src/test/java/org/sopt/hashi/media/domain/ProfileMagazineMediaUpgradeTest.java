@@ -3,34 +3,29 @@ package org.sopt.hashi.media.domain;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import javax.sql.DataSource;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.FlywayException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.sopt.testsupport.MySqlSchema;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
-import org.testcontainers.containers.MySQLContainer;
-import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 @Testcontainers(disabledWithoutDocker = true)
 class ProfileMagazineMediaUpgradeTest {
 
-    @Container
-    private final MySQLContainer<?> mysql = new MySQLContainer<>("mysql:8.4")
-            .withDatabaseName("hashi_upgrade")
-            .withUsername("hashi")
-            .withPassword("hashi");
+    private DataSource database;
 
     private JdbcTemplate jdbcTemplate;
 
     @BeforeEach
-    void setUpV19() {
+    void setUpV19(@MySqlSchema DataSource database) {
+        this.database = database;
         flyway("19").migrate();
-        jdbcTemplate = new JdbcTemplate(new DriverManagerDataSource(
-                mysql.getJdbcUrl(), mysql.getUsername(), mysql.getPassword()));
+        jdbcTemplate = new JdbcTemplate(database);
     }
 
     @Test
@@ -123,7 +118,7 @@ class ProfileMagazineMediaUpgradeTest {
 
     private Flyway flyway(String targetVersion) {
         return Flyway.configure()
-                .dataSource(mysql.getJdbcUrl(), mysql.getUsername(), mysql.getPassword())
+                .dataSource(database)
                 .locations("classpath:db/migration")
                 .target(targetVersion)
                 .validateOnMigrate(true)

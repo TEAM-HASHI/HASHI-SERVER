@@ -4,11 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.groups.Tuple.tuple;
 import static org.mockito.Mockito.when;
 
-import java.sql.Connection;
-import java.sql.DriverManager;
-import java.sql.ResultSet;
-import java.sql.SQLException;
-import java.sql.Statement;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -33,14 +28,13 @@ import org.sopt.hashi.media.domain.MediaPurpose;
 import org.sopt.hashi.user.domain.User;
 import org.sopt.hashi.user.domain.UserRepository;
 import org.sopt.hashi.user.dto.UpdateMyInfoRequest;
+import org.sopt.testsupport.MySqlLockWaits;
+import org.sopt.testsupport.SharedMySql;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.testcontainers.containers.MySQLContainer;
-import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 /**
@@ -56,19 +50,15 @@ import org.testcontainers.junit.jupiter.Testcontainers;
         "hashi.storage.cloudfront-domain=https://cdn.hashi.test"
 })
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
+@SharedMySql
 class UserProfileImageConcurrencyIntegrationTest {
-
     private static final String SPEC_DIGEST =
             "1b5759a9285732133699114e21101b3b9b43b5cd8e208bf1246d059f4293634f";
     private static final String SOURCE_CHECKSUM =
             "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=";
 
-    @Container
-    @ServiceConnection
-    private static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.4")
-            .withDatabaseName("hashi")
-            .withUsername("hashi")
-            .withPassword("hashi");
+    @Autowired
+    private MySqlLockWaits lockWaits;
 
     @Autowired
     private UserProfileService userProfileService;
@@ -125,7 +115,7 @@ class UserProfileImageConcurrencyIntegrationTest {
 
         Future<?> second = executor.submit(() -> userProfileService.updateMyInfo(imageOnly(secondAsset.getPublicId())));
         try {
-            awaitMySqlRowLockCompetition();
+            lockWaits.awaitOn("users");
         } finally {
             allowFirstCommit.countDown();
         }
@@ -146,25 +136,6 @@ class UserProfileImageConcurrencyIntegrationTest {
 
     private UpdateMyInfoRequest imageOnly(UUID assetId) {
         return new UpdateMyInfoRequest(null, null, null, null, null, assetId);
-    }
-
-    private void awaitMySqlRowLockCompetition() throws InterruptedException, SQLException {
-        try (Connection connection = DriverManager.getConnection(
-                MYSQL.getJdbcUrl(), "root", MYSQL.getPassword());
-             Statement statement = connection.createStatement()) {
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-            while (System.nanoTime() < deadline) {
-                try (ResultSet resultSet = statement.executeQuery(
-                        "SELECT COUNT(*) FROM performance_schema.data_lock_waits")) {
-                    resultSet.next();
-                    if (resultSet.getInt(1) > 0) {
-                        return;
-                    }
-                }
-                Thread.sleep(50);
-            }
-        }
-        throw new AssertionError("MySQL row lock 경쟁이 제한 시간 안에 관찰되지 않았습니다");
     }
 
     private void await(CountDownLatch latch, String description) {

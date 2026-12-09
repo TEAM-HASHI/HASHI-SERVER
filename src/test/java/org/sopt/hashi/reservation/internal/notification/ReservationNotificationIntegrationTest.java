@@ -8,10 +8,8 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
-import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
@@ -30,6 +28,7 @@ import org.sopt.hashi.reservation.service.ReservationService;
 import org.sopt.hashi.restaurant.RestaurantInfo;
 import org.sopt.hashi.restaurant.RestaurantPort;
 import org.sopt.hashi.user.UserPort;
+import org.sopt.testsupport.SharedMySql;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -48,12 +47,10 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
+@SharedMySql
 @ApplicationModuleTest
 @Import(ReservationNotificationIntegrationTest.Infrastructure.class)
 @TestPropertySource(properties = {
-        "spring.flyway.enabled=false",
-        "spring.jpa.hibernate.ddl-auto=create-drop",
-        "spring.datasource.url=jdbc:h2:mem:reservation-notifications;MODE=MySQL;DATABASE_TO_LOWER=TRUE",
         "jwt.secret=test-secret-key-must-be-at-least-32-bytes-long",
         "kakao.client-id=test-client-id",
         "kakao.redirect-uri=https://app.hashi.test/callback",
@@ -230,8 +227,7 @@ class ReservationNotificationIntegrationTest {
     }
 
     private void resubmitPendingDeliveries() {
-        jdbcTemplate.update("UPDATE event_publication SET publication_date = ?",
-                Timestamp.from(Instant.now().minusSeconds(90)));
+        jdbcTemplate.update("UPDATE event_publication SET publication_date = publication_date - INTERVAL 90 SECOND");
         recovery.resubmitFailedDeliveries();
     }
 

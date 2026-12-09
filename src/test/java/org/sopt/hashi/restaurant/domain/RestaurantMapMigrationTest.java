@@ -13,30 +13,24 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.sopt.testsupport.MySqlSchema;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
-import org.testcontainers.containers.MySQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
-@Testcontainers
 class RestaurantMapMigrationTest {
 
-    @Container
-    private static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.4")
-            .withDatabaseName("hashi_map_upgrade").withUsername("hashi").withPassword("hashi");
+    private DriverManagerDataSource database;
 
     private JdbcTemplate jdbc;
 
     @BeforeEach
-    void 이전_스키마를_준비한다() {
+    void 이전_스키마를_준비한다(@MySqlSchema DriverManagerDataSource database) {
+        this.database = database;
         // Exercise every migration merged through support terms before the new map version.
         Flyway baseline = flyway("37");
-        baseline.clean();
         baseline.migrate();
-        jdbc = new JdbcTemplate(new DriverManagerDataSource(
-                MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword()));
+        jdbc = new JdbcTemplate(database);
     }
 
     @Test
@@ -352,18 +346,18 @@ class RestaurantMapMigrationTest {
     }
 
     private Flyway flyway(String target) {
-        return Flyway.configure().dataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword())
+        return Flyway.configure().dataSource(database)
                 .locations("classpath:db/migration").target(target).validateOnMigrate(true)
-                .baselineOnMigrate(false).cleanDisabled(false).load();
+                .baselineOnMigrate(false).load();
     }
 
     private void validateUpgradedSchema() {
         // 엔티티는 항상 최신 migration 기준이라(#263 save_count 등) 지도 단계 검증 뒤 끝까지 올린 스키마와 대조한다
         flyway("latest").migrate();
         var registry = new StandardServiceRegistryBuilder()
-                .applySetting("hibernate.connection.url", MYSQL.getJdbcUrl())
-                .applySetting("hibernate.connection.username", MYSQL.getUsername())
-                .applySetting("hibernate.connection.password", MYSQL.getPassword())
+                .applySetting("hibernate.connection.url", database.getUrl())
+                .applySetting("hibernate.connection.username", database.getUsername())
+                .applySetting("hibernate.connection.password", database.getPassword())
                 .applySetting("hibernate.physical_naming_strategy",
                         "org.hibernate.boot.model.naming.CamelCaseToUnderscoresNamingStrategy")
                 .applySetting("hibernate.hbm2ddl.auto", "validate")

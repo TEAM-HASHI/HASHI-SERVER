@@ -6,11 +6,8 @@ import static org.mockito.Mockito.when;
 
 import jakarta.persistence.EntityManagerFactory;
 import java.sql.Connection;
-import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
-import java.sql.SQLException;
-import java.sql.Statement;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -44,16 +41,15 @@ import org.sopt.hashi.media.domain.ImageRole;
 import org.sopt.hashi.media.domain.MediaOwnerType;
 import org.sopt.hashi.media.domain.MediaPurpose;
 import org.sopt.hashi.shared.error.BusinessException;
+import org.sopt.testsupport.MySqlLockWaits;
+import org.sopt.testsupport.SharedMySql;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.IllegalTransactionStateException;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.testcontainers.containers.MySQLContainer;
-import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 @Testcontainers(disabledWithoutDocker = true)
@@ -66,19 +62,15 @@ import org.testcontainers.junit.jupiter.Testcontainers;
         "hashi.storage.cloudfront-domain=https://cdn.hashi.test"
 })
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
+@SharedMySql
 class MediaPortIntegrationTest {
-
     private static final String SPEC_DIGEST =
             "1b5759a9285732133699114e21101b3b9b43b5cd8e208bf1246d059f4293634f";
     private static final String SOURCE_CHECKSUM =
             "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=";
 
-    @Container
-    @ServiceConnection
-    private static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.4")
-            .withDatabaseName("hashi")
-            .withUsername("hashi")
-            .withPassword("hashi");
+    @Autowired
+    private MySqlLockWaits lockWaits;
 
     @Autowired
     private MediaPort mediaPort;
@@ -216,8 +208,7 @@ class MediaPortIntegrationTest {
                 .map(assetId -> new MediaAssetUse(assetId, MediaAssetPurpose.RESTAURANT))
                 .toList();
 
-        try (Connection blocker = DriverManager.getConnection(
-                MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
+        try (Connection blocker = jdbcTemplate.getDataSource().getConnection();
              PreparedStatement statement = blocker.prepareStatement(
                      "SELECT id FROM image_asset WHERE id = ? FOR UPDATE")) {
             blocker.setAutoCommit(false);
@@ -231,9 +222,9 @@ class MediaPortIntegrationTest {
                             new CurrentActor(ActorType.ADMIN, 1L), requestedIds, Map.of()));
             Future<ClaimResult> claimed;
             try {
-                awaitMySqlRowLockCompetition(1);
+                lockWaits.awaitOn("image_asset");
                 claimed = executor.submit(() -> claimOnce(claims));
-                awaitMySqlRowLockCompetition(2);
+                lockWaits.awaitOn("image_asset", 2);
             } finally {
                 blocker.commit();
             }
@@ -281,7 +272,7 @@ class MediaPortIntegrationTest {
 
         Future<ClaimResult> second = executor.submit(() -> claimOnce(secondClaims));
         try {
-            awaitMySqlRowLockCompetition();
+            lockWaits.awaitOn("image_asset");
         } finally {
             allowFirstCommit.countDown();
         }
@@ -317,31 +308,6 @@ class MediaPortIntegrationTest {
         } catch (BusinessException exception) {
             return ClaimResult.failure((MediaErrorCode) exception.getErrorCode());
         }
-    }
-
-    private void awaitMySqlRowLockCompetition() throws InterruptedException, SQLException {
-        awaitMySqlRowLockCompetition(1);
-    }
-
-    private void awaitMySqlRowLockCompetition(int minimumWaitingTransactions)
-            throws InterruptedException, SQLException {
-        try (Connection connection = DriverManager.getConnection(
-                MYSQL.getJdbcUrl(), "root", MYSQL.getPassword());
-             Statement statement = connection.createStatement()) {
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-            while (System.nanoTime() < deadline) {
-                try (ResultSet resultSet = statement.executeQuery(
-                        "SELECT COUNT(DISTINCT REQUESTING_ENGINE_TRANSACTION_ID) "
-                                + "FROM performance_schema.data_lock_waits")) {
-                    resultSet.next();
-                    if (resultSet.getInt(1) >= minimumWaitingTransactions) {
-                        return;
-                    }
-                }
-                Thread.sleep(50);
-            }
-        }
-        throw new AssertionError("MySQL asset row lock 경쟁이 제한 시간 안에 관찰되지 않았습니다");
     }
 
     private void await(CountDownLatch latch, String description) {

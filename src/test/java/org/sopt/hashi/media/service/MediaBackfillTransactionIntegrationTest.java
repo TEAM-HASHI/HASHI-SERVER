@@ -11,11 +11,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
-import java.sql.Connection;
-import java.sql.DriverManager;
-import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.Statement;
 import java.time.Duration;
 import java.time.Clock;
 import java.time.LocalDateTime;
@@ -68,10 +64,11 @@ import org.sopt.hashi.media.internal.queue.MediaTransformRequestPublisher;
 import org.sopt.hashi.media.internal.storage.MediaOriginalStorage;
 import org.sopt.hashi.shared.error.BusinessException;
 import org.sopt.hashi.shared.storage.FileStorage;
+import org.sopt.testsupport.MySqlLockWaits;
+import org.sopt.testsupport.SharedMySql;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataAccessException;
@@ -87,11 +84,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.IllegalTransactionStateException;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.testcontainers.containers.MySQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
-@Testcontainers
 @ApplicationModuleTest
 @Import(MediaBackfillTransactionIntegrationTest.Infrastructure.class)
 @TestPropertySource(properties = {
@@ -104,16 +97,14 @@ import org.testcontainers.junit.jupiter.Testcontainers;
         "hashi.storage.cloudfront-domain=https://cdn.hashi.test"
 })
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
+@SharedMySql
 class MediaBackfillTransactionIntegrationTest {
-
     private static final String HASH = "a".repeat(64);
     private static final String SPEC_DIGEST =
             "1b5759a9285732133699114e21101b3b9b43b5cd8e208bf1246d059f4293634f";
 
-    @Container
-    @ServiceConnection
-    private static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.4")
-            .withDatabaseName("hashi").withUsername("hashi").withPassword("hashi");
+    @Autowired
+    private MySqlLockWaits lockWaits;
 
     @Autowired
     private MediaBackfillReservationService reservationService;
@@ -232,7 +223,7 @@ class MediaBackfillTransactionIntegrationTest {
         assertThat(firstFlushed.await(10, TimeUnit.SECONDS)).isTrue();
         Future<BackfillAssetSnapshot> second = executor.submit(this::reserve);
         try {
-            awaitMySqlLockWait();
+            lockWaits.awaitOn("image_asset");
         } finally {
             allowCommit.countDown();
         }
@@ -284,7 +275,7 @@ class MediaBackfillTransactionIntegrationTest {
         Future<BackfillAssetSnapshot> second = executor.submit(() ->
                 transactionService.completeCopy(reserved.assetId(), copy(reserved, "late")));
         try {
-            awaitMySqlLockWait();
+            lockWaits.awaitOn("image_asset");
         } finally {
             allowCommit.countDown();
         }
@@ -345,7 +336,7 @@ class MediaBackfillTransactionIntegrationTest {
                 transactionService.completeCopy(reserved.assetId(), copy(reserved, "v1")),
                 MediaErrorCode.PIPELINE_UNAVAILABLE));
         try {
-            awaitMySqlLockWait();
+            lockWaits.awaitOn("media_pipeline_config");
         } finally {
             allowCommit.countDown();
         }
@@ -545,7 +536,7 @@ class MediaBackfillTransactionIntegrationTest {
                 transactionTemplate.executeWithoutResult(status ->
                         backfillPort.claimReady(List.of(secondClaim, firstClaim))), MediaErrorCode.ALREADY_BOUND));
         try {
-            awaitMySqlLockWait();
+            lockWaits.awaitOn("image_asset");
         } finally {
             allowCommit.countDown();
         }
@@ -573,7 +564,7 @@ class MediaBackfillTransactionIntegrationTest {
                 transactionTemplate.executeWithoutResult(status -> backfillPort.claimReady(List.of(claim))),
                 MediaErrorCode.INVALID_STATE));
         try {
-            awaitMySqlLockWait();
+            lockWaits.awaitOn("image_asset");
         } finally {
             allowCommit.countDown();
         }
@@ -839,19 +830,6 @@ class MediaBackfillTransactionIntegrationTest {
             assertThat(taskExecutor.getThreadPoolExecutor().getQueue()).isEmpty();
             assertThat(publicationCount()).isEqualTo(1);
         });
-    }
-
-    private void awaitMySqlLockWait() throws Exception {
-        try (Connection connection = DriverManager.getConnection(MYSQL.getJdbcUrl(), "root", MYSQL.getPassword());
-             Statement statement = connection.createStatement()) {
-            await().atMost(Duration.ofSeconds(10)).pollInterval(Duration.ofMillis(50)).until(() -> {
-                try (ResultSet result = statement.executeQuery(
-                        "SELECT COUNT(*) FROM performance_schema.data_lock_waits")) {
-                    result.next();
-                    return result.getInt(1) > 0;
-                }
-            });
-        }
     }
 
     private void awaitLatch(CountDownLatch latch) {
