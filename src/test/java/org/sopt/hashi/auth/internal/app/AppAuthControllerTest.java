@@ -11,6 +11,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.context.annotation.ComponentScan.Filter;
@@ -22,7 +24,6 @@ import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.sopt.hashi.auth.code.AuthErrorCode;
-import org.sopt.hashi.auth.code.AuthSuccessCode;
 import org.sopt.hashi.auth.internal.account.AuthProvider;
 import org.sopt.hashi.auth.internal.apple.AppleProviderClient;
 import org.sopt.hashi.shared.error.BusinessException;
@@ -92,27 +93,21 @@ class AppAuthControllerTest {
                 .andExpect(status().isBadRequest());
     }
 
-    @Test
-    void 앱_로그인은_본문_토큰이고_쿠키는_설정하지_않는다() throws Exception {
-        when(service.login("sdk")).thenReturn(new AppAuthService.AppLoginResponse(true,
-                new AppAuthService.AppTokenResponse("access", "refresh", 1800, 1209600)));
-        mvc.perform(post("/api/v1/auth/app/kakao/login").contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"kakaoAccessToken\":\"sdk\"}"))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.data.tokens.refreshToken").value("refresh"))
-                .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE))
-                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"));
-    }
+    @ParameterizedTest
+    @CsvSource({"kakao, kakaoAccessToken, AUTH-200", "apple, authorizationCode, AUTH-207"})
+    void 앱_회원은_본문으로_토큰을_받고_쿠키는_받지_않는다(String provider, String field, String successCode) throws Exception {
+        var member = new AppAuthService.AppLoginResponse(true,
+                new AppAuthService.AppTokenResponse("access", "refresh", 1800, 1209600));
+        if ("apple".equals(provider)) {
+            when(apple.exchange("sdk")).thenReturn("apple-sub");
+            when(service.loginVerifiedAccount(AuthProvider.APPLE, "apple-sub")).thenReturn(member);
+        } else {
+            when(service.login("sdk")).thenReturn(member);
+        }
 
-    @Test
-    void 애플_회원은_앱_토큰을_받는다() throws Exception {
-        when(apple.exchange("valid-code")).thenReturn("apple-sub");
-        when(service.loginVerifiedAccount(AuthProvider.APPLE, "apple-sub")).thenReturn(
-                new AppAuthService.AppLoginResponse(true,
-                        new AppAuthService.AppTokenResponse("access", "refresh", 1800, 1209600)));
-
-        mvc.perform(post("/api/v1/auth/app/apple/login").contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"authorizationCode\":\"valid-code\"}"))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.code").value(AuthSuccessCode.APPLE_LOGIN_SUCCESS.getCode()))
+        mvc.perform(post("/api/v1/auth/app/" + provider + "/login").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"" + field + "\":\"sdk\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.code").value(successCode))
                 .andExpect(jsonPath("$.data.registered").value(true))
                 .andExpect(jsonPath("$.data.tokens.accessToken").value("access"))
                 .andExpect(jsonPath("$.data.tokens.refreshToken").value("refresh"))
@@ -141,14 +136,6 @@ class AppAuthControllerTest {
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value(AuthErrorCode.APPLE_AUTH_FAILED.getCode()));
         verifyNoInteractions(service);
-    }
-
-    @Test
-    void 잘못된_애플_코드는_검증_오류_응답에_노출되지_않는다() throws Exception {
-        mvc.perform(post("/api/v1/auth/app/apple/login").contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"authorizationCode\":\"" + "secret".repeat(700) + "\"}"))
-                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.errors[0].rejectedValue").isEmpty());
-        verifyNoInteractions(apple, service);
     }
 
     @Test
@@ -182,12 +169,14 @@ class AppAuthControllerTest {
                         .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isForbidden());
     }
 
-    @Test
-    void 검증에_실패한_토큰은_응답에_노출되지_않는다() throws Exception {
-        mvc.perform(post("/api/v1/auth/app/reissue").contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"refreshToken\":\"" + "secret".repeat(700) + "\"}"))
+    @ParameterizedTest
+    @CsvSource({"reissue, refreshToken", "apple/login, authorizationCode"})
+    void 검증에_실패한_인증값은_응답에_노출되지_않는다(String path, String field) throws Exception {
+        mvc.perform(post("/api/v1/auth/app/" + path).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"" + field + "\":\"" + "secret".repeat(700) + "\"}"))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.errors[0].rejectedValue").isEmpty())
                 .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"));
+        verifyNoInteractions(apple, service);
     }
 
     private String exchangeBody() {

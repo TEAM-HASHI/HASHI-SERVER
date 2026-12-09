@@ -39,11 +39,10 @@ class FlywayMigrationTest {
     }
 
     @Test
-    void V62는_기존_카카오_계정을_보존하고_Apple_식별자를_대소문자까지_구별한다() throws SQLException {
+    void V64는_기존_카카오_계정을_보존하고_Apple_식별자를_대소문자까지_구별한다() throws SQLException {
         Flyway previous = Flyway.configure()
-                .dataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword())
-                .target("61").cleanDisabled(false).load();
-        previous.clean();
+                .dataSource(database)
+                .target("63").load();
         previous.migrate();
         execute("INSERT INTO auth_account (user_id, provider, provider_user_id) VALUES (1, 'KAKAO', '123')");
 

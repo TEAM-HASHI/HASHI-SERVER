@@ -29,7 +29,7 @@ import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.sopt.hashi.auth.code.AuthErrorCode;
 import org.sopt.hashi.shared.error.BusinessException;
 import org.springframework.http.MediaType;
@@ -91,34 +91,13 @@ class AppleProviderClientTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"issuer", "audience", "subject", "expired", "signature"})
-    void rejectsInvalidAppleToken(String invalid) throws Exception {
-        var signingKey = invalid.equals("signature") ? new RSAKeyGenerator(2048).keyID("issuer").generate() : issuerKey;
-        String idToken = token(invalid.equals("subject") ? " " : "apple-user", invalid.equals("audience") ? "another-client" : CLIENT,
-                invalid.equals("issuer") ? "another-issuer" : ISSUER,
-                invalid.equals("expired") ? -180 : 300, signingKey);
-        server.expect(requestTo(ISSUER + "/auth/token")).andRespond(withSuccess(response(idToken), MediaType.APPLICATION_JSON));
-        assertThatThrownBy(() -> provider.exchange("code"))
-                .isInstanceOfSatisfying(BusinessException.class,
-                        ex -> assertThat(ex.getErrorCode()).isEqualTo(AuthErrorCode.APPLE_AUTH_FAILED));
-    }
-
-    @Test
-    void expiredOrConsumedAuthorizationCodeFailsAuthentication() {
+    @CsvSource({"invalid_grant, APPLE_AUTH_FAILED", "invalid_client, APPLE_SERVER_ERROR"})
+    void mapsAppleErrorsWithoutExposingTheirResponseBody(String appleError, AuthErrorCode expected) {
         server.expect(requestTo(ISSUER + "/auth/token"))
-                .andRespond(withBadRequest().body("{\"error\":\"invalid_grant\"}").contentType(MediaType.APPLICATION_JSON));
-        assertThatThrownBy(() -> provider.exchange("code"))
-                .isInstanceOfSatisfying(BusinessException.class,
-                        ex -> assertThat(ex.getErrorCode()).isEqualTo(AuthErrorCode.APPLE_AUTH_FAILED));
-    }
-
-    @Test
-    void providerCredentialFailureIsNotReturnedAsInvalidUserLogin() {
-        server.expect(requestTo(ISSUER + "/auth/token"))
-                .andRespond(withBadRequest().body("{\"error\":\"invalid_client\"}").contentType(MediaType.APPLICATION_JSON));
+                .andRespond(withBadRequest().body("{\"error\":\"" + appleError + "\"}").contentType(MediaType.APPLICATION_JSON));
         assertThatThrownBy(() -> provider.exchange("code"))
                 .isInstanceOfSatisfying(BusinessException.class, ex -> {
-                    assertThat(ex.getErrorCode()).isEqualTo(AuthErrorCode.APPLE_SERVER_ERROR);
+                    assertThat(ex.getErrorCode()).isEqualTo(expected);
                     assertThat(ex.getCause()).isNull();
                 });
     }

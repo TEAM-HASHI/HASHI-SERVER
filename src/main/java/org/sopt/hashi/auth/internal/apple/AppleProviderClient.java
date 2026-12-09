@@ -5,16 +5,13 @@ import com.nimbusds.jose.JOSEException;
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.JWSHeader;
 import com.nimbusds.jose.crypto.ECDSASigner;
-import com.nimbusds.jose.proc.BadJOSEException;
 import com.nimbusds.jose.proc.SecurityContext;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
 import com.nimbusds.jwt.proc.JWTProcessor;
 import java.security.interfaces.ECPrivateKey;
-import java.text.ParseException;
 import java.time.Instant;
 import java.util.Date;
-import java.util.List;
 import org.sopt.hashi.auth.code.AuthErrorCode;
 import org.sopt.hashi.shared.error.BusinessException;
 import org.springframework.http.MediaType;
@@ -30,7 +27,7 @@ public class AppleProviderClient {
     private final AppleProperties properties;
     private final ECDSASigner signer;
     private final RestClient rest;
-    private final JWTProcessor<SecurityContext> verifier;
+    private final AppleIdTokenVerifier verifier;
 
     AppleProviderClient(AppleProperties properties, ECPrivateKey signingKey,
                         RestClient rest, JWTProcessor<SecurityContext> verifier) throws JOSEException {
@@ -40,7 +37,7 @@ public class AppleProviderClient {
             throw new IllegalArgumentException("Apple signing key must support ES256");
         }
         this.rest = rest;
-        this.verifier = verifier;
+        this.verifier = new AppleIdTokenVerifier(properties.appClientId(), verifier);
     }
 
     public String exchange(String authorizationCode) {
@@ -70,7 +67,7 @@ public class AppleProviderClient {
         if (tokens == null || !StringUtils.hasText(tokens.idToken())) {
             throw upstreamFailed();
         }
-        return verifySubject(tokens.idToken());
+        return verifier.subject(tokens.idToken());
     }
 
     private String clientSecret() {
@@ -84,28 +81,6 @@ public class AppleProviderClient {
             throw new BusinessException(AuthErrorCode.APPLE_AUTH_UNAVAILABLE);
         }
         return secret.serialize();
-    }
-
-    private String verifySubject(String token) {
-        try {
-            var jwt = SignedJWT.parse(token);
-            if (!JWSAlgorithm.RS256.equals(jwt.getHeader().getAlgorithm()) || !StringUtils.hasText(jwt.getHeader().getKeyID())) {
-                throw authFailed();
-            }
-            var claims = verifier.process(jwt, null);
-            if (!ISSUER.equals(claims.getIssuer()) || !List.of(properties.appClientId()).equals(claims.getAudience())
-                    || claims.getExpirationTime() == null || !claims.getExpirationTime().after(new Date())
-                    || !StringUtils.hasText(claims.getSubject())
-                    || claims.getSubject().length() > 255) {
-                throw authFailed();
-            }
-            return claims.getSubject();
-        } catch (ParseException | BadJOSEException e) {
-            throw authFailed();
-        } catch (JOSEException e) {
-            // JWKS transport or key processor failure. Never propagate token-bearing HTTP exceptions.
-            throw upstreamFailed();
-        }
     }
 
     private static BusinessException authFailed() {
