@@ -1,11 +1,13 @@
 package org.sopt.hashi.reservation.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.atLeast;
 import static org.mockito.Mockito.verify;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -26,9 +28,11 @@ import org.sopt.hashi.media.ImageReference;
 import org.sopt.hashi.media.MediaPort;
 import org.sopt.hashi.point.PointPort;
 import org.sopt.hashi.point.PointSourceType;
+import org.sopt.hashi.reservation.AdminReservationInfo;
 import org.sopt.hashi.reservation.ReservationProgressEvent;
 import org.sopt.hashi.reservation.ReservationProgressEvent.Step;
 import org.sopt.hashi.reservation.ReservationStatus;
+import org.sopt.hashi.reservation.code.ReservationErrorCode;
 import org.sopt.hashi.reservation.domain.Reservation;
 import org.sopt.hashi.reservation.domain.ReservationRebookEntryRepository;
 import org.sopt.hashi.reservation.domain.ReservationRepository;
@@ -37,6 +41,7 @@ import org.sopt.hashi.reservation.dto.CreateReservationRequest;
 import org.sopt.hashi.reservation.dto.RebookReservationRequest;
 import org.sopt.hashi.restaurant.RestaurantInfo;
 import org.sopt.hashi.restaurant.RestaurantPort;
+import org.sopt.hashi.shared.error.BusinessException;
 import org.sopt.hashi.user.UserPort;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.PageRequest;
@@ -314,6 +319,81 @@ class ReservationProgressEventTest {
 
         assertThat(progressEvents()).last().extracting(ReservationProgressEvent::step)
                 .isEqualTo(Step.CANCELED_BY_RESTAURANT);
+    }
+
+    @Test
+    void 어드민이_환불_완료_처리하면_금액과_시각을_기록하고_입력한_금액으로_환불_완료_단계를_발행한다() {
+        Reservation reservation = stubAdminTarget(anywhere(1_000L));
+        ReservationService service = serviceAt(NOW);
+        service.changeStatusByAdmin(RESERVATION_ID, ReservationStatus.AWAITING_PAYMENT);
+        service.changeStatusByAdmin(RESERVATION_ID, ReservationStatus.CONFIRMED);
+        service.changeStatusByAdmin(RESERVATION_ID, ReservationStatus.CANCELED);
+        Instant refundedAt = NOW.plus(Duration.ofDays(2));
+
+        AdminReservationInfo info = serviceAt(refundedAt).completeRefundByAdmin(RESERVATION_ID, 2_500L);
+
+        assertThat(reservation.getRefundedAmount()).isEqualByComparingTo("2500");
+        assertThat(reservation.getRefundedAt()).isEqualTo(refundedAt);
+        assertThat(info.refundedAmount()).isEqualByComparingTo("2500");
+        assertThat(info.refundedAt()).isEqualTo(refundedAt);
+        assertThat(progressEvents()).last().isEqualTo(new ReservationProgressEvent(
+                RESERVATION_ID, USER_ID, Step.REFUND_COMPLETED, "긴자 미등록 식당", VISIT_AT,
+                NOW.plus(Duration.ofDays(1)), 0L, 2_500L));
+    }
+
+    @Test
+    void 환불_완료_처리가_거부되면_환불_완료_단계를_발행하지_않는다() {
+        Reservation reservation = stubAdminTarget(anywhere(0L));
+        ReservationService service = serviceAt(NOW);
+
+        // 취소되지 않은 예약
+        assertThatThrownBy(() -> service.completeRefundByAdmin(RESERVATION_ID, 4_000L))
+                .isInstanceOfSatisfying(BusinessException.class, e ->
+                        assertThat(e.getErrorCode()).isEqualTo(ReservationErrorCode.REFUND_NOT_ALLOWED));
+        service.changeStatusByAdmin(RESERVATION_ID, ReservationStatus.AWAITING_PAYMENT);
+        service.changeStatusByAdmin(RESERVATION_ID, ReservationStatus.CANCELED);
+        // 수수료보다 큰 금액
+        assertThatThrownBy(() -> service.completeRefundByAdmin(RESERVATION_ID, 4_001L))
+                .isInstanceOfSatisfying(BusinessException.class, e ->
+                        assertThat(e.getErrorCode()).isEqualTo(ReservationErrorCode.INVALID_REFUND_AMOUNT));
+        assertThat(reservation.getRefundedAt()).isNull();
+        assertThat(progressEvents()).extracting(ReservationProgressEvent::step)
+                .doesNotContain(Step.REFUND_COMPLETED);
+
+        service.completeRefundByAdmin(RESERVATION_ID, 4_000L);
+        // 이미 처리한 예약
+        assertThatThrownBy(() -> service.completeRefundByAdmin(RESERVATION_ID, 4_000L))
+                .isInstanceOfSatisfying(BusinessException.class, e ->
+                        assertThat(e.getErrorCode()).isEqualTo(ReservationErrorCode.ALREADY_REFUNDED));
+        assertThat(progressEvents()).extracting(ReservationProgressEvent::step)
+                .containsOnlyOnce(Step.REFUND_COMPLETED);
+    }
+
+    @Test
+    void 없는_예약은_환불_완료_처리할_수_없다() {
+        given(currentActorProvider.currentActor()).willReturn(new CurrentActor(ActorType.ADMIN, 4L));
+        given(reservationRepository.findForUpdate(RESERVATION_ID)).willReturn(Optional.empty());
+
+        assertThatThrownBy(() -> serviceAt(NOW).completeRefundByAdmin(RESERVATION_ID, 4_000L))
+                .isInstanceOfSatisfying(BusinessException.class, e ->
+                        assertThat(e.getErrorCode()).isEqualTo(ReservationErrorCode.NOT_FOUND));
+        assertThat(progressEvents()).isEmpty();
+    }
+
+    @Test
+    void 환불_금액이_없는_이전_형식의_이벤트도_읽을_수_있다() throws Exception {
+        ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
+        ReservationProgressEvent refund = new ReservationProgressEvent(RESERVATION_ID, USER_ID,
+                Step.REFUND_COMPLETED, "긴자 미등록 식당", VISIT_AT, NOW, 0L, 2_500L);
+
+        assertThat(mapper.readValue(mapper.writeValueAsString(refund), ReservationProgressEvent.class))
+                .isEqualTo(refund);
+        // 이 필드가 생기기 전에 저장된 미완료 publication
+        String before = """
+                {"reservationId":101,"userId":7,"step":"CANCELED_BY_USER","restaurantName":"긴자 미등록 식당",
+                 "reservedAt":"2027-01-10T18:00:00","paymentDeadline":null,"returnedPoint":1500}""";
+        assertThat(mapper.readValue(before, ReservationProgressEvent.class))
+                .isEqualTo(event(Step.CANCELED_BY_USER, null, 1_500L));
     }
 
     private Reservation stubAdminTarget(Reservation reservation) {

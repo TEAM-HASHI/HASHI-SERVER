@@ -105,6 +105,17 @@ class NotificationContentTest {
     }
 
     @Test
+    void 현금_환불과_포인트_반환은_사건_키가_달라_한_예약에서_둘_다_알릴_수_있다() {
+        NotificationContent cash = NotificationContent.refundCompleted(RESERVATION_ID, 3_000, 0);
+        NotificationContent point = NotificationContent.refundCompleted(RESERVATION_ID, 0, 1_000);
+
+        assertThat(cash.dedupKey()).isEqualTo("REFUND_COMPLETED:" + RESERVATION_ID + ":CASH");
+        // 포인트 반환은 이미 저장된 알림과 같은 키를 유지한다
+        assertThat(point.dedupKey()).isEqualTo("REFUND_COMPLETED:" + RESERVATION_ID);
+        assertThat(cash.targetId()).isEqualTo(point.targetId()).isEqualTo(RESERVATION_ID);
+    }
+
+    @Test
     void 환불_금액과_반환_포인트가_모두_없거나_음수면_만들_수_없다() {
         assertThatThrownBy(() -> NotificationContent.refundCompleted(RESERVATION_ID, 0, 0))
                 .isInstanceOf(IllegalArgumentException.class);

@@ -4,6 +4,8 @@ import jakarta.persistence.Column;
 import jakarta.persistence.ElementCollection;
 import jakarta.persistence.CollectionTable;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
@@ -20,6 +22,7 @@ import lombok.NoArgsConstructor;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 import org.sopt.hashi.BaseTimeEntity;
+import org.sopt.hashi.support.NoticeType;
 
 @Getter
 @Entity
@@ -32,6 +35,11 @@ public class Notice extends BaseTimeEntity {
 
     @Column(nullable = false, length = 100)
     private String title;
+
+    /** 공지 유형(공지·이벤트·업데이트). 목록·상세에 표시한다. */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "notice_type", nullable = false, length = 20)
+    private NoticeType type;
 
     @Column(name = "body_json", nullable = false, columnDefinition = "MEDIUMTEXT")
     private String bodyJson;
@@ -53,15 +61,21 @@ public class Notice extends BaseTimeEntity {
     @Column(name = "image_asset_id", length = 36, nullable = false)
     private List<UUID> imageAssetIds = new ArrayList<>();
 
-    public Notice(String title, String bodyJson, List<UUID> images) {
+    /** 유형을 주지 않으면 공지 유형으로 만든다(유형 입력이 없는 이전 관리자 화면 호환). */
+    public Notice(NoticeType type, String title, String bodyJson, List<UUID> images) {
+        this.type = type == null ? NoticeType.NOTICE : type;
         this.title = title;
         this.bodyJson = bodyJson;
         this.imageAssetIds.addAll(images);
     }
 
-    public void update(String title, String bodyJson, List<UUID> images, LocalDateTime now, boolean imagesChanged) {
-        boolean changed = !this.title.equals(title) || !this.bodyJson.equals(bodyJson)
+    /** 유형을 주지 않으면 기존 유형을 유지한다. 유형만 바꿔도 수정으로 기록한다. */
+    public void update(NoticeType type, String title, String bodyJson, List<UUID> images, LocalDateTime now,
+                       boolean imagesChanged) {
+        NoticeType nextType = type == null ? this.type : type;
+        boolean changed = this.type != nextType || !this.title.equals(title) || !this.bodyJson.equals(bodyJson)
                 || imagesChanged;
+        this.type = nextType;
         this.title = title;
         this.bodyJson = bodyJson;
         imageAssetIds.clear();

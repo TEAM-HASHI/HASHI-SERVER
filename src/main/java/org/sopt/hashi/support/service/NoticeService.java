@@ -5,7 +5,9 @@ import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import org.sopt.hashi.auth.CurrentUserProvider;
 import org.sopt.hashi.media.MediaAssetPurpose;
 import org.sopt.hashi.media.MediaAssetUse;
 import org.sopt.hashi.media.MediaImage;
@@ -33,12 +35,15 @@ public class NoticeService {
     private final NoticeRepository repository;
     private final NoticeContentCodec codec;
     private final MediaPort mediaPort;
+    private final CurrentUserProvider currentUserProvider;
     private final Clock clock;
 
-    public NoticeService(NoticeRepository repository, NoticeContentCodec codec, MediaPort mediaPort, Clock clock) {
+    public NoticeService(NoticeRepository repository, NoticeContentCodec codec, MediaPort mediaPort,
+                         CurrentUserProvider currentUserProvider, Clock clock) {
         this.repository = repository;
         this.codec = codec;
         this.mediaPort = mediaPort;
+        this.currentUserProvider = currentUserProvider;
         this.clock = clock;
     }
 
@@ -48,14 +53,33 @@ public class NoticeService {
         boolean hasNext = found.size() > 10;
         List<NoticeSummaryInfo> page = found.subList(0, Math.min(10, found.size()));
         String next = hasNext ? new NoticeCursor(page.getLast().publishedAt(), page.getLast().noticeId()).encode() : null;
+        Set<Long> readIds = readNoticeIds(page);
         return new NoticeListResponse(page.stream()
-                .map(n -> new NoticeListResponse.Item(n.noticeId(), n.title(), n.lastModifiedAt())).toList(),
+                .map(n -> new NoticeListResponse.Item(n.noticeId(), n.type(), n.title(), n.lastModifiedAt(),
+                        readIds.contains(n.noticeId()))).toList(),
                 next, hasNext);
     }
 
+    /** 로그인 회원이 이 페이지에서 읽은 공지. 비로그인이면 조회하지 않고 모두 읽지 않음으로 둔다. */
+    private Set<Long> readNoticeIds(List<NoticeSummaryInfo> page) {
+        if (page.isEmpty() || !currentUserProvider.isAuthenticatedUser()) {
+            return Set.of();
+        }
+        return Set.copyOf(repository.findReadNoticeIds(currentUserProvider.currentUserId(),
+                page.stream().map(NoticeSummaryInfo::noticeId).toList()));
+    }
+
+    /**
+     * 게시된 공지 상세. 로그인 회원이 조회하면 읽음으로 기록한다(목록 조회만으로는 기록하지 않는다).
+     * 비로그인 조회는 기록하지 않는다.
+     */
+    @Transactional
     public NoticeInfo detail(Long id) {
         Notice notice = repository.findByIdAndDeletedFalseAndPublishedAtIsNotNull(id)
                 .orElseThrow(this::notFound);
+        if (currentUserProvider.isAuthenticatedUser()) {
+            repository.markRead(currentUserProvider.currentUserId(), notice.getId(), now());
+        }
         return info(notice);
     }
 
@@ -72,7 +96,7 @@ public class NoticeService {
     public NoticeInfo create(NoticeCommand command) {
         String json = codec.validateAndEncode(command);
         reconcile(command.imageAssetIds(), List.of());
-        return info(repository.save(new Notice(command.title(), json, command.imageAssetIds())));
+        return info(repository.save(new Notice(command.type(), command.title(), json, command.imageAssetIds())));
     }
 
     @Transactional
@@ -85,7 +109,8 @@ public class NoticeService {
         // 순서 교체에서 image_asset_id unique 충돌을 피한다. 두 flush는 동일 transaction이다.
         notice.clearImages();
         repository.flush();
-        notice.update(command.title(), json, command.imageAssetIds(), now(), !old.equals(command.imageAssetIds()));
+        notice.update(command.type(), command.title(), json, command.imageAssetIds(), now(),
+                !old.equals(command.imageAssetIds()));
         repository.flush();
         return info(notice);
     }
@@ -94,7 +119,7 @@ public class NoticeService {
     public NoticeInfo publish(Long id) {
         Notice notice = locked(id);
         // 기존 초안을 재검증해 게시 시에도 입력 계약을 유지한다.
-        codec.validateAndEncode(new NoticeCommand(notice.getTitle(), codec.decode(notice.getBodyJson()),
+        codec.validateAndEncode(new NoticeCommand(notice.getType(), notice.getTitle(), codec.decode(notice.getBodyJson()),
                 List.copyOf(notice.getImageAssetIds())));
         notice.publish(now());
         repository.flush();
@@ -136,7 +161,7 @@ public class NoticeService {
         List<MediaImageRequest> requests = notices.stream().flatMap(n -> n.getImageAssetIds().stream())
                 .distinct().map(id -> new MediaImageRequest(id, MediaImageRole.NOTICE_DETAIL)).toList();
         Map<MediaImageRequest, MediaImage> images = requests.isEmpty() ? Map.of() : mediaPort.findImages(requests);
-        return notices.stream().map(n -> new NoticeInfo(n.getId(), n.getTitle(), codec.decode(n.getBodyJson()),
+        return notices.stream().map(n -> new NoticeInfo(n.getId(), n.getType(), n.getTitle(), codec.decode(n.getBodyJson()),
                 n.getPublishedAt() == null ? "DRAFT" : "PUBLISHED", n.getPublishedAt(), n.lastModifiedAt(),
                 n.getImageAssetIds().stream().map(id -> new NoticeInfo.Attachment(id,
                         images.get(new MediaImageRequest(id, MediaImageRole.NOTICE_DETAIL)))).toList(),

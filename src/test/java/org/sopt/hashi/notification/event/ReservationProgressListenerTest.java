@@ -68,6 +68,26 @@ class ReservationProgressListenerTest {
     }
 
     @Test
+    void 환불_완료_단계는_이벤트에_실린_환불_금액으로_환불_완료_알림만_보낸다() {
+        listener.on(new ReservationProgressEvent(RESERVATION_ID, USER_ID, Step.REFUND_COMPLETED, RESTAURANT,
+                VISIT_AT, DEADLINE, 0L, 3_500L));
+
+        List<NotificationContent> sent = sent();
+        assertThat(sent).containsExactly(NotificationContent.refundCompleted(RESERVATION_ID, 3_500L, 0L));
+        assertThat(sent.getFirst().type()).isEqualTo(NotificationType.REFUND_COMPLETED);
+        assertThat(sent.getFirst().title()).isEqualTo("예약 수수료 3,500원이 환불됐어요");
+        assertThat(sent.getFirst().body()).isEqualTo("입금하신 계좌로 보내드렸어요.");
+        assertThat(sent.getFirst().targetId()).isEqualTo(RESERVATION_ID);
+    }
+
+    @Test
+    void 환불_금액이_없는_환불_완료_이벤트는_보내지_않고_예외도_올리지_않는다() {
+        assertThatCode(() -> listener.on(event(Step.REFUND_COMPLETED, RESTAURANT, 0L))).doesNotThrowAnyException();
+
+        verifyNoInteractions(notificationService);
+    }
+
+    @Test
     void 알림을_만들_수_없는_이벤트는_보내지_않고_예외도_올리지_않아_재제출되지_않는다() {
         assertThatCode(() -> listener.on(event(Step.CONTACTING, " ", 0L))).doesNotThrowAnyException();
 

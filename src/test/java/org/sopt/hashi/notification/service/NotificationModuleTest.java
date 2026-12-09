@@ -618,6 +618,37 @@ class NotificationModuleTest {
     }
 
     @Test
+    void 포인트_반환_알림이_나간_예약도_환불_완료_이벤트를_받으면_입력된_금액으로_환불_알림을_만들고_다시_받아도_한_건이다(
+            Scenario scenario) {
+        LocalDateTime visitAt = LocalDateTime.of(2026, 12, 20, 19, 0);
+        scenario.publish(new ReservationProgressEvent(12L, USER_ID, Step.CANCELED_BY_USER, "하시 스시",
+                        visitAt, null, 1_000L))
+                .andWaitForStateChange(() -> notificationRepository.count(), count -> count == 2)
+                .andVerify(count -> assertThat(count).isEqualTo(2));
+        ReservationProgressEvent refund = new ReservationProgressEvent(12L, USER_ID, Step.REFUND_COMPLETED,
+                "하시 스시", visitAt, null, 0L, 3_000L);
+
+        scenario.publish(refund)
+                .andWaitForStateChange(() -> notificationRepository.count(), count -> count == 3)
+                .andVerify(count -> assertThat(count).isEqualTo(3));
+        scenario.publish(refund)
+                .andWaitForStateChange(this::incompletePublicationCount, count -> count == 0)
+                .andVerify(count -> assertThat(count).isZero());
+
+        assertThat(notificationRepository.count()).isEqualTo(3);
+        assertThat(notificationRepository.findByUserIdAndDedupKey(USER_ID, "REFUND_COMPLETED:12:CASH"))
+                .hasValueSatisfying(notification -> {
+                    assertThat(notification.getType()).isEqualTo(NotificationType.REFUND_COMPLETED);
+                    assertThat(notification.getTitle()).isEqualTo("예약 수수료 3,000원이 환불됐어요");
+                    assertThat(notification.getBody()).isEqualTo("입금하신 계좌로 보내드렸어요.");
+                    assertThat(notification.getTargetId()).isEqualTo(12L);
+                });
+        assertThat(notificationRepository.findByUserIdAndDedupKey(USER_ID, "REFUND_COMPLETED:12"))
+                .hasValueSatisfying(notification ->
+                        assertThat(notification.getTitle()).isEqualTo("사용한 포인트가 반환됐어요"));
+    }
+
+    @Test
     void 리뷰_보상_지급_이벤트를_받아_포인트_지급_알림을_만든다(Scenario scenario) {
         scenario.publish(new ReviewRewardedEvent(USER_ID, 5L, 12L, 500L))
                 .andWaitForStateChange(() -> notificationRepository.count(), count -> count == 1)

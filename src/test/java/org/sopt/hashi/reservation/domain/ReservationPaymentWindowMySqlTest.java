@@ -63,6 +63,37 @@ class ReservationPaymentWindowMySqlTest {
     }
 
     @Test
+    void 환불_금액과_처리_시각을_저장하고_처리_시각은_DB_세션_시간대와_무관하게_UTC로_조회한다() {
+        Instant refundedAt = Instant.parse("2041-05-01T23:59:58.123456Z");
+        Long id = transactions.execute(tx -> {
+            String previousZone = jdbc.queryForObject("select @@session.time_zone", String.class);
+            try {
+                jdbc.execute("set time_zone = '+09:00'");
+                Reservation booking = Reservation.anywhere(1L, "예약자", "식당", "도쿄",
+                        LocalDateTime.of(2041, 5, 2, 18, 0), 2, 0, 0, null, 1_000, Reservation.BASE_FEE - 1_000);
+                booking.changeStatusByAdmin(ReservationStatus.AWAITING_PAYMENT, refundedAt.minusSeconds(86_400));
+                booking.cancel();
+                reservations.saveAndFlush(booking);
+                assertThat(jdbc.queryForObject("""
+                        select concat(ifnull(refunded_amount, 'null'), '/', ifnull(refunded_at, 'null'))
+                        from reservation where id = ?
+                        """, String.class, booking.getId())).isEqualTo("null/null");
+                booking.completeRefund(2_500, refundedAt);
+                reservations.saveAndFlush(booking);
+                assertThat(jdbc.queryForObject("""
+                        select concat(refunded_amount, '/', refunded_at) from reservation where id = ?
+                        """, String.class, booking.getId())).isEqualTo("2500.00/2041-05-01 23:59:58.123456");
+                return booking.getId();
+            } finally {
+                jdbc.update("set time_zone = ?", previousZone);
+            }
+        });
+        Reservation reloaded = reservations.findById(id).orElseThrow();
+        assertThat(reloaded.getRefundedAmount()).isEqualByComparingTo("2500");
+        assertThat(reloaded.getRefundedAt()).isEqualTo(refundedAt);
+    }
+
+    @Test
     void 동시에_입금대기를_요청해도_양쪽이_같은_마감을_받는다() throws Exception {
         Long id = reservations.saveAndFlush(Reservation.anywhere(1L, "예약자", "식당", "도쿄",
                 LocalDateTime.of(2027, 1, 1, 18, 0), 2, 0, 0, null, 0, Reservation.BASE_FEE)).getId();

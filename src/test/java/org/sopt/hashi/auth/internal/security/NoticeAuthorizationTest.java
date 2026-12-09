@@ -1,5 +1,6 @@
 package org.sopt.hashi.auth.internal.security;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.hasItem;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -29,7 +30,7 @@ import org.springframework.test.web.servlet.MockMvc;
         controllers = {org.sopt.hashi.support.web.NoticeController.class, org.sopt.hashi.admin.web.AdminNoticeController.class},
         excludeFilters = @Filter(type = FilterType.ASSIGNABLE_TYPE, classes = OnboardingJwtIssuer.class))
 @Import({SecurityConfig.class, JwtAuthenticationFilter.class, JwtProvider.class,
-        CookieUtil.class, OriginValidator.class,
+        CookieUtil.class, OriginValidator.class, CurrentUserProviderImpl.class,
         JwtAuthenticationEntryPoint.class, JwtAccessDeniedHandler.class})
 @TestPropertySource(properties = {
         "jwt.secret=test-secret-key-must-be-at-least-32-bytes-long",
@@ -62,10 +63,12 @@ class NoticeAuthorizationTest {
     @DisplayName("비회원은 공지 상세를 조회한다")
     void 비회원_공개조회() throws Exception {
         org.mockito.Mockito.when(noticeService.detail(1L)).thenReturn(new org.sopt.hashi.support.NoticeInfo(
-                1L, "공지", java.util.List.of(), "PUBLISHED", null, null, java.util.List.of(), null, null));
+                1L, org.sopt.hashi.support.NoticeType.EVENT, "공지", java.util.List.of(), "PUBLISHED", null, null,
+                java.util.List.of(), null, null));
         mvc.perform(get(NOTICE_PATH))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.noticeId").value(1))
+                .andExpect(jsonPath("$.data.type").value("EVENT"))
                 .andExpect(jsonPath("$.data.title").value("공지"));
     }
 
@@ -89,7 +92,8 @@ class NoticeAuthorizationTest {
     void 관리자_목록은_page_size와_전체건수를_반환한다() throws Exception {
         org.mockito.Mockito.when(adminNoticeService.list(1, 20)).thenReturn(
                 new org.sopt.hashi.admin.dto.AdminNoticeListResponse(java.util.List.of(
-                        new org.sopt.hashi.admin.dto.AdminNoticeSummaryResponse(1L, "공지", "DRAFT", null, null, null, null)),
+                        new org.sopt.hashi.admin.dto.AdminNoticeSummaryResponse(1L,
+                                org.sopt.hashi.support.NoticeType.UPDATE, "공지", "DRAFT", null, null, null, null)),
                         1, 20, 22, 2));
         mvc.perform(get("/api/v1/admin/notices").param("page", "1").param("size", "20")
                 .header("Authorization", "Bearer " + jwtProvider.createAccessToken(1L, "ROLE_ADMIN")))
@@ -99,6 +103,7 @@ class NoticeAuthorizationTest {
                 .andExpect(jsonPath("$.data.totalCount").value(22))
                 .andExpect(jsonPath("$.data.totalPages").value(2))
                 .andExpect(jsonPath("$.data.notices[0].noticeId").value(1))
+                .andExpect(jsonPath("$.data.notices[0].type").value("UPDATE"))
                 .andExpect(jsonPath("$.data.notices[0].body").doesNotExist())
                 .andExpect(jsonPath("$.data.notices[0].images").doesNotExist());
         org.mockito.Mockito.verify(adminNoticeService).list(1, 20);
@@ -170,5 +175,65 @@ class NoticeAuthorizationTest {
         mvc.perform(get("/api/v1/notices").param("cursor", "YmFkfDE"))
                 .andExpect(status().isBadRequest())
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.code").value("SUPPORT-003"));
+    }
+
+    @Test
+    void 공개목록은_유형과_읽음여부를_내려준다() throws Exception {
+        org.mockito.Mockito.when(noticeService.list(null)).thenReturn(
+                new org.sopt.hashi.support.dto.NoticeListResponse(java.util.List.of(
+                        new org.sopt.hashi.support.dto.NoticeListResponse.Item(2L,
+                                org.sopt.hashi.support.NoticeType.EVENT, "이벤트", null, true),
+                        new org.sopt.hashi.support.dto.NoticeListResponse.Item(1L,
+                                org.sopt.hashi.support.NoticeType.NOTICE, "공지", null, false)), null, false));
+        mvc.perform(get("/api/v1/notices"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.notices[0].type").value("EVENT"))
+                .andExpect(jsonPath("$.data.notices[0].read").value(true))
+                .andExpect(jsonPath("$.data.notices[1].type").value("NOTICE"))
+                .andExpect(jsonPath("$.data.notices[1].read").value(false));
+    }
+
+    @Test
+    void 관리자_등록은_유형을_받고_알수없는_유형은_400이다() throws Exception {
+        String admin = "Bearer " + jwtProvider.createAccessToken(1L, "ROLE_ADMIN");
+        String body = """
+                {"type":"%s","title":"공지","body":[{"type":"PARAGRAPH","items":[[{"text":"본문"}]]}],
+                "imageAssetIds":[]}
+                """;
+        mvc.perform(post("/api/v1/admin/notices").header("Authorization", admin)
+                .contentType("application/json").content(body.formatted("EVENT")));
+        org.mockito.Mockito.verify(adminNoticeService).create(org.mockito.ArgumentMatchers.argThat(
+                command -> command.type() == org.sopt.hashi.support.NoticeType.EVENT));
+
+        mvc.perform(post("/api/v1/admin/notices").header("Authorization", admin)
+                .contentType("application/json").content(body.formatted("PROMOTION")))
+                .andExpect(status().isBadRequest());
+        org.mockito.Mockito.verifyNoMoreInteractions(adminNoticeService);
+    }
+
+    @Autowired org.sopt.hashi.auth.CurrentUserProvider currentUserProvider;
+
+    /** 공개 상세 요청이 서비스에 닿는 시점에 읽음 기록 대상(로그인 회원)으로 보이는지 확인한다. */
+    private Boolean seenAsMember(String authorization) throws Exception {
+        java.util.concurrent.atomic.AtomicReference<Boolean> seen = new java.util.concurrent.atomic.AtomicReference<>();
+        org.mockito.Mockito.when(noticeService.detail(1L)).thenAnswer(invocation -> {
+            seen.set(currentUserProvider.isAuthenticatedUser());
+            return new org.sopt.hashi.support.NoticeInfo(1L, org.sopt.hashi.support.NoticeType.NOTICE, "공지",
+                    java.util.List.of(), "PUBLISHED", null, null, java.util.List.of(), null, null);
+        });
+        var request = get(NOTICE_PATH);
+        if (authorization != null) {
+            request.header("Authorization", authorization);
+        }
+        mvc.perform(request).andExpect(status().isOk());
+        return seen.get();
+    }
+
+    @Test
+    void 공개상세의_읽음_기록_대상은_유효한_회원_토큰뿐이다() throws Exception {
+        assertThat(seenAsMember("Bearer " + jwtProvider.createAccessToken(7L, "ROLE_USER"))).isTrue();
+        assertThat(seenAsMember(null)).isFalse();
+        assertThat(seenAsMember("Bearer " + jwtProvider.createAccessToken(7L, "ROLE_ADMIN"))).isFalse();
+        assertThat(seenAsMember("Bearer not-a-token")).isFalse();
     }
 }

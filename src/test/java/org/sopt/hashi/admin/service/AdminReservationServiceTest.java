@@ -7,6 +7,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
@@ -96,7 +97,38 @@ class AdminReservationServiceTest {
         verifyNoInteractions(mediaPort);
     }
 
+    @Test
+    void 환불_완료_처리는_예약_모듈에_위임하고_환불_금액과_처리_시각을_응답에_싣는다() {
+        AdminReservationService service = new AdminReservationService(reservationPort, mediaPort);
+        Instant refundedAt = Instant.parse("2026-12-08T03:00:00Z");
+        given(reservationPort.completeRefundByAdmin(101L, 3_000L)).willReturn(info(
+                101L, ImageReference.legacy(null), BigDecimal.valueOf(3_000), refundedAt));
+
+        AdminReservationResponse response = service.completeRefund(101L, 3_000L);
+
+        assertThat(response.reservationId()).isEqualTo(101L);
+        assertThat(response.refundedAmount()).isEqualByComparingTo("3000");
+        assertThat(response.refundedAt()).isEqualTo(refundedAt);
+    }
+
+    @Test
+    void 환불_완료_처리하지_않은_예약은_환불_금액과_처리_시각이_없다() {
+        AdminReservationService service = new AdminReservationService(reservationPort, mediaPort);
+        given(reservationPort.changeStatusByAdmin(101L, ReservationStatus.CANCELED))
+                .willReturn(info(101L, ImageReference.legacy(null)));
+
+        AdminReservationResponse response = service.changeStatus(101L, ReservationStatus.CANCELED);
+
+        assertThat(response.refundedAmount()).isNull();
+        assertThat(response.refundedAt()).isNull();
+    }
+
     private AdminReservationInfo info(Long reservationId, ImageReference imageReference) {
+        return info(reservationId, imageReference, null, null);
+    }
+
+    private AdminReservationInfo info(Long reservationId, ImageReference imageReference,
+                                      BigDecimal refundedAmount, Instant refundedAt) {
         return new AdminReservationInfo(
                 reservationId,
                 7L,
@@ -115,7 +147,7 @@ class AdminReservationServiceTest {
                 PaymentStatus.PENDING,
                 0L,
                 BigDecimal.valueOf(4_000),
-                2L, null, null);
+                2L, null, null, refundedAmount, refundedAt);
     }
 
     private MediaImageRequest request(UUID assetId) {

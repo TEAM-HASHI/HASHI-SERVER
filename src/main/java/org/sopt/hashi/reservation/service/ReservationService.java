@@ -358,7 +358,7 @@ public class ReservationService {
     }
 
     /**
-     * 유형별로 식당 표시 정보를 해석해 상세 응답을 만든다. ANYWHERE는 저장된 식당명·주소를 쓰고 일본어명·이미지는 없다.
+     * 유형별로 식당 표시 정보를 해석해 상세 응답을 만든다. ANYWHERE는 저장된 식당명·주소를 쓰고 일본어명·지역·음식 카테고리·이미지는 없다.
      * STANDARD는 RestaurantPort.findDetailById로 enrich하며, 식당이 없으면 이름만 fallback한다.
      */
     private ReservationDetailResponse toDetailResponse(Reservation reservation) {
@@ -376,6 +376,8 @@ public class ReservationService {
                 detail.map(RestaurantDetailInfo::name).orElse(UNKNOWN_RESTAURANT_NAME),
                 detail.map(RestaurantDetailInfo::nameJa).orElse(null),
                 detail.map(RestaurantDetailInfo::address).orElse(null),
+                detail.map(RestaurantDetailInfo::area).orElse(null),
+                detail.map(RestaurantDetailInfo::foodCategory).orElse(null),
                 thumbnail.url(),
                 thumbnail.image());
     }
@@ -479,6 +481,26 @@ public class ReservationService {
         eventPublisher.publishEvent(new ReservationProgressEvent(
                 reservation.getId(), reservation.getUserId(), step, restaurantName,
                 reservation.getReservedAt(), reservation.getPaymentDeadline(), returnedPoint));
+    }
+
+    /**
+     * [어드민] 환불 완료 처리 — 운영이 송금을 마친 뒤 실제 환불 금액을 입력하면 금액과 처리 시각을 기록하고, 같은
+     * 트랜잭션에서 환불 완료 단계를 발행해 예약자에게 그 금액으로 알림이 가게 한다. 송금 자체는 서버가 하지 않는다.
+     */
+    @Transactional
+    public AdminReservationInfo completeRefundByAdmin(Long reservationId, long refundedAmount) {
+        Long adminId = currentActorProvider.currentActor().subjectId();
+        Reservation reservation = reservationRepository.findForUpdate(reservationId)
+                .orElseThrow(() -> new BusinessException(ReservationErrorCode.NOT_FOUND));
+        reservation.completeRefund(refundedAmount, clock.instant());
+        // 관리자 조작 추적용 감사 기록.
+        log.info("어드민 환불 완료 처리. adminId={}, reservationId={}, refundedAmount={}",
+                adminId, reservationId, refundedAmount);
+        AdminReservationInfo info = toAdminInfo(reservation, findSummaryFor(reservation));
+        eventPublisher.publishEvent(new ReservationProgressEvent(
+                reservation.getId(), reservation.getUserId(), Step.REFUND_COMPLETED, info.restaurantName(),
+                reservation.getReservedAt(), reservation.getPaymentDeadline(), 0L, refundedAmount));
+        return info;
     }
 
     /**
@@ -804,7 +826,9 @@ public class ReservationService {
                 reservation.getAmount(),
                 reservation.confirmDDay(),
                 reservation.getPaymentWaitStartedAt(),
-                reservation.getPaymentDeadline());
+                reservation.getPaymentDeadline(),
+                reservation.getRefundedAmount(),
+                reservation.getRefundedAt());
     }
 
     private MediaProjection loadThumbnailProjection(Collection<ImageReference> references) {

@@ -164,6 +164,16 @@ public class Reservation extends BaseTimeEntity {
     @Column(name = "alternative_source_reservation_id", updatable = false)
     private Long alternativeSourceReservationId;
 
+    /** 운영이 예약자에게 실제로 송금한 환불 금액(원). 어드민이 환불 완료 처리하기 전에는 null. */
+    @Column(name = "refunded_amount", precision = 15, scale = 2)
+    private BigDecimal refundedAmount;
+
+    /** 어드민이 환불 완료 처리한 시각(UTC 기록). 송금 시각이 아니라 처리 시각이다. */
+    @Convert(converter = PaymentInstantConverter.class)
+    @JdbcTypeCode(SqlTypes.LOCAL_DATE_TIME)
+    @Column(name = "refunded_at")
+    private Instant refundedAt;
+
     @ElementCollection
     @CollectionTable(name = "reservation_alternative_restaurant", joinColumns = @JoinColumn(name = "reservation_id"))
     @OrderColumn(name = "display_order")
@@ -429,6 +439,33 @@ public class Reservation extends BaseTimeEntity {
     public boolean paymentNoticeRecorded() {
         return paymentDeadline != null && paymentWaitStartedAt != null
                 && !paymentDeadline.equals(paymentWaitStartedAt.plus(PAYMENT_WINDOW));
+    }
+
+    /**
+     * 운영이 송금을 마친 환불을 기록한다. 환불 금액은 어드민이 입력한 실제 송금액이고, 처리 시각은 이 메서드를 부른 시각이다.
+     *
+     * <p>입금 안내가 나간 뒤 취소된 예약에만 한 번 기록한다 — 입금을 받았을 수 있는 예약이 끝나는 경로가 취소뿐이고(실패는 입금 요청 전에만
+     * 가능하다), 기록과 함께 예약자에게 환불 금액 알림이 나가 되돌릴 수 없기 때문이다. 금액은 1원 이상, 이 예약이 입금할
+     * 수수료({@code amount}) 이하여야 한다. 입금 안내가 나간 적 없는 예약({@code paymentWaitStartedAt}이 없음)은
+     * 받은 돈이 없으므로 거부한다. 입금 안내 뒤 실제로 입금했는지는 취소하면 남지 않아 서버가 확인하지 못한다.
+     */
+    public void completeRefund(long refundedAmount, Instant now) {
+        if (refundedAt != null) {
+            throw new BusinessException(ReservationErrorCode.ALREADY_REFUNDED);
+        }
+        if (reservationStatus != ReservationStatus.CANCELED) {
+            throw new BusinessException(ReservationErrorCode.REFUND_NOT_ALLOWED);
+        }
+        BigDecimal refunded = BigDecimal.valueOf(refundedAmount);
+        if (refundedAmount <= 0 || refunded.compareTo(amount) > 0) {
+            throw new BusinessException(ReservationErrorCode.INVALID_REFUND_AMOUNT);
+        }
+        // 입금 안내가 나간 적 없는 예약은 받은 돈이 없다 — 예약을 잘못 골라 환불 알림이 나가는 것을 막는다
+        if (paymentWaitStartedAt == null) {
+            throw new BusinessException(ReservationErrorCode.REFUND_NOT_ALLOWED);
+        }
+        this.refundedAmount = refunded;
+        this.refundedAt = now.truncatedTo(ChronoUnit.MICROS);
     }
 
     private void requireTransition(boolean allowed) {
