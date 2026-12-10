@@ -1,5 +1,6 @@
 package org.sopt.hashi.auth.internal.account;
 
+import java.time.Instant;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -28,8 +29,11 @@ class AuthAccount {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(name = "user_id", nullable = false)
+    @Column(name = "user_id")
     private Long userId;
+
+    @Column(name = "pending_expires_at")
+    private Instant pendingExpiresAt;
 
     @Enumerated(EnumType.STRING)
     @Column(name = "provider", length = 20, nullable = false)

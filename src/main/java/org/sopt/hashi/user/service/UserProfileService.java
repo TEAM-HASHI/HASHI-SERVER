@@ -83,10 +83,10 @@ public class UserProfileService {
         Long excludedUserId = currentUserProvider.isAuthenticatedUser()
                 ? currentUserProvider.currentUserId()
                 : null;
+        UserErrorCode nicknameError = request.nickname() == null ? null
+                : availabilityChecker.nicknameError(request.nickname(), excludedUserId);
         return new ProfileAvailabilityResponse(
-                request.nickname() == null ? null : FieldAvailability.of(
-                        availabilityChecker.isNicknameAvailable(request.nickname(), excludedUserId),
-                        UserErrorCode.DUPLICATE_NICKNAME),
+                request.nickname() == null ? null : FieldAvailability.of(nicknameError == null, nicknameError),
                 request.phone() == null ? null : FieldAvailability.of(
                         availabilityChecker.isPhoneAvailable(request.phone(), excludedUserId),
                         UserErrorCode.DUPLICATE_PHONE),

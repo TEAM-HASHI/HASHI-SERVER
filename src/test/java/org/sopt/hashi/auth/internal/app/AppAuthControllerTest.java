@@ -1,5 +1,6 @@
 package org.sopt.hashi.auth.internal.app;
 
+import org.sopt.hashi.auth.AppTokenResponse;
 import static org.hamcrest.Matchers.allOf;
 import static org.hamcrest.Matchers.containsString;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -59,7 +60,7 @@ class AppAuthControllerTest {
 
     @Test
     void 앱_재발급과_로그아웃은_본문을_받고_웹_쿠키를_변경하지_않는다() throws Exception {
-        when(service.reissue("refresh")).thenReturn(new AppAuthService.AppTokenResponse("a", "r", 1800, 1209600));
+        when(service.reissue("refresh")).thenReturn(new AppTokenResponse("a", "r", 1800, 1209600));
         mvc.perform(post("/api/v1/auth/app/reissue").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"refreshToken\":\"refresh\"}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.accessToken").value("a"))
@@ -97,7 +98,7 @@ class AppAuthControllerTest {
     @CsvSource({"kakao, kakaoAccessToken, AUTH-200", "apple, authorizationCode, AUTH-207"})
     void 앱_회원은_본문으로_토큰을_받고_쿠키는_받지_않는다(String provider, String field, String successCode) throws Exception {
         var member = new AppAuthService.AppLoginResponse(true,
-                new AppAuthService.AppTokenResponse("access", "refresh", 1800, 1209600));
+                new AppTokenResponse("access", "refresh", 1800, 1209600), null);
         if ("apple".equals(provider)) {
             when(apple.exchange("sdk")).thenReturn("apple-sub");
             when(service.loginVerifiedAccount(AuthProvider.APPLE, "apple-sub")).thenReturn(member);
@@ -119,11 +120,12 @@ class AppAuthControllerTest {
     void 애플_미가입자는_로그인_쿠키와_토큰_없이_가입_안내를_받는다() throws Exception {
         when(apple.exchange("valid-code")).thenReturn("new-apple-sub");
         when(service.loginVerifiedAccount(AuthProvider.APPLE, "new-apple-sub")).thenReturn(
-                new AppAuthService.AppLoginResponse(false, null));
+                new AppAuthService.AppLoginResponse(false, null, "signup"));
 
         mvc.perform(post("/api/v1/auth/app/apple/login").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"authorizationCode\":\"valid-code\"}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.code").value("AUTH-201"))
+                .andExpect(jsonPath("$.data.onboardingToken").value("signup"))
                 .andExpect(jsonPath("$.data.registered").value(false)).andExpect(jsonPath("$.data.tokens").isEmpty())
                 .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE));
     }

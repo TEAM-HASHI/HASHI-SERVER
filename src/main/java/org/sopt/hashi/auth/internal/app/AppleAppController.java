@@ -28,7 +28,7 @@ class AppleAppController {
         this.service = service;
     }
 
-    /** Apple 인증 코드로 앱 로그인을 진행한다. 미가입자는 웹에서 가입한 뒤 다시 로그인한다. */
+    /** Apple 인증 코드로 앱 로그인을 진행한다. 미가입자에게는 가입 전용 Bearer 토큰을 발급한다. */
     @ApiException(value = CommonErrorCode.class, codes = {"INVALID_INPUT"})
     @ApiException(value = AuthErrorCode.class, codes = {"APPLE_AUTH_FAILED", "APPLE_SERVER_ERROR",
             "APPLE_AUTH_UNAVAILABLE", "APP_AUTH_UNAVAILABLE", "SESSION_LIMIT_EXCEEDED", "INVALID_TOKEN"})

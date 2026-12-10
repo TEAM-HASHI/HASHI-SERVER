@@ -1,6 +1,7 @@
 package org.sopt.hashi.user.service;
 
 import lombok.extern.slf4j.Slf4j;
+import org.hibernate.exception.ConstraintViolationException;
 import org.sopt.hashi.auth.AuthAccountPort;
 import org.sopt.hashi.media.MediaPort;
 import org.sopt.hashi.shared.error.BusinessException;
@@ -87,9 +88,23 @@ public class OnboardingService {
             }
             return userRepository.save(user);
         } catch (DataIntegrityViolationException e) {
-            // 사전 검사와 저장 사이의 동시 가입 경합 — 유니크 제약(nickname·email·phone)이 최종 방어한다.
-            // 롤백된 트랜잭션에서 어느 필드인지 재조회하는 건 불안정하므로 일반 충돌로 변환한다.
-            throw new BusinessException(UserErrorCode.DUPLICATE_USER_INFO, e);
+            // 사전 검사 후 다른 가입이 먼저 커밋한 경우에도 해당 입력 필드에 안내한다.
+            throw new BusinessException(conflictCode(e), e);
         }
+    }
+
+    private UserErrorCode conflictCode(DataIntegrityViolationException error) {
+        for (Throwable cause = error.getCause(); cause != null; cause = cause.getCause()) {
+            if (cause instanceof ConstraintViolationException violation && violation.getConstraintName() != null) {
+                String name = violation.getConstraintName();
+                return switch (name.substring(name.lastIndexOf('.') + 1)) {
+                    case "uk_users_phone" -> UserErrorCode.DUPLICATE_PHONE;
+                    case "uk_users_nickname" -> UserErrorCode.DUPLICATE_NICKNAME;
+                    case "uk_users_email" -> UserErrorCode.DUPLICATE_EMAIL;
+                    default -> UserErrorCode.DUPLICATE_USER_INFO;
+                };
+            }
+        }
+        return UserErrorCode.DUPLICATE_USER_INFO;
     }
 }

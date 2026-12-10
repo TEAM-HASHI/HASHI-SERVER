@@ -50,6 +50,16 @@ class CurrentActorProviderImplTest {
     }
 
     @Test
+    void 애플_임시_계정과_같은_숫자의_카카오_계정은_서로의_사진을_소유하지_않는다() {
+        authenticate(new OnboardingPrincipal(-555L, true), AuthRoles.ONBOARDING);
+        CurrentActor apple = provider.currentActor();
+        authenticate(new OnboardingPrincipal(555L, true), AuthRoles.ONBOARDING);
+
+        assertThat(apple.type()).isEqualTo(ActorType.ONBOARDING);
+        assertThat(apple).isNotEqualTo(provider.currentActor());
+    }
+
+    @Test
     void principal과_role이_일치하지_않으면_인증을_거부한다() {
         authenticate(new OnboardingPrincipal(555L), AuthRoles.USER);
 

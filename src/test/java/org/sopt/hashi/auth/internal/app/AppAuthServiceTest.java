@@ -1,5 +1,7 @@
 package org.sopt.hashi.auth.internal.app;
 
+import org.sopt.hashi.auth.internal.LogoutEventPublisher;
+import org.sopt.hashi.auth.internal.token.OnboardingTokenStore;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -32,8 +34,9 @@ class AppAuthServiceTest {
     private final JwtProvider jwt = new JwtProvider(properties);
     private final SessionTokenStore sessions = mock(SessionTokenStore.class);
     private final TokenBlacklist blacklist = mock(TokenBlacklist.class);
-    private final org.sopt.hashi.auth.internal.LogoutEventPublisher logoutEvents = mock(org.sopt.hashi.auth.internal.LogoutEventPublisher.class);
-    private final AppAuthService service = new AppAuthService(kakao, accounts, jwt, properties, sessions, blacklist, logoutEvents);
+    private final LogoutEventPublisher logoutEvents = mock(LogoutEventPublisher.class);
+    private final OnboardingTokenStore onboarding = mock(OnboardingTokenStore.class);
+    private final AppAuthService service = new AppAuthService(kakao, accounts, jwt, properties, sessions, blacklist, logoutEvents, onboarding);
     private static final String SID = "01234567-1234-1234-1234-012345678901";
 
     @Test
@@ -53,7 +56,10 @@ class AppAuthServiceTest {
     void 애플_식별자가_같은_카카오_계정에_연결되어_있어도_애플_미가입자로_처리한다() {
         when(accounts.findUserId(AuthProvider.KAKAO, "17")).thenReturn(Optional.of(7L));
 
+        when(accounts.reserveApple("17")).thenReturn(new AuthAccountService.AppleLoginAccount(42L, null));
         var result = service.loginVerifiedAccount(AuthProvider.APPLE, "17");
+        assertThat(jwt.parse(result.onboardingToken()).subjectId()).isEqualTo(-42L);
+        verify(onboarding).save(-42L, result.onboardingToken());
 
         assertThat(result.registered()).isFalse();
         assertThat(result.tokens()).isNull();
@@ -68,6 +74,23 @@ class AppAuthServiceTest {
         var result = service.login("sdk");
         assertThat(result.registered()).isFalse();
         assertThat(result.tokens()).isNull();
+        verifyNoInteractions(sessions);
+    }
+
+    @Test
+    void 로그인_처리_중_가입이_완료되면_회원_세션을_반환한다() {
+        when(accounts.reserveApple("subject")).thenReturn(new AuthAccountService.AppleLoginAccount(23L, 11L));
+        var result = service.loginVerifiedAccount(AuthProvider.APPLE, "subject");
+
+        assertThat(result.registered()).isTrue();
+        assertThat(jwt.parse(result.tokens().accessToken()).subjectId()).isEqualTo(11L);
+        verifyNoInteractions(onboarding);
+    }
+
+    @Test
+    void 가입_토큰으로_회원용_WebView_코드를_발급할_수_없다() {
+        String token = jwt.createAppOnboardingToken(-23L);
+        assertThatThrownBy(() -> service.issueCode(token, "challenge")).isInstanceOf(BusinessException.class);
         verifyNoInteractions(sessions);
     }
 
@@ -103,13 +126,14 @@ class AppAuthServiceTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"web", "admin", "legacy", "access", "onboarding"})
+    @ValueSource(strings = {"web", "admin", "legacy", "access", "onboarding", "app-onboarding"})
     void 앱_재발급은_다른_종류_토큰을_거절한다(String kind) {
         String token = switch (kind) {
             case "web" -> jwt.createSessionRefreshToken(7L, SID, "web");
             case "admin" -> jwt.createRefreshToken(7L, AuthRoles.ADMIN);
             case "legacy" -> jwt.createRefreshToken(7L, AuthRoles.USER);
             case "access" -> jwt.createSessionAccessToken(7L, SID, "app");
+            case "app-onboarding" -> jwt.createAppOnboardingToken(-23L);
             default -> jwt.createOnboardingToken(7L);
         };
         assertThatThrownBy(() -> service.reissue(token)).isInstanceOf(BusinessException.class);

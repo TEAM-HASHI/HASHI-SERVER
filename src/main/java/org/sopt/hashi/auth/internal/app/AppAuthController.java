@@ -5,6 +5,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
+import org.sopt.hashi.auth.AppTokenResponse;
 import org.sopt.hashi.auth.code.AuthErrorCode;
 import org.sopt.hashi.auth.code.AuthSuccessCode;
 import org.sopt.hashi.auth.internal.LogoutEventPublisher;
@@ -37,7 +38,7 @@ public class AppAuthController {
         this.origins = origins;
     }
 
-    /** 카카오 SDK accessToken 확인 후 앱 세션을 발급한다. 미가입자는 registered=false이며 가입은 웹에서 진행한다. */
+    /** 카카오 SDK accessToken 확인 후 앱 세션을 발급한다. 미가입자는 registered=false와 가입 전용 Bearer 토큰을 받는다. */
     @ApiException(value = AuthErrorCode.class, codes = {"KAKAO_AUTH_FAILED", "KAKAO_SERVER_ERROR", "APP_AUTH_UNAVAILABLE", "SESSION_LIMIT_EXCEEDED"})
     @ApiSuccess(value = AuthSuccessCode.class, codes = {"KAKAO_LOGIN_SUCCESS", "ONBOARDING_REQUIRED"})
     @PostMapping(value = "/app/kakao/login", consumes = MediaType.APPLICATION_JSON_VALUE)
@@ -51,7 +52,7 @@ public class AppAuthController {
     @ApiException(value = AuthErrorCode.class, codes = {"INVALID_TOKEN", "EXPIRED_TOKEN", "REFRESH_TOKEN_NOT_FOUND", "TOKEN_REUSE_DETECTED"})
     @ApiSuccess(value = AuthSuccessCode.class, codes = {"TOKEN_REISSUED"})
     @PostMapping(value = "/app/reissue", consumes = MediaType.APPLICATION_JSON_VALUE)
-    public SuccessResponse<AppAuthService.AppTokenResponse> reissue(@Valid @RequestBody AppRefreshRequest request) {
+    public SuccessResponse<AppTokenResponse> reissue(@Valid @RequestBody AppRefreshRequest request) {
         return SuccessResponse.of(AuthSuccessCode.TOKEN_REISSUED, service.reissue(request.refreshToken()));
     }
 
