@@ -2,6 +2,7 @@ package org.sopt.hashi.admin.web;
 
 import jakarta.validation.Valid;
 import org.sopt.hashi.admin.code.AdminSuccessCode;
+import org.sopt.hashi.admin.dto.AdminActiveEventBannersResponse;
 import org.sopt.hashi.admin.dto.AdminEventBannerListResponse;
 import org.sopt.hashi.admin.dto.AdminEventBannerResponse;
 import org.sopt.hashi.admin.dto.ReorderEventBannersRequest;
@@ -21,6 +22,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -78,7 +80,7 @@ public class AdminEventBannerController {
     @PutMapping("/active-order")
     @ApiSuccess(value = AdminSuccessCode.class, codes = "EVENT_BANNER_REORDERED")
     @ApiErrorResponse(status = HttpStatus.CONFLICT, code = "SUPPORT-012", message = "순서 목록이 현재 활성 배너와 일치하지 않습니다. 목록을 다시 조회해주세요")
-    public SuccessResponse<AdminEventBannerListResponse> reorder(@Valid @RequestBody ReorderEventBannersRequest request) {
+    public SuccessResponse<AdminActiveEventBannersResponse> reorder(@Valid @RequestBody ReorderEventBannersRequest request) {
         return SuccessResponse.of(AdminSuccessCode.EVENT_BANNER_REORDERED, service.reorder(request.bannerIds()));
     }
 
@@ -94,7 +96,8 @@ public class AdminEventBannerController {
     @ApiException(value = CommonErrorCode.class, codes = {"UNAUTHORIZED", "FORBIDDEN"})
     @GetMapping
     @ApiSuccess(value = CommonSuccessCode.class, codes = "OK")
-    public SuccessResponse<AdminEventBannerListResponse> list() {
-        return SuccessResponse.of(CommonSuccessCode.OK, service.list());
+    public SuccessResponse<AdminEventBannerListResponse> list(
+            @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size) {
+        return SuccessResponse.of(CommonSuccessCode.OK, service.list(page, size));
     }
 }

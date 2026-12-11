@@ -14,6 +14,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.sopt.hashi.admin.dto.AdminActiveEventBannersResponse;
 import org.sopt.hashi.admin.dto.AdminEventBannerListResponse;
 import org.sopt.hashi.admin.dto.AdminEventBannerResponse;
 import org.sopt.hashi.admin.service.AdminEventBannerService;
@@ -70,7 +71,7 @@ class EventBannerAuthorizationTest {
     @Test
     void 앱_목록은_로그인_회원만_조회하고_관리_API는_ADMIN만_호출한다() throws Exception {
         given(eventBannerService.list()).willReturn(new EventBannerListResponse(List.of()));
-        given(adminEventBannerService.list()).willReturn(new AdminEventBannerListResponse(List.of()));
+        given(adminEventBannerService.list(0, 20)).willReturn(new AdminEventBannerListResponse(List.of(), 0, 20, 0, 0));
 
         mvc.perform(get(APP_PATH)).andExpect(status().isUnauthorized());
         mvc.perform(get(APP_PATH).header("Authorization", user())).andExpect(status().isOk());
@@ -88,7 +89,10 @@ class EventBannerAuthorizationTest {
                 .contentType("application/json").content("{\"bannerIds\":[1]}")).andExpect(status().isForbidden());
         mvc.perform(delete(ADMIN_PATH + "/1/activation")).andExpect(status().isUnauthorized());
         verifyNoInteractions(adminEventBannerService);
-        mvc.perform(get(ADMIN_PATH).header("Authorization", admin())).andExpect(status().isOk());
+        mvc.perform(get(ADMIN_PATH).header("Authorization", admin())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.page").value(0))
+                .andExpect(jsonPath("$.data.size").value(20))
+                .andExpect(jsonPath("$.data.totalCount").value(0));
     }
 
     @Test
@@ -112,7 +116,7 @@ class EventBannerAuthorizationTest {
     void 관리자_요청은_등록_201과_입력_오류_400과_없는_배너_404와_규칙_위반_409를_응답_봉투로_전달한다() throws Exception {
         given(adminEventBannerService.create(new EventBannerCommand(IMAGE, null)))
                 .willReturn(new AdminEventBannerResponse(9L, IMAGE, null, null, null, false, null, null, null));
-        given(adminEventBannerService.reorder(List.of(2L, 1L))).willReturn(new AdminEventBannerListResponse(List.of()));
+        given(adminEventBannerService.reorder(List.of(2L, 1L))).willReturn(new AdminActiveEventBannersResponse(List.of()));
         given(adminEventBannerService.deactivate(9L))
                 .willThrow(new BusinessException(SupportErrorCode.LAST_ACTIVE_EVENT_BANNER));
         given(adminEventBannerService.activate(9L))

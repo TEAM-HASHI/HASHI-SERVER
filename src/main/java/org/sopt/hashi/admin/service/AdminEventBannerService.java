@@ -1,6 +1,7 @@
 package org.sopt.hashi.admin.service;
 
 import java.util.List;
+import org.sopt.hashi.admin.dto.AdminActiveEventBannersResponse;
 import org.sopt.hashi.admin.dto.AdminEventBannerListResponse;
 import org.sopt.hashi.admin.dto.AdminEventBannerResponse;
 import org.sopt.hashi.support.EventBannerCommand;
@@ -20,9 +21,11 @@ public class AdminEventBannerService {
     }
     public AdminEventBannerResponse activate(Long id) { return AdminEventBannerResponse.from(port.activateEventBanner(id)); }
     public AdminEventBannerResponse deactivate(Long id) { return AdminEventBannerResponse.from(port.deactivateEventBanner(id)); }
-    public AdminEventBannerListResponse reorder(List<Long> bannerIds) {
-        return AdminEventBannerListResponse.from(port.reorderEventBanners(bannerIds));
+    public AdminActiveEventBannersResponse reorder(List<Long> bannerIds) {
+        return AdminActiveEventBannersResponse.from(port.reorderEventBanners(bannerIds));
     }
     public AdminEventBannerResponse detail(Long id) { return AdminEventBannerResponse.from(port.findEventBannerByAdmin(id)); }
-    public AdminEventBannerListResponse list() { return AdminEventBannerListResponse.from(port.findEventBannersByAdmin()); }
+    public AdminEventBannerListResponse list(int page, int size) {
+        return AdminEventBannerListResponse.from(port.findEventBannersByAdmin(page, size));
+    }
 }
