@@ -7,6 +7,7 @@ import org.sopt.hashi.support.code.SupportErrorCode;
 /**
  * 배너 선택 시 이동할 주소. 입력하지 않으면 주소 없는 배너다.
  * 앱이 그대로 여는 값이므로 host가 있는 http(s) 절대 주소만 받는다.
+ * 공백·제어 문자와 ASCII가 아닌 문자는 받지 않는다. 한글 등은 퍼센트 인코딩한 주소로 입력한다.
  */
 public record EventBannerLink(String url) {
     public static final int MAX_LENGTH = 2000;
@@ -25,7 +26,7 @@ public record EventBannerLink(String url) {
     }
 
     private static void requireWebUrl(String url) {
-        if (url.length() > MAX_LENGTH || url.contains("\\") || url.chars().anyMatch(c -> c <= 32 || c == 127)) {
+        if (url.length() > MAX_LENGTH || url.contains("\\") || url.chars().anyMatch(c -> c <= 32 || c >= 127)) {
             throw invalid();
         }
         try {

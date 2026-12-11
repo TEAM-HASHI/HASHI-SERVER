@@ -21,6 +21,7 @@ class EventBannerLinkTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"https://hashi.example/events/1?from=mypage#top", "http://hashi.example/notices/3",
+            "https://hashi.example/%EC%9D%B4%EB%B2%A4%ED%8A%B8",
             "HTTPS://hashi.example"})
     void host가_있는_http와_https_주소는_입력한_그대로_저장한다(String input) {
         assertThat(EventBannerLink.of(input).url()).isEqualTo(input);
@@ -30,7 +31,9 @@ class EventBannerLinkTest {
     @ValueSource(strings = {
             "javascript:alert(1)", "hashi://events/1", "/notices/3", "//evil.example/path", "https:///no-host",
             "https://user:pw@hashi.example", "https://hashi.example/a b", " https://hashi.example",
-            "https://hashi.example\\@evil.example", "https://hashi.example/\n", "notaurl"})
+            "https://hashi.example\\@evil.example", "https://hashi.example/\n", "notaurl",
+            "https://hashi.example/이벤트", "https://hashi.example/\u200Bhidden", "https://hashi.example/\u202Egnp.exe",
+            "https://한국.example/event"})
     void 앱이_그대로_열_수_없거나_위험한_주소는_거절한다(String input) {
         assertThatThrownBy(() -> EventBannerLink.of(input))
                 .isInstanceOfSatisfying(BusinessException.class, exception ->
