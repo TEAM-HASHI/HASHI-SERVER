@@ -1,7 +1,6 @@
 package org.sopt.hashi.user.service;
 
 import lombok.extern.slf4j.Slf4j;
-import org.hibernate.exception.ConstraintViolationException;
 import org.sopt.hashi.auth.AuthAccountPort;
 import org.sopt.hashi.media.MediaPort;
 import org.sopt.hashi.shared.error.BusinessException;
@@ -89,22 +88,7 @@ public class OnboardingService {
             return userRepository.save(user);
         } catch (DataIntegrityViolationException e) {
             // 사전 검사 후 다른 가입이 먼저 커밋한 경우에도 해당 입력 필드에 안내한다.
-            throw new BusinessException(conflictCode(e), e);
+            throw new BusinessException(UserUniqueConflict.codeOf(e), e);
         }
-    }
-
-    private UserErrorCode conflictCode(DataIntegrityViolationException error) {
-        for (Throwable cause = error.getCause(); cause != null; cause = cause.getCause()) {
-            if (cause instanceof ConstraintViolationException violation && violation.getConstraintName() != null) {
-                String name = violation.getConstraintName();
-                return switch (name.substring(name.lastIndexOf('.') + 1)) {
-                    case "uk_users_phone" -> UserErrorCode.DUPLICATE_PHONE;
-                    case "uk_users_nickname" -> UserErrorCode.DUPLICATE_NICKNAME;
-                    case "uk_users_email" -> UserErrorCode.DUPLICATE_EMAIL;
-                    default -> UserErrorCode.DUPLICATE_USER_INFO;
-                };
-            }
-        }
-        return UserErrorCode.DUPLICATE_USER_INFO;
     }
 }
