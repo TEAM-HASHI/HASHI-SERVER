@@ -60,7 +60,7 @@
 | PUT | `/api/v1/admin/event-banners/{bannerId}/activation` | 활성화(맨 뒤 순서) | `ADMIN-219` |
 | DELETE | `/api/v1/admin/event-banners/{bannerId}/activation` | 비활성화 | `ADMIN-220` |
 | PUT | `/api/v1/admin/event-banners/active-order` | 활성 배너 순서 변경. 응답은 반영된 활성 목록 | `ADMIN-221` |
-| GET | `/api/v1/admin/event-banners` | 전체 목록. 활성 배너(노출 순서) 다음에 비활성 배너(최근 등록순) | `COMMON-200` |
+| GET | `/api/v1/admin/event-banners?page=0&size=20` | 전체 목록. 활성 배너(노출 순서) 다음에 비활성 배너(최근 등록순). `page`(기본 0), `size`(기본 20, 최대 100), 응답 `banners/page/size/totalCount/totalPages` | `COMMON-200` |
 | GET | `/api/v1/admin/event-banners/{bannerId}` | 상세 | `COMMON-200` |
 
 오류: 없는 배너 404 `SUPPORT-008`, 이동 주소 형식 오류 400 `SUPPORT-009`, 필수값·길이 오류 400 `COMMON-400`, 이미지 오류는 media 오류 코드(없는 이미지, 다른 관리자의 이미지, 이미 사용 중인 이미지, READY가 아닌 이미지).
