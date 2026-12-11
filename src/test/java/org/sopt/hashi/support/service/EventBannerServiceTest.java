@@ -33,6 +33,9 @@ import org.sopt.hashi.support.domain.EventBanner;
 import org.sopt.hashi.support.domain.EventBannerLink;
 import org.sopt.hashi.support.domain.EventBannerRepository;
 import org.sopt.hashi.support.dto.EventBannerListResponse;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.Pageable;
 import org.springframework.test.util.ReflectionTestUtils;
 
 class EventBannerServiceTest {
@@ -151,12 +154,19 @@ class EventBannerServiceTest {
     }
 
     @Test
-    void 관리자_목록은_활성_배너를_노출_순서대로_두고_비활성_배너를_최근_등록순으로_잇는다() {
-        given(repository.findAll()).willReturn(List.of(
-                banner(1L, asset(1), null, null), banner(2L, asset(2), null, 2),
-                banner(3L, asset(3), null, null), banner(4L, asset(4), null, 1)));
+    void 관리자_목록은_페이지_번호와_크기를_허용_범위로_맞춘다() {
+        given(repository.findAdminPage(any(Pageable.class))).willAnswer(invocation ->
+                new PageImpl<>(List.of(banner(4L, asset(4), null, 1)), invocation.getArgument(0), 41));
 
-        assertThat(service.adminList()).extracting(EventBannerInfo::bannerId).containsExactly(4L, 2L, 3L, 1L);
+        Page<EventBannerInfo> defaulted = service.adminList(-1, 0);
+        Page<EventBannerInfo> capped = service.adminList(2, 1000);
+
+        assertThat(defaulted.getNumber()).isZero();
+        assertThat(defaulted.getSize()).isEqualTo(20);
+        assertThat(defaulted.getTotalElements()).isEqualTo(41);
+        assertThat(defaulted.getContent()).extracting(EventBannerInfo::bannerId).containsExactly(4L);
+        assertThat(capped.getNumber()).isEqualTo(2);
+        assertThat(capped.getSize()).isEqualTo(100);
     }
 
     private EventBanner banner(Long id, UUID image, String linkUrl, Integer displayOrder) {

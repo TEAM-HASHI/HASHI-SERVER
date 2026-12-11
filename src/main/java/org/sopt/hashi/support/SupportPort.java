@@ -31,5 +31,5 @@ public interface SupportPort {
     List<EventBannerInfo> reorderEventBanners(List<Long> orderedBannerIds);
     EventBannerInfo findEventBannerByAdmin(Long id);
     /** 활성 배너를 노출 순서대로, 이어서 비활성 배너를 최근 등록순으로 반환한다. */
-    List<EventBannerInfo> findEventBannersByAdmin();
+    Page<EventBannerInfo> findEventBannersByAdmin(int page, int size);
 }

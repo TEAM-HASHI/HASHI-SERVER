@@ -23,6 +23,9 @@ import org.sopt.hashi.support.domain.EventBannerLineup;
 import org.sopt.hashi.support.domain.EventBannerLink;
 import org.sopt.hashi.support.domain.EventBannerRepository;
 import org.sopt.hashi.support.dto.EventBannerListResponse;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -35,10 +38,6 @@ import org.springframework.transaction.annotation.Transactional;
 public class EventBannerService {
     private static final MediaAssetPurpose IMAGE_PURPOSE = MediaAssetPurpose.NOTICE;
     private static final MediaImageRole IMAGE_ROLE = MediaImageRole.NOTICE_DETAIL;
-    /** 활성 배너를 노출 순서대로, 이어서 비활성 배너를 최근 등록순으로 둔다. */
-    private static final Comparator<EventBanner> ADMIN_ORDER = Comparator
-            .comparing(EventBanner::getDisplayOrder, Comparator.nullsLast(Comparator.naturalOrder()))
-            .thenComparing(EventBanner::getId, Comparator.reverseOrder());
 
     private final EventBannerRepository repository;
     private final MediaPort mediaPort;
@@ -54,8 +53,10 @@ public class EventBannerService {
                 .map(EventBannerListResponse.Item::from).toList());
     }
 
-    public List<EventBannerInfo> adminList() {
-        return infos(repository.findAll().stream().sorted(ADMIN_ORDER).toList());
+    public Page<EventBannerInfo> adminList(int page, int size) {
+        PageRequest pageable = PageRequest.of(Math.max(page, 0), size < 1 ? 20 : Math.min(size, 100));
+        Page<EventBanner> found = repository.findAdminPage(pageable);
+        return new PageImpl<>(infos(found.getContent()), pageable, found.getTotalElements());
     }
 
     public EventBannerInfo adminDetail(Long id) {

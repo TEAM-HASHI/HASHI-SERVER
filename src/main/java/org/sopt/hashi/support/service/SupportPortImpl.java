@@ -67,5 +67,5 @@ class SupportPortImpl implements SupportPort {
     @Override
     public EventBannerInfo findEventBannerByAdmin(Long id) { return eventBanners.adminDetail(id); }
     @Override
-    public List<EventBannerInfo> findEventBannersByAdmin() { return eventBanners.adminList(); }
+    public Page<EventBannerInfo> findEventBannersByAdmin(int page, int size) { return eventBanners.adminList(page, size); }
 }

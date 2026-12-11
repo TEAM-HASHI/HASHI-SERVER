@@ -100,8 +100,12 @@ class EventBannerMySqlTest {
         assertThat(activeIdsInOrder()).containsExactly(ids.get(3), ids.get(2), ids.get(1));
         assertThat(jdbc.queryForList("SELECT display_order FROM " + TABLE
                 + " WHERE display_order IS NOT NULL ORDER BY display_order", Integer.class)).containsExactly(1, 2, 3);
-        assertThat(service.adminList()).extracting(EventBannerInfo::bannerId)
-                .containsExactly(ids.get(3), ids.get(2), ids.get(1), ids.get(0));
+        Long newest = service.create(new EventBannerCommand(UUID.randomUUID(), null)).bannerId();
+        assertThat(service.adminList(0, 20).getContent()).extracting(EventBannerInfo::bannerId)
+                .containsExactly(ids.get(3), ids.get(2), ids.get(1), newest, ids.get(0));
+        assertThat(service.adminList(1, 2).getContent()).extracting(EventBannerInfo::bannerId)
+                .containsExactly(ids.get(1), newest);
+        assertThat(service.adminList(1, 2).getTotalElements()).isEqualTo(5);
     }
 
     @Test
