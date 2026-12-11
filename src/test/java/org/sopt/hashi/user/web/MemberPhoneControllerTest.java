@@ -33,13 +33,17 @@ class MemberPhoneControllerTest {
     @MockitoBean MemberPhoneService phone;
 
     @Test
-    void 본문_없는_기존_호출은_저장된_번호를_인증하고_phone을_보내면_그_번호로_전달한다() throws Exception {
+    void 본문이_없거나_비어_있는_기존_호출은_저장된_번호를_인증하고_phone을_보내면_그_번호로_전달한다() throws Exception {
         UUID challengeId = UUID.randomUUID();
 
         mockMvc.perform(post("/api/v1/users/me/phone/challenges")).andExpect(status().isOk());
         mockMvc.perform(post("/api/v1/users/me/phone/confirm").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"challengeId\":\"" + challengeId + "\"}")).andExpect(status().isOk());
-        verify(phone).issue(null);
+        mockMvc.perform(post("/api/v1/users/me/phone/challenges").contentType(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk());
+        mockMvc.perform(post("/api/v1/users/me/phone/challenges").contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isOk());
+        verify(phone, org.mockito.Mockito.times(3)).issue(null);
         verify(phone).confirm(challengeId, null);
 
         mockMvc.perform(post("/api/v1/users/me/phone/challenges").contentType(MediaType.APPLICATION_JSON)

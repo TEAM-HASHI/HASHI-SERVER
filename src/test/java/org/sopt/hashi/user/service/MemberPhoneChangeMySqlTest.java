@@ -46,7 +46,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @SharedMySql
 class MemberPhoneChangeMySqlTest {
-    private static final int ROUNDS = 10;
+    private static final int ROUNDS = 12;
 
     @Autowired OnboardingService onboarding;
     @Autowired SignupPhoneService signupPhone;
@@ -167,7 +167,7 @@ class MemberPhoneChangeMySqlTest {
     }
 
     @Test
-    void 인증_후_다른_가입이_먼저_번호를_쓰거나_가입과_동시에_저장해도_한_회원만_그_번호를_갖는다() throws Exception {
+    void 인증_후_다른_가입이_먼저_번호를_쓰거나_가입이나_다른_회원의_변경과_동시에_저장해도_한_회원만_그_번호를_갖는다() throws Exception {
         long late = existing(31);
         String taken = phone(32);
         signIn(late);
@@ -178,43 +178,62 @@ class MemberPhoneChangeMySqlTest {
                 .hasFieldOrPropertyWithValue("errorCode", UserErrorCode.DUPLICATE_PHONE);
         assertThat(profiles.getMyInfo().phone()).isEqualTo(phone(31));
 
-        // 가입과 번호 변경 중 어느 쪽이 먼저 유일 인덱스를 잡는지는 실행마다 달라 여러 번 겨룬다.
+        // 어느 쪽이 먼저 유일 인덱스를 잡는지는 실행마다 달라 여러 번 겨룬다. 홀수 회차의 회원은 기존 번호를 인증해 둬서
+        // 번호가 바뀔 때 외래키가 기존 인증 행을 끊는 경로도 함께 겨룬다.
         for (long round = 0; round < ROUNDS; round++) {
-            raceSignupAndChange(100 + round * 2, 101 + round * 2);
+            long seed = 100 + round * 3;
+            String contested = phone(seed + 2);
+            long member = existing(seed);
+            if (round % 2 == 1) {
+                signIn(member);
+                assertThat(memberPhone.confirm(memberPhone.issue(null).challengeId(), null)).isTrue();
+            }
+            long rivalSeed = seed + 1;
+            if (round % 4 < 2) {
+                race(member, contested, start -> {
+                    authenticate(new OnboardingPrincipal(rivalSeed), AuthRoles.ONBOARDING);
+                    var issued = signupPhone.issue(contested);
+                    signupPhone.confirm(contested, issued.challengeId());
+                    var signup = request(rivalSeed, null);
+                    return attempt(start, () -> onboarding.completeOnboarding(new CompleteOnboardingRequest(signup.nickname(),
+                            signup.nameEng(), signup.birthDate(), contested, signup.email(), null, null, null)));
+                });
+            } else {
+                long rival = existing(rivalSeed);
+                race(member, contested, start -> changeAfterProof(rival, contested, start));
+            }
         }
     }
 
-    private void raceSignupAndChange(long memberSeed, long signupSeed) throws Exception {
-        long member = existing(memberSeed);
-        String contested = phone(signupSeed);
+    private interface Rival {
+        UserErrorCode run(CyclicBarrier start) throws Exception;
+    }
+
+    private void race(long member, String contested, Rival rival) throws Exception {
         signIn(member);
-        var change = memberPhone.issue(contested);
-        assertThat(memberPhone.confirm(change.challengeId(), contested)).isTrue();
+        String before = profiles.getMyInfo().phone();
         var start = new CyclicBarrier(2);
         var pool = Executors.newFixedThreadPool(2);
-        Callable<UserErrorCode> signup = () -> {
-            authenticate(new OnboardingPrincipal(signupSeed), AuthRoles.ONBOARDING);
-            var issued = signupPhone.issue(contested);
-            signupPhone.confirm(contested, issued.challengeId());
-            return attempt(start, () -> onboarding.completeOnboarding(request(signupSeed, null)));
-        };
-        Callable<UserErrorCode> update = () -> {
-            signIn(member);
-            return attempt(start, () -> save(contested));
-        };
         try {
-            var signedUp = pool.submit(signup);
-            var updated = pool.submit(update);
-            UserErrorCode signupError = signedUp.get(30, TimeUnit.SECONDS);
-            UserErrorCode updateError = updated.get(30, TimeUnit.SECONDS);
-            assertThat(new UserErrorCode[] {signupError, updateError})
+            var rivalResult = pool.submit(() -> rival.run(start));
+            var memberResult = pool.submit(() -> changeAfterProof(member, contested, start));
+            UserErrorCode rivalError = rivalResult.get(30, TimeUnit.SECONDS);
+            UserErrorCode memberError = memberResult.get(30, TimeUnit.SECONDS);
+            assertThat(new UserErrorCode[] {rivalError, memberError})
                     .containsExactlyInAnyOrder(null, UserErrorCode.DUPLICATE_PHONE);
             signIn(member);
-            assertThat(profiles.getMyInfo().phone()).isEqualTo(updateError == null ? contested : phone(memberSeed));
+            assertThat(profiles.getMyInfo().phone()).isEqualTo(memberError == null ? contested : before);
         } finally {
             pool.shutdownNow();
         }
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM users WHERE phone=?", Integer.class, contested)).isOne();
+    }
+
+    private UserErrorCode changeAfterProof(long member, String number, CyclicBarrier start) throws Exception {
+        signIn(member);
+        var challenge = memberPhone.issue(number);
+        assertThat(memberPhone.confirm(challenge.challengeId(), number)).isTrue();
+        return attempt(start, () -> save(number));
     }
 
     private UserErrorCode attempt(CyclicBarrier start, Runnable action) throws Exception {
