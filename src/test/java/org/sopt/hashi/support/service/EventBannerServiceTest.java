@@ -73,7 +73,7 @@ class EventBannerServiceTest {
     }
 
     @Test
-    void 이미지를_교체하면_새_이미지를_확정하고_이전_이미지를_정리_대상으로_넘긴다() {
+    void 이미지를_교체하면_새_이미지를_확정하고_이전_이미지를_사용_해제한다() {
         EventBanner banner = banner(10L, asset(1), "https://hashi.example/old", 2);
         given(repository.findForUpdate(10L)).willReturn(Optional.of(banner));
 
@@ -136,6 +136,18 @@ class EventBannerServiceTest {
 
         assertThat(item.imageUrl()).isNull();
         assertThat(item.image().status()).isEqualTo(MediaImageStatus.PROCESSING);
+    }
+
+    @Test
+    void media가_이미지를_돌려주지_않는_배너는_이미지_없이_내려준다() {
+        given(repository.findActiveInOrder()).willReturn(List.of(banner(5L, asset(5), "https://hashi.example/a", 1)));
+        given(mediaPort.findImages(anyCollection())).willReturn(Map.of());
+
+        EventBannerListResponse.Item item = service.list().banners().getFirst();
+
+        assertThat(item.imageUrl()).isNull();
+        assertThat(item.image()).isNull();
+        assertThat(item.linkUrl()).isEqualTo("https://hashi.example/a");
     }
 
     @Test

@@ -11,7 +11,6 @@ import org.junit.jupiter.api.Test;
 import org.sopt.hashi.auth.ActorType;
 import org.sopt.hashi.auth.CurrentActor;
 import org.sopt.hashi.auth.CurrentActorProvider;
-import org.sopt.hashi.media.MediaImageStatus;
 import org.sopt.hashi.media.code.MediaErrorCode;
 import org.sopt.hashi.media.domain.ImageAsset;
 import org.sopt.hashi.media.domain.ImageAssetRepository;
@@ -25,6 +24,7 @@ import org.sopt.hashi.support.SupportPort;
 import org.sopt.testsupport.SharedMySql;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -59,15 +59,13 @@ class EventBannerMediaIntegrationTest {
     }
 
     @Test
-    void 등록은_이미지를_사용_확정하고_교체는_이전_이미지를_정리_대상으로_넘긴다() {
+    void 등록은_이미지를_사용_확정하고_교체는_이전_이미지를_사용_해제한다() {
         UUID first = readyAsset(MediaPurpose.NOTICE, ADMIN_ID);
         UUID second = readyAsset(MediaPurpose.NOTICE, ADMIN_ID);
 
         EventBannerInfo created = port.createEventBanner(new EventBannerCommand(first, "https://hashi.example/event"));
 
         assertThat(binding(first)).isEqualTo(ImageBindingStatus.BOUND);
-        assertThat(created.image()).isNotNull();
-        assertThat(created.image().status()).isNotEqualTo(MediaImageStatus.PROCESSING);
 
         EventBannerInfo replaced = port.updateEventBanner(created.bannerId(), new EventBannerCommand(second, null));
 
@@ -78,37 +76,51 @@ class EventBannerMediaIntegrationTest {
     }
 
     @Test
-    void 이미_다른_배너가_쓰는_이미지나_다른_관리자가_올린_이미지로는_등록할_수_없다() {
+    void 이미_사용_중이거나_다른_관리자가_올렸거나_용도가_다른_이미지로는_등록할_수_없다() {
         UUID used = readyAsset(MediaPurpose.NOTICE, ADMIN_ID);
         UUID others = readyAsset(MediaPurpose.NOTICE, ADMIN_ID + 1);
+        UUID wrongPurpose = readyAsset(MediaPurpose.MAGAZINE_BANNER, ADMIN_ID);
         port.createEventBanner(new EventBannerCommand(used, null));
 
-        assertThatThrownBy(() -> port.createEventBanner(new EventBannerCommand(used, null)))
-                .isInstanceOfSatisfying(BusinessException.class, exception ->
-                        assertThat(exception.getErrorCode()).isEqualTo(MediaErrorCode.ALREADY_BOUND));
-        assertThatThrownBy(() -> port.createEventBanner(new EventBannerCommand(others, null)))
-                .isInstanceOf(BusinessException.class);
+        assertRejected(() -> port.createEventBanner(new EventBannerCommand(used, null)), MediaErrorCode.ALREADY_BOUND);
+        assertRejected(() -> port.createEventBanner(new EventBannerCommand(others, null)), MediaErrorCode.ASSET_NOT_FOUND);
+        assertRejected(() -> port.createEventBanner(new EventBannerCommand(wrongPurpose, null)),
+                MediaErrorCode.INVALID_STATE);
 
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM support_event_banner", Integer.class)).isOne();
         assertThat(binding(others)).isEqualTo(ImageBindingStatus.UNBOUND);
+        assertThat(binding(wrongPurpose)).isEqualTo(ImageBindingStatus.UNBOUND);
     }
 
     @Test
-    void 교체할_이미지가_거절되면_배너와_기존_이미지는_그대로_남는다() {
+    void 이미지_사용_확정_뒤_배너_저장이_실패하면_이미지_상태도_함께_되돌린다() {
         UUID current = readyAsset(MediaPurpose.NOTICE, ADMIN_ID);
-        UUID wrongPurpose = readyAsset(MediaPurpose.MAGAZINE_BANNER, ADMIN_ID);
         Long bannerId = port.createEventBanner(new EventBannerCommand(current, "https://hashi.example/keep")).bannerId();
         port.activateEventBanner(bannerId);
+        // media는 아직 미사용으로 알지만 배너 테이블에는 이미 같은 이미지가 있는 상태를 만들어,
+        // media의 확정이 끝난 뒤 배너 저장이 유일 제약으로 실패하게 한다.
+        UUID conflicting = readyAsset(MediaPurpose.NOTICE, ADMIN_ID);
+        jdbc.update("INSERT INTO support_event_banner (image_asset_id) VALUES (?)", conflicting.toString());
 
-        assertThatThrownBy(() -> port.updateEventBanner(bannerId, new EventBannerCommand(wrongPurpose, null)))
-                .isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> port.createEventBanner(new EventBannerCommand(conflicting, null)))
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThat(binding(conflicting)).isEqualTo(ImageBindingStatus.UNBOUND);
+
+        assertThatThrownBy(() -> port.updateEventBanner(bannerId, new EventBannerCommand(conflicting, null)))
+                .isInstanceOf(DataIntegrityViolationException.class);
 
         EventBannerInfo kept = port.findEventBannerByAdmin(bannerId);
         assertThat(kept.imageAssetId()).isEqualTo(current);
         assertThat(kept.linkUrl()).isEqualTo("https://hashi.example/keep");
         assertThat(kept.displayOrder()).isEqualTo(1);
         assertThat(binding(current)).isEqualTo(ImageBindingStatus.BOUND);
-        assertThat(binding(wrongPurpose)).isEqualTo(ImageBindingStatus.UNBOUND);
+        assertThat(binding(conflicting)).isEqualTo(ImageBindingStatus.UNBOUND);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM support_event_banner", Integer.class)).isEqualTo(2);
+    }
+
+    private void assertRejected(org.assertj.core.api.ThrowableAssert.ThrowingCallable request, MediaErrorCode expected) {
+        assertThatThrownBy(request).isInstanceOfSatisfying(BusinessException.class, exception ->
+                assertThat(exception.getErrorCode()).isEqualTo(expected));
     }
 
     private ImageBindingStatus binding(UUID assetId) {

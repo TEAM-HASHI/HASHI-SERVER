@@ -69,7 +69,7 @@ public class EventBannerService {
         return info(repository.saveAndFlush(new EventBanner(command.imageAssetId(), link)));
     }
 
-    /** 이미지를 바꾸면 새 이미지를 사용 확정하고 이전 이미지는 정리 대상으로 넘긴다. 활성 상태와 순서는 유지한다. */
+    /** 이미지를 바꾸면 새 이미지를 사용 확정하고 이전 이미지는 사용 해제한다. 활성 상태와 순서는 유지한다. */
     @Transactional
     public EventBannerInfo update(Long id, EventBannerCommand command) {
         EventBannerLink link = EventBannerLink.of(command.linkUrl());

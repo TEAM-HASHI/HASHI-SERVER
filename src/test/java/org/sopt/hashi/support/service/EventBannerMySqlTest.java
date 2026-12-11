@@ -154,7 +154,7 @@ class EventBannerMySqlTest {
                 + " WHERE display_order IS NOT NULL", Integer.class)).containsExactly(1);
     }
 
-    /** 배너 잠금을 쥔 채 두 요청을 모두 대기시킨 뒤 놓아, 두 요청이 같은 이전 상태를 보고 판단할 틈을 만든다. */
+    /** 배너 잠금을 쥔 채 두 요청이 모두 잠금을 기다리게 한 뒤 놓는다. 잠금 없이 판단하면 둘 다 이전 상태를 보고 통과한다. */
     private List<Outcome> raceAfterBothWait(Callable<EventBannerInfo> first, Callable<EventBannerInfo> second)
             throws Exception {
         List<Future<EventBannerInfo>> attempts = transactions.execute(status -> {
