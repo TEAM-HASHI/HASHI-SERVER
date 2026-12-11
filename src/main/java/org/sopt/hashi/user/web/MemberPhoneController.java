@@ -7,6 +7,7 @@ import org.sopt.hashi.shared.response.SuccessResponse;
 import org.sopt.hashi.shared.swagger.ApiException;
 import org.sopt.hashi.user.code.UserErrorCode;
 import org.sopt.hashi.user.dto.ConfirmMemberPhoneRequest;
+import org.sopt.hashi.user.dto.IssueMemberPhoneChallengeRequest;
 import org.sopt.hashi.user.dto.SignupPhoneChallengeResponse;
 import org.sopt.hashi.user.dto.SignupPhoneConfirmationResponse;
 import org.sopt.hashi.user.service.MemberPhoneService;
@@ -25,16 +26,20 @@ public class MemberPhoneController {
     }
 
     @PostMapping("/challenges")
-    @Operation(summary = "내 프로필 연락처 인증 문자 발급")
-    @ApiException(value = UserErrorCode.class, codes = {"NOT_FOUND", "UNSUPPORTED_MEMBER_PHONE", "PHONE_PROOF_LIMIT", "PHONE_PROOF_UNAVAILABLE"})
-    public SuccessResponse<SignupPhoneChallengeResponse> issue() {
-        return SuccessResponse.of(CommonSuccessCode.OK, phone.issue());
+    @Operation(summary = "내 프로필 연락처 인증 문자 발급",
+            description = "본문이 없으면 저장된 번호를 인증한다. 저장된 번호와 다른 phone을 보내면 변경할 새 번호의 인증을 발급하며, "
+                    + "프로필 번호는 인증을 마치고 내 정보 수정으로 저장할 때 바뀐다.")
+    @ApiException(value = UserErrorCode.class, codes = {"NOT_FOUND", "DUPLICATE_PHONE", "UNSUPPORTED_MEMBER_PHONE", "PHONE_PROOF_LIMIT", "PHONE_PROOF_UNAVAILABLE"})
+    public SuccessResponse<SignupPhoneChallengeResponse> issue(
+            @Valid @RequestBody(required = false) IssueMemberPhoneChallengeRequest request) {
+        return SuccessResponse.of(CommonSuccessCode.OK, phone.issue(request == null ? null : request.phone()));
     }
 
     @PostMapping("/confirm")
-    @Operation(summary = "내 프로필 연락처 인증 확인")
+    @Operation(summary = "내 프로필 연락처 인증 확인",
+            description = "새 번호를 인증할 때는 발급에 사용한 phone을 함께 보낸다. 새 번호는 verified가 true여도 저장 전까지 프로필에 반영되지 않는다.")
     @ApiException(value = UserErrorCode.class, codes = {"NOT_FOUND", "UNSUPPORTED_MEMBER_PHONE", "PHONE_PROOF_REQUIRED", "PHONE_PROOF_LIMIT", "PHONE_PROOF_UNAVAILABLE"})
     public SuccessResponse<SignupPhoneConfirmationResponse> confirm(@Valid @RequestBody ConfirmMemberPhoneRequest request) {
-        return SuccessResponse.of(CommonSuccessCode.OK, new SignupPhoneConfirmationResponse(phone.confirm(request.challengeId())));
+        return SuccessResponse.of(CommonSuccessCode.OK, new SignupPhoneConfirmationResponse(phone.confirm(request.challengeId(), request.phone())));
     }
 }

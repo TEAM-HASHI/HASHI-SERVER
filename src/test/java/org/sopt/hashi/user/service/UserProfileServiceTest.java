@@ -62,13 +62,17 @@ class UserProfileServiceTest {
     @Mock
     private org.sopt.hashi.user.domain.MemberPhoneVerificationRepository verifications;
 
+    @Mock
+    private PhoneChangeProof phoneChangeProof;
+
     private UserProfileService userProfileService;
 
     @BeforeEach
     void setUp() {
         userProfileService = new UserProfileService(
                 userRepository, fileStorage, currentUserProvider, mediaPort,
-                new ProfileAvailabilityChecker(userRepository), new SignupPhonePolicy(false, false, "", ""), verifications);
+                new ProfileAvailabilityChecker(userRepository), new SignupPhonePolicy(false, false, "", ""), verifications,
+                phoneChangeProof);
         // 온보딩 토큰의 중복 확인은 현재 사용자 id를 읽지 않으므로 공통 stub은 lenient로 둔다
         lenient().when(currentUserProvider.currentUserId()).thenReturn(1L);
     }
@@ -215,6 +219,86 @@ class UserProfileServiceTest {
                 new UpdateMyInfoRequest("도도", null, null, null, null, null)))
                 .isInstanceOf(BusinessException.class)
                 .hasFieldOrPropertyWithValue("errorCode", UserErrorCode.DUPLICATE_USER_INFO);
+    }
+
+    @Test
+    void 저장된_번호를_그대로_다시_보내면_인증을_요구하지_않는다() {
+        User user = user(null, null);
+        when(userRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(user));
+
+        MyInfoResponse response = userProfileService.updateMyInfo(
+                new UpdateMyInfoRequest("도도", null, null, "01012345678", null, null));
+
+        assertThat(response.nickname()).isEqualTo("도도");
+        assertThat(response.phone()).isEqualTo("01012345678");
+        verifyNoInteractions(phoneChangeProof);
+        verify(verifications, never()).save(any());
+    }
+
+    @Test
+    void 인증하지_않은_새_번호는_USER_020으로_거절하고_함께_보낸_필드도_바꾸지_않는다() {
+        User user = user(null, null);
+        when(userRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(user));
+        when(phoneChangeProof.consume(1L, "01099998888"))
+                .thenThrow(new BusinessException(UserErrorCode.PHONE_PROOF_REQUIRED));
+
+        assertThatThrownBy(() -> userProfileService.updateMyInfo(
+                new UpdateMyInfoRequest("도도", null, null, "01099998888", null, null)))
+                .hasFieldOrPropertyWithValue("errorCode", UserErrorCode.PHONE_PROOF_REQUIRED);
+        assertThat(user.getPhone()).isEqualTo("01012345678");
+        assertThat(user.getNickname()).isEqualTo("하시");
+        verify(userRepository, never()).flush();
+        verify(verifications, never()).save(any());
+    }
+
+    @Test
+    void 인증한_새_번호를_저장하면_번호를_바꾸고_새_번호를_인증_완료로_기록한다() {
+        User user = user(null, null);
+        when(userRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(user));
+        when(phoneChangeProof.consume(1L, "01099998888")).thenReturn(true);
+        when(verifications.existsByPhoneAndVerifiedTrue("01099998888")).thenReturn(true);
+
+        MyInfoResponse response = userProfileService.updateMyInfo(
+                new UpdateMyInfoRequest(null, null, null, "01099998888", null, null));
+
+        assertThat(response.phone()).isEqualTo("01099998888");
+        assertThat(response.phoneVerified()).isTrue();
+        var saved = org.mockito.ArgumentCaptor.forClass(org.sopt.hashi.user.domain.MemberPhoneVerification.class);
+        // 인증 행은 users.phone을 참조하므로 회원 번호를 먼저 반영한 뒤 저장한다.
+        var order = org.mockito.Mockito.inOrder(userRepository, verifications);
+        order.verify(userRepository).flush();
+        order.verify(verifications).save(saved.capture());
+        assertThat(saved.getValue()).hasFieldOrPropertyWithValue("phone", "01099998888")
+                .hasFieldOrPropertyWithValue("verified", true);
+    }
+
+    @Test
+    void 회원_번호_인증이_꺼져_있으면_기존처럼_번호를_바꾸고_인증_완료로_기록하지_않는다() {
+        User user = user(null, null);
+        when(userRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(user));
+        when(phoneChangeProof.consume(1L, "0212345678")).thenReturn(false);
+
+        MyInfoResponse response = userProfileService.updateMyInfo(
+                new UpdateMyInfoRequest(null, null, null, "0212345678", null, null));
+
+        assertThat(response.phone()).isEqualTo("0212345678");
+        assertThat(response.phoneVerified()).isFalse();
+        verify(verifications, never()).save(any());
+    }
+
+    @Test
+    void 저장_직전에_다른_회원이_같은_번호를_차지하면_휴대폰_필드_오류로_거절한다() {
+        User user = user(null, null);
+        when(userRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(user));
+        when(phoneChangeProof.consume(1L, "01099998888")).thenReturn(true);
+        var violation = new org.hibernate.exception.ConstraintViolationException("duplicate",
+                new java.sql.SQLException("duplicate", "23000", 1062), "users.uk_users_phone");
+        doThrow(new DataIntegrityViolationException("duplicate", violation)).when(userRepository).flush();
+
+        assertThatThrownBy(() -> userProfileService.updateMyInfo(
+                new UpdateMyInfoRequest(null, null, null, "01099998888", null, null)))
+                .hasFieldOrPropertyWithValue("errorCode", UserErrorCode.DUPLICATE_PHONE);
+        verify(verifications, never()).save(any());
     }
 
     @Test

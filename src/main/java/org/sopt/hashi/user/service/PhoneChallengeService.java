@@ -36,6 +36,11 @@ class PhoneChallengeService {
         return true;
     }
 
+    /** 호출한 트랜잭션 안에서 확인을 마친 인증을 지운다. 없거나 만료됐으면 USER-020이고, 롤백하면 인증이 복원된다. */
+    void consume(byte[] context, String phone) {
+        store.consume(context, phoneDigest(phone));
+    }
+
     byte[] phoneDigest(String phone) {
         return policy.digest("reward-phone-v1", phone);
     }
