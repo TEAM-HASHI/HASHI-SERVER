@@ -3,6 +3,7 @@ package org.sopt.hashi.auth.internal.security;
 import static org.hamcrest.Matchers.hasItem;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -77,7 +78,16 @@ class EventBannerAuthorizationTest {
 
         mvc.perform(get(ADMIN_PATH)).andExpect(status().isUnauthorized());
         mvc.perform(get(ADMIN_PATH).header("Authorization", user())).andExpect(status().isForbidden());
+        mvc.perform(post(ADMIN_PATH).header("Authorization", user())
+                .contentType("application/json").content("{\"imageAssetId\":\"" + IMAGE + "\"}")).andExpect(status().isForbidden());
+        mvc.perform(put(ADMIN_PATH + "/1").header("Authorization", user())
+                .contentType("application/json").content("{\"imageAssetId\":\"" + IMAGE + "\"}")).andExpect(status().isForbidden());
         mvc.perform(put(ADMIN_PATH + "/1/activation").header("Authorization", user())).andExpect(status().isForbidden());
+        mvc.perform(delete(ADMIN_PATH + "/1/activation").header("Authorization", user())).andExpect(status().isForbidden());
+        mvc.perform(put(ADMIN_PATH + "/active-order").header("Authorization", user())
+                .contentType("application/json").content("{\"bannerIds\":[1]}")).andExpect(status().isForbidden());
+        mvc.perform(delete(ADMIN_PATH + "/1/activation")).andExpect(status().isUnauthorized());
+        verifyNoInteractions(adminEventBannerService);
         mvc.perform(get(ADMIN_PATH).header("Authorization", admin())).andExpect(status().isOk());
     }
 
@@ -99,7 +109,7 @@ class EventBannerAuthorizationTest {
     }
 
     @Test
-    void 관리자_요청은_등록_201과_입력_오류_400과_규칙_위반_409를_응답_봉투로_전달한다() throws Exception {
+    void 관리자_요청은_등록_201과_입력_오류_400과_없는_배너_404와_규칙_위반_409를_응답_봉투로_전달한다() throws Exception {
         given(adminEventBannerService.create(new EventBannerCommand(IMAGE, null)))
                 .willReturn(new AdminEventBannerResponse(9L, IMAGE, null, null, null, false, null, null, null));
         given(adminEventBannerService.reorder(List.of(2L, 1L))).willReturn(new AdminEventBannerListResponse(List.of()));
@@ -125,6 +135,12 @@ class EventBannerAuthorizationTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("COMMON-400"))
                 .andExpect(jsonPath("$.errors[?(@.field == 'bannerIds')].reason", hasItem("배너 순서 목록은 필수입니다")));
+        given(adminEventBannerService.update(404L, new EventBannerCommand(IMAGE, "https://hashi.example/a")))
+                .willThrow(new BusinessException(SupportErrorCode.EVENT_BANNER_NOT_FOUND));
+        mvc.perform(put(ADMIN_PATH + "/404").header("Authorization", admin()).contentType("application/json")
+                        .content("{\"imageAssetId\":\"" + IMAGE + "\",\"linkUrl\":\"https://hashi.example/a\"}"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("SUPPORT-008"));
         mvc.perform(delete(ADMIN_PATH + "/9/activation").header("Authorization", admin()))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("SUPPORT-011"));

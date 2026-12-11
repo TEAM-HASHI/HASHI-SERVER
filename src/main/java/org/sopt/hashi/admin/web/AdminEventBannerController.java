@@ -58,7 +58,7 @@ public class AdminEventBannerController {
     @PutMapping("/{bannerId}/activation")
     @ApiSuccess(value = AdminSuccessCode.class, codes = "EVENT_BANNER_ACTIVATED")
     @ApiErrorResponse(status = HttpStatus.NOT_FOUND, code = "SUPPORT-008", message = "이벤트 배너를 찾을 수 없습니다")
-    @ApiErrorResponse(status = HttpStatus.CONFLICT, code = "SUPPORT-010", message = "활성 배너는 최대 5개입니다")
+    @ApiErrorResponse(status = HttpStatus.CONFLICT, code = "SUPPORT-010", message = "활성 배너는 최대 5개입니다. 다른 배너를 비활성화한 뒤 다시 시도해주세요")
     public SuccessResponse<AdminEventBannerResponse> activate(@PathVariable Long bannerId) {
         return SuccessResponse.of(AdminSuccessCode.EVENT_BANNER_ACTIVATED, service.activate(bannerId));
     }
@@ -68,7 +68,7 @@ public class AdminEventBannerController {
     @DeleteMapping("/{bannerId}/activation")
     @ApiSuccess(value = AdminSuccessCode.class, codes = "EVENT_BANNER_DEACTIVATED")
     @ApiErrorResponse(status = HttpStatus.NOT_FOUND, code = "SUPPORT-008", message = "이벤트 배너를 찾을 수 없습니다")
-    @ApiErrorResponse(status = HttpStatus.CONFLICT, code = "SUPPORT-011", message = "마지막 활성 배너는 비활성화할 수 없습니다")
+    @ApiErrorResponse(status = HttpStatus.CONFLICT, code = "SUPPORT-011", message = "마지막 활성 배너는 비활성화할 수 없습니다. 다른 배너를 먼저 활성화해주세요")
     public SuccessResponse<AdminEventBannerResponse> deactivate(@PathVariable Long bannerId) {
         return SuccessResponse.of(AdminSuccessCode.EVENT_BANNER_DEACTIVATED, service.deactivate(bannerId));
     }
@@ -77,7 +77,7 @@ public class AdminEventBannerController {
     @ApiException(value = CommonErrorCode.class, codes = {"UNAUTHORIZED", "FORBIDDEN", "INVALID_INPUT"})
     @PutMapping("/active-order")
     @ApiSuccess(value = AdminSuccessCode.class, codes = "EVENT_BANNER_REORDERED")
-    @ApiErrorResponse(status = HttpStatus.CONFLICT, code = "SUPPORT-012", message = "순서 목록이 현재 활성 배너와 일치하지 않습니다")
+    @ApiErrorResponse(status = HttpStatus.CONFLICT, code = "SUPPORT-012", message = "순서 목록이 현재 활성 배너와 일치하지 않습니다. 목록을 다시 조회해주세요")
     public SuccessResponse<AdminEventBannerListResponse> reorder(@Valid @RequestBody ReorderEventBannersRequest request) {
         return SuccessResponse.of(AdminSuccessCode.EVENT_BANNER_REORDERED, service.reorder(request.bannerIds()));
     }
