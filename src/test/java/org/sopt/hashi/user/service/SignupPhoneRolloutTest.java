@@ -25,10 +25,10 @@ class SignupPhoneRolloutTest {
     @Test
     void 회원_인증이_꺼져_있으면_발급과_확인은_USER_022로_거절한다() {
         var signupOnly = new SignupPhonePolicy(true, false, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", "test");
-        var member = new MemberPhoneService(null, null, null, signupOnly, null, null);
-        assertThatThrownBy(member::issue)
+        var member = new MemberPhoneService(null, null, null, signupOnly, null, null, null);
+        assertThatThrownBy(() -> member.issue(null))
                 .hasFieldOrPropertyWithValue("errorCode", UserErrorCode.PHONE_PROOF_UNAVAILABLE);
-        assertThatThrownBy(() -> member.confirm(UUID.randomUUID()))
+        assertThatThrownBy(() -> member.confirm(UUID.randomUUID(), null))
                 .hasFieldOrPropertyWithValue("errorCode", UserErrorCode.PHONE_PROOF_UNAVAILABLE);
     }
 

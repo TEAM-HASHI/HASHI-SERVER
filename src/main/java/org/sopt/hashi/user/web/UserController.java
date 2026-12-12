@@ -99,10 +99,14 @@ public class UserController {
         return SuccessResponse.of(CommonSuccessCode.OK, userProfileService.getMyProfileSummary());
     }
 
-    /** 내 정보 부분 수정 — null 필드는 유지한다. 중복이면 필드별 409(USER-001·002·003), 저장 경합은 USER-004. */
+    /**
+     * 내 정보 부분 수정 — null 필드는 유지한다. 중복이면 필드별 409(USER-001·002·003), 필드를 특정할 수 없는 저장 경합은 USER-004.
+     * 회원 번호 인증이 켜져 있으면 저장된 번호와 다른 번호는 인증을 마친 뒤에만 저장한다(미인증 USER-020, 010 형식이 아니면 USER-024).
+     */
     @ApiException(value = CommonErrorCode.class, codes = {"INVALID_INPUT", "UNAUTHORIZED", "FORBIDDEN"})
     @ApiException(value = UserErrorCode.class,
-            codes = {"NOT_FOUND", "DUPLICATE_NICKNAME", "RESERVED_NICKNAME", "DUPLICATE_EMAIL", "DUPLICATE_PHONE", "DUPLICATE_USER_INFO"})
+            codes = {"NOT_FOUND", "DUPLICATE_NICKNAME", "RESERVED_NICKNAME", "DUPLICATE_EMAIL", "DUPLICATE_PHONE", "DUPLICATE_USER_INFO",
+                    "PHONE_PROOF_REQUIRED", "UNSUPPORTED_MEMBER_PHONE"})
     @ApiErrorResponse(status = HttpStatus.NOT_FOUND, code = "MEDIA-001",
             message = "이미지 자산을 찾을 수 없습니다")
     @ApiErrorResponse(status = HttpStatus.FORBIDDEN, code = "MEDIA-002",
