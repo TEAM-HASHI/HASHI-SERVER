@@ -167,8 +167,9 @@ class EventBannerServiceTest {
         assertThat(defaulted.getContent()).extracting(EventBannerInfo::bannerId).containsExactly(4L);
         assertThat(capped.getNumber()).isEqualTo(2);
         assertThat(capped.getSize()).isEqualTo(100);
-        assertThat(service.adminList(Integer.MAX_VALUE, 100).getPageable().getOffset())
-                .isLessThanOrEqualTo(Integer.MAX_VALUE);
+        assertThat(service.adminList(Integer.MAX_VALUE, 100).getNumber()).isEqualTo(21_474_836);
+        assertThat(service.adminList(Integer.MAX_VALUE, 1).getPageable().getOffset())
+                .isEqualTo(Integer.MAX_VALUE);
     }
 
     private EventBanner banner(Long id, UUID image, String linkUrl, Integer displayOrder) {
