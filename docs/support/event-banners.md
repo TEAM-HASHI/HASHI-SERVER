@@ -51,7 +51,7 @@
 
 ## 어드민 API
 
-모두 ROLE_ADMIN. 응답의 배너 객체는 `bannerId/imageAssetId/imageUrl/image/linkUrl/active/displayOrder/createdAt/updatedAt`이며, `displayOrder`는 활성 배너에만 있다(1부터).
+모두 ROLE_ADMIN. 응답의 배너 객체는 `bannerId/imageAssetId/imageUrl/image/linkUrl/active/displayOrder/createdAt/updatedAt`이며, `displayOrder`는 활성 배너의 노출 순서(1부터)이고 비활성 배너는 `null`이다.
 
 | Method | 경로 | 동작 | 성공 코드 |
 |---|---|---|---|
