@@ -54,7 +54,10 @@ public class EventBannerService {
     }
 
     public Page<EventBannerInfo> adminList(int page, int size) {
-        PageRequest pageable = PageRequest.of(Math.max(page, 0), size < 1 ? 20 : Math.min(size, 100));
+        int pageSize = size < 1 ? 20 : Math.min(size, 100);
+        // offset(page × size)이 int 범위를 넘으면 조회가 실패하므로 표현 가능한 마지막 페이지로 맞춘다.
+        int pageNumber = Math.min(Math.max(page, 0), Integer.MAX_VALUE / pageSize);
+        PageRequest pageable = PageRequest.of(pageNumber, pageSize);
         Page<EventBanner> found = repository.findAdminPage(pageable);
         return new PageImpl<>(infos(found.getContent()), pageable, found.getTotalElements());
     }
