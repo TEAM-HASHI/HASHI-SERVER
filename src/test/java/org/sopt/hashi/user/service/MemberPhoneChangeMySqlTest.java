@@ -141,6 +141,13 @@ class MemberPhoneChangeMySqlTest {
         assertThat(memberPhone.confirm(first.challengeId(), mine)).isTrue();
         memberPhone.issue(phone(15));
         rejectsWithoutProof(mine);
+
+        // 새 번호를 인증한 뒤 저장된 번호로 다시 발급하면 번호를 바꾸지 않기로 한 것이라 새 번호 인증은 사라진다.
+        jdbc.update("DELETE FROM signup_phone_rate_limit");
+        var again = memberPhone.issue(mine);
+        assertThat(memberPhone.confirm(again.challengeId(), mine)).isTrue();
+        memberPhone.issue(null);
+        rejectsWithoutProof(mine);
         assertThat(profiles.getMyInfo().phone()).isEqualTo(phone(11));
     }
 

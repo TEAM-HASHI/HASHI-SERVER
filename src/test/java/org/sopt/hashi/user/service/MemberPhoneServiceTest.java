@@ -1,6 +1,7 @@
 package org.sopt.hashi.user.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -17,6 +18,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.sopt.hashi.auth.CurrentUserProvider;
+import org.sopt.hashi.shared.error.BusinessException;
+import org.sopt.hashi.user.code.UserErrorCode;
 import org.sopt.hashi.user.domain.MemberPhoneVerification;
 import org.sopt.hashi.user.domain.MemberPhoneVerificationRepository;
 import org.sopt.hashi.user.domain.User;
@@ -87,6 +90,31 @@ class MemberPhoneServiceTest {
         verify(challenges, times(2)).issue(limits.capture(), contexts.capture(), any());
         assertThat(limits.getAllValues().get(0)).isEqualTo(limits.getAllValues().get(1));
         assertThat(contexts.getAllValues().get(0)).isNotEqualTo(contexts.getAllValues().get(1));
+    }
+
+    @Test
+    void 저장된_번호로_발급에_성공하면_앞서_받은_새_번호_인증을_버리고_발급이_실패하면_남겨_둔다() {
+        when(users.findByIdForUpdate(1L)).thenReturn(Optional.of(user(STORED)));
+        var binding = new MemberPhoneVerification(STORED);
+        ReflectionTestUtils.setField(binding, "id", 10L);
+        when(verifications.findByPhone(STORED)).thenReturn(Optional.of(binding));
+        var changeContext = ArgumentCaptor.forClass(byte[].class);
+        var discarded = ArgumentCaptor.forClass(byte[].class);
+
+        service.issue(NEW_PHONE);
+        verify(challenges).issue(any(), changeContext.capture(), eq(NEW_PHONE));
+        verify(challenges, never()).discard(any());
+
+        when(challenges.issue(any(), any(), eq(STORED)))
+                .thenThrow(new BusinessException(UserErrorCode.PHONE_PROOF_LIMIT))
+                .thenReturn(new SignupPhoneChallengeResponse(UUID.randomUUID(), "1666-3538", "HASHI", 300));
+        assertThatThrownBy(() -> service.issue(null))
+                .hasFieldOrPropertyWithValue("errorCode", UserErrorCode.PHONE_PROOF_LIMIT);
+        verify(challenges, never()).discard(any());
+
+        service.issue(STORED);
+        verify(challenges).discard(discarded.capture());
+        assertThat(discarded.getValue()).isEqualTo(changeContext.getValue());
     }
 
     @Test

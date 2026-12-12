@@ -41,6 +41,10 @@ class PhoneChallengeService {
         store.consume(context, phoneDigest(phone));
     }
 
+    void discard(byte[] context) {
+        store.discard(context);
+    }
+
     byte[] phoneDigest(String phone) {
         return policy.digest("reward-phone-v1", phone);
     }

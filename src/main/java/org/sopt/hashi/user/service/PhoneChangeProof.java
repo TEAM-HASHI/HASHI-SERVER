@@ -54,6 +54,13 @@ class PhoneChangeProof {
         return true;
     }
 
+    /**
+     * 회원이 저장된 번호를 다시 인증하기 시작하면 번호를 바꾸지 않기로 한 것이므로, 앞서 받은 새 번호 인증은 확인을 마쳤더라도 버린다.
+     */
+    void discard(long userId) {
+        challenges.discard(context(userId));
+    }
+
     /** 저장된 번호 인증과 새 번호 인증이 회원별 발급 한도를 함께 쓴다. */
     byte[] issueLimit(long userId) {
         return policy.digest("member-phone-limit", Long.toString(userId));
