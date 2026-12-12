@@ -11,6 +11,7 @@ import org.sopt.hashi.user.dto.IssueMemberPhoneChallengeRequest;
 import org.sopt.hashi.user.dto.SignupPhoneChallengeResponse;
 import org.sopt.hashi.user.dto.SignupPhoneConfirmationResponse;
 import org.sopt.hashi.user.service.MemberPhoneService;
+import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -25,7 +26,7 @@ public class MemberPhoneController {
         this.phone = phone;
     }
 
-    @PostMapping("/challenges")
+    @PostMapping(value = "/challenges", consumes = MediaType.APPLICATION_JSON_VALUE)
     @Operation(summary = "내 프로필 연락처 인증 문자 발급",
             description = "본문이 없으면 저장된 번호를 인증한다. 저장된 번호와 다른 phone을 보내면 변경할 새 번호의 인증을 발급하며, "
                     + "프로필 번호는 인증을 마치고 내 정보 수정으로 저장할 때 바뀐다.")
@@ -33,6 +34,16 @@ public class MemberPhoneController {
     public SuccessResponse<SignupPhoneChallengeResponse> issue(
             @Valid @RequestBody(required = false) IssueMemberPhoneChallengeRequest request) {
         return SuccessResponse.of(CommonSuccessCode.OK, phone.issue(request == null ? null : request.phone()));
+    }
+
+    /**
+     * 본문을 읽지 않던 이전 계약을 유지한다. Content-Type이 없거나 JSON이 아닌 호출은 본문을 해석하지 않고 저장된 번호로 발급한다.
+     * 본문을 받는 매핑 하나만 두면 JSON이 아닌 Content-Type의 빈 요청이 415로 거절된다.
+     */
+    @PostMapping(value = "/challenges", consumes = "!" + MediaType.APPLICATION_JSON_VALUE)
+    @Operation(hidden = true)
+    public SuccessResponse<SignupPhoneChallengeResponse> issueForStoredPhone() {
+        return SuccessResponse.of(CommonSuccessCode.OK, phone.issue(null));
     }
 
     @PostMapping("/confirm")

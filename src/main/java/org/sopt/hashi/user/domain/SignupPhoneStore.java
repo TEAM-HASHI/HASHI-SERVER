@@ -18,6 +18,8 @@ public class SignupPhoneStore {
     /**
      * 확인에 성공한 인증은 온보딩 토큰 수명만큼 보관한다. 실제 사용 가능 여부는 같은 온보딩 토큰(세션)이 유효한지로 정해지므로
      * 이 값은 세션을 연장하지 않고, 세션보다 먼저 사라지지 않게 하는 상한이다.
+     * 회원의 번호 변경 인증에는 세션이 없어 이 값이 곧 확인 후 프로필 저장까지 허용하는 시간이다.
+     * 온보딩 토큰 수명을 바꾸면 번호 변경의 저장 가능 시간도 함께 바뀐다.
      */
     public SignupPhoneStore(JdbcTemplate db, @Value("${jwt.onboarding-token-ttl:30m}") Duration proofTtl) {
         this.db = db;

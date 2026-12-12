@@ -43,7 +43,12 @@ class MemberPhoneControllerTest {
                 .andExpect(status().isOk());
         mockMvc.perform(post("/api/v1/users/me/phone/challenges").contentType(MediaType.APPLICATION_JSON).content("{}"))
                 .andExpect(status().isOk());
-        verify(phone, org.mockito.Mockito.times(3)).issue(null);
+        // 본문 없이 JSON이 아닌 Content-Type만 붙여 보내던 호출도 이전처럼 받는다.
+        mockMvc.perform(post("/api/v1/users/me/phone/challenges").contentType(MediaType.APPLICATION_FORM_URLENCODED))
+                .andExpect(status().isOk());
+        mockMvc.perform(post("/api/v1/users/me/phone/challenges").contentType(MediaType.TEXT_PLAIN))
+                .andExpect(status().isOk());
+        verify(phone, org.mockito.Mockito.times(5)).issue(null);
         verify(phone).confirm(challengeId, null);
 
         mockMvc.perform(post("/api/v1/users/me/phone/challenges").contentType(MediaType.APPLICATION_JSON)
