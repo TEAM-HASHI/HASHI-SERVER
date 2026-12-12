@@ -60,7 +60,7 @@
 | PUT | `/api/v1/admin/event-banners/{bannerId}/activation` | 활성화(맨 뒤 순서) | `ADMIN-219` |
 | DELETE | `/api/v1/admin/event-banners/{bannerId}/activation` | 비활성화 | `ADMIN-220` |
 | PUT | `/api/v1/admin/event-banners/active-order` | 활성 배너 순서 변경. 응답은 반영된 활성 목록 | `ADMIN-221` |
-| GET | `/api/v1/admin/event-banners?page=0&size=20` | 전체 목록. 활성 배너(노출 순서) 다음에 비활성 배너(최근 등록순). `page`(기본 0), `size`(기본 20, 최대 100), 응답 `banners/page/size/totalCount/totalPages` | `COMMON-200` |
+| GET | `/api/v1/admin/event-banners?page=0&size=20` | 전체 목록. 활성 배너(노출 순서) 다음에 비활성 배너(최근 등록순). `page`(기본 0), `size`(기본 20, 최대 100). 범위를 벗어난 값은 조정하며 응답 `page`·`size`가 실제 조회한 값이다. 응답 `banners/page/size/totalCount/totalPages` | `COMMON-200` |
 | GET | `/api/v1/admin/event-banners/{bannerId}` | 상세 | `COMMON-200` |
 
 오류: 없는 배너 404 `SUPPORT-008`, 이동 주소 형식 오류 400 `SUPPORT-009`, 필수값·길이 오류 400 `COMMON-400`, 이미지 오류는 media 오류 코드(없는 이미지, 다른 관리자의 이미지, 이미 사용 중인 이미지, READY가 아닌 이미지).
@@ -94,8 +94,8 @@ DELETE /api/v1/admin/event-banners/9/activation
 
 ## 저장과 동시성
 
-- V64는 develop 최신 migration(V63) 바로 다음 번호다. 병합 전에 develop에 다른 migration이 먼저 들어가면 "develop 최대 version + 1"로 번호를 다시 맞춘다.
-- V64 `support_event_banner`: `display_order`가 있으면 활성 배너이고 그 값이 노출 순서다. `display_order` 유일 제약과 1~5 범위 제약으로 DB가 활성 6개와 순서 중복을 막고, `image_asset_id` 유일 제약으로 한 이미지를 한 배너만 쓴다.
+- V66은 V64·V65 다음 순서다. dev DB에는 V64·V65가 이미 적용돼 있으므로, 두 migration 파일이 develop에 같은 이름과 내용으로 반영된 뒤에 병합·배포한다. 그 전에 병합하면 dev 배포 전 migration 순서 검사가 실패한다.
+- V66 `support_event_banner`: `display_order`가 있으면 활성 배너이고 그 값이 노출 순서다. `display_order` 유일 제약과 1~5 범위 제약으로 DB가 활성 6개와 순서 중복을 막고, `image_asset_id` 유일 제약으로 한 이미지를 한 배너만 쓴다.
 - 활성화·비활성화·순서 변경은 배너 행 전체를 PK 순서로 잠근 뒤 현재 편성을 읽어 판단한다. 동시에 들어온 요청은 차례로 처리되므로 활성 배너가 6개나 0개가 되지 않는다.
 - MySQL은 유일 제약을 행마다 바로 검사하므로, 순서를 맞바꿀 때는 같은 트랜잭션에서 바뀌는 행의 순서를 먼저 비운 뒤 새 순서를 쓴다.
 - 배너 소속과 순서는 support가 소유하고 media 테이블과 FK·조인으로 묶지 않는다. 이미지 조회는 목록당 한 번의 `MediaPort` 일괄 호출이다.
