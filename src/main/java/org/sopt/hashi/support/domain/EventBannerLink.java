@@ -32,7 +32,7 @@ public record EventBannerLink(String url) {
         try {
             URI uri = URI.create(url);
             boolean web = "https".equalsIgnoreCase(uri.getScheme()) || "http".equalsIgnoreCase(uri.getScheme());
-            if (!web || uri.getHost() == null || uri.getUserInfo() != null) {
+            if (!web || uri.getHost() == null || uri.getUserInfo() != null || uri.getPort() > 65535) {
                 throw invalid();
             }
         } catch (IllegalArgumentException exception) {
