@@ -167,6 +167,12 @@
               "Resource": {
                 "Fn::Sub": "arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:hashi-dev-media-transform-result"
               }
+            },
+            {
+              "Sid": "ReadDevAppleSigningKey",
+              "Effect": "Allow",
+              "Action": ["s3:GetObject"],
+              "Resource": "arn:aws:s3:::hashi-dev-auth-keys-206641868435/apple/AuthKey_P5W2HKSLC8.p8"
             }
           ]
         }
