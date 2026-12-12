@@ -94,8 +94,8 @@ DELETE /api/v1/admin/event-banners/9/activation
 
 ## 저장과 동시성
 
-- V66은 V64·V65 다음 순서다. V64·V65가 dev DB에 적용된 뒤 병합·배포하고, 병합 순서가 바뀌면 "develop 최대 version + 1"로 번호를 다시 맞춘다.
-- V66 `support_event_banner`: `display_order`가 있으면 활성 배너이고 그 값이 노출 순서다. `display_order` 유일 제약과 1~5 범위 제약으로 DB가 활성 6개와 순서 중복을 막고, `image_asset_id` 유일 제약으로 한 이미지를 한 배너만 쓴다.
+- V64는 develop 최신 migration(V63) 바로 다음 번호다. 병합 전에 develop에 다른 migration이 먼저 들어가면 "develop 최대 version + 1"로 번호를 다시 맞춘다.
+- V64 `support_event_banner`: `display_order`가 있으면 활성 배너이고 그 값이 노출 순서다. `display_order` 유일 제약과 1~5 범위 제약으로 DB가 활성 6개와 순서 중복을 막고, `image_asset_id` 유일 제약으로 한 이미지를 한 배너만 쓴다.
 - 활성화·비활성화·순서 변경은 배너 행 전체를 PK 순서로 잠근 뒤 현재 편성을 읽어 판단한다. 동시에 들어온 요청은 차례로 처리되므로 활성 배너가 6개나 0개가 되지 않는다.
 - MySQL은 유일 제약을 행마다 바로 검사하므로, 순서를 맞바꿀 때는 같은 트랜잭션에서 바뀌는 행의 순서를 먼저 비운 뒤 새 순서를 쓴다.
 - 배너 소속과 순서는 support가 소유하고 media 테이블과 FK·조인으로 묶지 않는다. 이미지 조회는 목록당 한 번의 `MediaPort` 일괄 호출이다.
