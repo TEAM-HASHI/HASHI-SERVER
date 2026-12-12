@@ -85,8 +85,10 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Test production deployment request guard
-        run: node --test scripts/deploy/validate-prod-request.test.mjs
+      - name: Test deployment guards
+        run: |
+          node --test scripts/deploy/validate-prod-request.test.mjs
+          python3 -m unittest discover -s scripts/deploy -p 'test_*.py'
 
       - name: Validate unique Flyway migration versions
         run: |
@@ -168,9 +170,12 @@ jobs:
       - name: Build with Gradle
         run: ./gradlew clean build --no-daemon -PciTestShard=${{ matrix.shard }}
 
-      - name: Verify test execution
+      # CD checks the merge SHA recorded by both successful report steps via the Actions API.
+      - name: Verify test execution · PR ${{ github.event.number }} · ${{ github.sha }}
         if: ${{ always() }}
-        run: python3 scripts/ci/verify_test_reports.py build/test-results/test ${{ matrix.shard }}.json
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 scripts/ci/verify_test_reports.py build/test-results/test ${{ matrix.shard }}.json
 
       - name: Upload test manifest
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
