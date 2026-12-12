@@ -23,7 +23,7 @@
 처음부터 `true`, 인증 기록 없이 가입한 회원은 `false`다. `data.phoneVerificationEnabled`가 `true`이고 미인증이면 인증 화면을 안내한다.
 
 1. `POST /api/v1/users/me/phone/challenges`를 본문 없이 호출한다. 서버가 로그인한 회원의 저장된 번호를 사용한다.
-   `phone`을 보낼 때만 `Content-Type: application/json` 본문을 쓴다. Content-Type이 없거나 JSON이 아닌 요청은 본문을 읽지 않고 저장된 번호로 발급한다.
+   `phone`을 보낼 때만 `Content-Type: application/json` 본문을 쓴다. Content-Type이 없거나 JSON이 아닌 요청은 본문이 없을 때만 저장된 번호로 발급하고, 본문이 있으면 415로 거절한다.
    응답의 `recipient`와 `text`로 문자 작성 화면을 열고, `challengeId`를 보관한다.
 2. 사용자가 문자를 보내고 돌아오면 `POST /api/v1/users/me/phone/confirm`에 `{"challengeId":"발급받은 UUID"}`를 보낸다.
    `data.verified`가 `true`면 저장까지 끝난다. `false`면 아직 문자가 확인되지 않아 유효시간 안에 다시 확인할 수 있다.

@@ -60,7 +60,12 @@ class MemberPhoneControllerTest {
     }
 
     @Test
-    void 형식이_맞지_않는_번호는_서비스를_호출하지_않고_400으로_거절한다() throws Exception {
+    void 형식이_맞지_않는_번호와_JSON이_아닌_본문은_서비스를_호출하지_않고_거절한다() throws Exception {
+        // 새 번호를 보내려던 요청을 저장된 번호 발급으로 처리하면 앞서 받은 새 번호 인증까지 지워진다.
+        mockMvc.perform(post("/api/v1/users/me/phone/challenges").contentType(MediaType.TEXT_PLAIN)
+                .content("{\"phone\":\"01022223333\"}")).andExpect(status().isUnsupportedMediaType());
+        mockMvc.perform(post("/api/v1/users/me/phone/challenges").content("{\"phone\":\"01022223333\"}"))
+                .andExpect(status().isUnsupportedMediaType());
         mockMvc.perform(post("/api/v1/users/me/phone/challenges").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"phone\":\"0212345678\"}")).andExpect(status().isBadRequest());
         verifyNoInteractions(phone);

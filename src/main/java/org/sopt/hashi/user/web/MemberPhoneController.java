@@ -1,7 +1,9 @@
 package org.sopt.hashi.user.web;
 
 import io.swagger.v3.oas.annotations.Operation;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
+import java.util.List;
 import org.sopt.hashi.shared.error.CommonSuccessCode;
 import org.sopt.hashi.shared.response.SuccessResponse;
 import org.sopt.hashi.shared.swagger.ApiException;
@@ -11,7 +13,9 @@ import org.sopt.hashi.user.dto.IssueMemberPhoneChallengeRequest;
 import org.sopt.hashi.user.dto.SignupPhoneChallengeResponse;
 import org.sopt.hashi.user.dto.SignupPhoneConfirmationResponse;
 import org.sopt.hashi.user.service.MemberPhoneService;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -37,12 +41,19 @@ public class MemberPhoneController {
     }
 
     /**
-     * 본문을 읽지 않던 이전 계약을 유지한다. Content-Type이 없거나 JSON이 아닌 호출은 본문을 해석하지 않고 저장된 번호로 발급한다.
-     * 본문을 받는 매핑 하나만 두면 JSON이 아닌 Content-Type의 빈 요청이 415로 거절된다.
+     * 본문을 읽지 않던 이전 계약을 유지한다. Content-Type이 없거나 JSON이 아닌 본문 없는 호출은 저장된 번호로 발급한다.
+     * 본문을 받는 매핑 하나만 두면 이런 호출이 415로 거절된다. 본문이 있으면 새 번호를 보내려던 요청일 수 있으므로
+     * 저장된 번호로 발급하지 않고 415로 거절한다.
      */
     @PostMapping(value = "/challenges", consumes = "!" + MediaType.APPLICATION_JSON_VALUE)
     @Operation(hidden = true)
-    public SuccessResponse<SignupPhoneChallengeResponse> issueForStoredPhone() {
+    public SuccessResponse<SignupPhoneChallengeResponse> issueForStoredPhone(HttpServletRequest request)
+            throws HttpMediaTypeNotSupportedException {
+        if (request.getContentLengthLong() > 0 || request.getHeader(HttpHeaders.TRANSFER_ENCODING) != null) {
+            throw new HttpMediaTypeNotSupportedException(
+                    request.getContentType() == null ? null : MediaType.parseMediaType(request.getContentType()),
+                    List.of(MediaType.APPLICATION_JSON));
+        }
         return SuccessResponse.of(CommonSuccessCode.OK, phone.issue(null));
     }
 

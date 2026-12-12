@@ -85,6 +85,7 @@ public class SignupPhoneStore {
     }
 
     /** 확인 여부와 관계없이 이 세션의 인증 요청을 지운다. 없으면 아무 일도 하지 않는다. */
+    @Transactional(propagation = Propagation.MANDATORY)
     public void discard(byte[] session) {
         db.update("DELETE FROM signup_phone_challenge WHERE session_digest=?", session);
     }
