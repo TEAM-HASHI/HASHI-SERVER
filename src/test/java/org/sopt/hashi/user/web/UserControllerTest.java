@@ -1,5 +1,6 @@
 package org.sopt.hashi.user.web;
 
+import org.sopt.hashi.auth.OnboardingSessions;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -32,6 +33,8 @@ import org.springframework.test.web.servlet.MockMvc;
 @AutoConfigureMockMvc(addFilters = false)
 @Import(GlobalExceptionHandler.class)
 class UserControllerTest {
+
+    @MockitoBean OnboardingSessions onboardingSessions;
 
     @Autowired
     private MockMvc mockMvc;

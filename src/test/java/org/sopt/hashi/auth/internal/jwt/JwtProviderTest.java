@@ -80,6 +80,23 @@ class JwtProviderTest {
     }
 
     @Test
+    void 가입_토큰을_다시_발급하면_휴대폰_인증_세션이_바뀐다() {
+        var jwt = providerWithAccessTtl(Duration.ofMinutes(30));
+        var first = jwt.parse(jwt.createAppOnboardingToken(-12L));
+        var second = jwt.parse(jwt.createAppOnboardingToken(-12L));
+
+        assertThat(second.subjectId()).isEqualTo(first.subjectId());
+        assertThat(second.tokenId()).isNotBlank().isNotEqualTo(first.tokenId());
+    }
+
+    @Test
+    void 웹_온보딩_토큰은_애플_임시_계정에_접근할_수_없다() {
+        var jwt = providerWithAccessTtl(Duration.ofMinutes(30));
+        assertThatThrownBy(() -> jwt.parse(jwt.createOnboardingToken(-34L)))
+                .hasFieldOrPropertyWithValue("errorCode", AuthErrorCode.INVALID_TOKEN);
+    }
+
+    @Test
     @DisplayName("다른 키로 서명된(위조) 토큰은 INVALID_TOKEN으로 거부한다")
     void 위조_서명_거부() {
         String forged = new JwtProvider(new JwtProperties(

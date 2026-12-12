@@ -1,8 +1,10 @@
 package org.sopt.hashi.auth.internal.app;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import java.security.SecureRandom;
 import java.util.Base64;
 import java.util.UUID;
+import org.sopt.hashi.auth.AppTokenResponse;
 import org.sopt.hashi.auth.code.AuthErrorCode;
 import org.sopt.hashi.auth.internal.LogoutEventPublisher;
 import org.sopt.hashi.auth.internal.UserAuthService.TokenPair;
@@ -12,6 +14,7 @@ import org.sopt.hashi.auth.internal.jwt.AuthRoles;
 import org.sopt.hashi.auth.internal.jwt.JwtProperties;
 import org.sopt.hashi.auth.internal.jwt.JwtProvider;
 import org.sopt.hashi.auth.internal.kakao.KakaoAppClient;
+import org.sopt.hashi.auth.internal.token.OnboardingTokenStore;
 import org.sopt.hashi.auth.internal.token.SessionTokenStore;
 import org.sopt.hashi.auth.internal.token.TokenBlacklist;
 import org.sopt.hashi.shared.error.BusinessException;
@@ -20,6 +23,7 @@ import org.springframework.stereotype.Service;
 @Service
 public class AppAuthService {
     private static final SecureRandom RANDOM = new SecureRandom();
+    private final OnboardingTokenStore onboardingTokens;
     private final KakaoAppClient kakao;
     private final AuthAccountService accounts;
     private final JwtProvider jwt;
@@ -30,7 +34,8 @@ public class AppAuthService {
 
     public AppAuthService(KakaoAppClient kakao, AuthAccountService accounts, JwtProvider jwt,
                           JwtProperties properties, SessionTokenStore sessions, TokenBlacklist blacklist,
-                          LogoutEventPublisher logoutEvents) {
+                          LogoutEventPublisher logoutEvents, OnboardingTokenStore onboardingTokens) {
+        this.onboardingTokens = onboardingTokens;
         this.kakao = kakao;
         this.accounts = accounts;
         this.jwt = jwt;
@@ -42,15 +47,36 @@ public class AppAuthService {
 
     public AppLoginResponse login(String kakaoAccessToken) {
         Long kakaoId = kakao.verify(kakaoAccessToken);
-        Long userId = accounts.findUserId(AuthProvider.KAKAO, kakaoId.toString()).orElse(null);
-        if (userId == null) {
-            return new AppLoginResponse(false, null);
+        return loginVerifiedAccount(AuthProvider.KAKAO, kakaoId.toString());
+    }
+
+    AppLoginResponse loginVerifiedAccount(AuthProvider provider, String providerUserId) {
+        Long userId = accounts.findUserId(provider, providerUserId).orElse(null);
+        if (userId != null) {
+            return new AppLoginResponse(true, startSession(userId), null);
         }
+        if (provider == AuthProvider.APPLE) {
+            var account = accounts.reserveApple(providerUserId);
+            if (account.userId() != null) {
+                return new AppLoginResponse(true, startSession(account.userId()), null);
+            }
+            return onboarding(-account.id());
+        }
+        return onboarding(Long.parseLong(providerUserId));
+    }
+
+    private AppLoginResponse onboarding(long actorId) {
+        String token = jwt.createAppOnboardingToken(actorId);
+        onboardingTokens.save(actorId, token);
+        return new AppLoginResponse(false, null, token);
+    }
+
+    public AppTokenResponse startSession(long userId) {
         rejectBlocked(userId);
         String sid = UUID.randomUUID().toString();
         TokenPair tokens = tokens(userId, sid, "app");
         sessions.save(userId, sid, "app", tokens.refreshToken());
-        return new AppLoginResponse(true, response(tokens));
+        return response(tokens);
     }
 
     public AppTokenResponse reissue(String refreshToken) {
@@ -112,10 +138,11 @@ public class AppAuthService {
                 properties.accessTokenTtl().toSeconds(), properties.refreshTokenTtl().toSeconds());
     }
 
-    public record AppLoginResponse(boolean registered, AppTokenResponse tokens) { }
-    public record AppTokenResponse(String accessToken, String refreshToken,
-                                   long accessExpiresIn, long refreshExpiresIn) {
-        @Override public String toString() { return "AppTokenResponse[redacted]"; }
+    /** 미가입자는 onboardingToken으로 가입 API를 호출하고, 회원은 tokens로 앱 세션을 시작한다. */
+    public record AppLoginResponse(boolean registered, AppTokenResponse tokens,
+                                   @JsonInclude(JsonInclude.Include.NON_NULL)
+                                   String onboardingToken) {
+        @Override public String toString() { return "AppLoginResponse[registered=" + registered + "]"; }
     }
     public record WebviewCodeResponse(String code, long expiresIn) {
         @Override public String toString() { return "WebviewCodeResponse[redacted]"; }

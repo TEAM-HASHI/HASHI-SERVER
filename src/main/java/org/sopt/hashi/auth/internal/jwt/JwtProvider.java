@@ -54,11 +54,15 @@ public class JwtProvider {
     }
 
     /**
-     * 온보딩 임시 토큰. 아직 userId가 없으므로 subject는 kakaoId다.
+     * 기존 웹 카카오 가입용 토큰. subject는 카카오 ID다.
      * 유효성은 OnboardingTokenStore의 현재 토큰 대조로 판정하고, 온보딩 API에만 접근 가능하다(ROLE_ONBOARDING).
      */
     public String createOnboardingToken(Long kakaoId) {
         return createToken(kakaoId, AuthRoles.ONBOARDING, TYPE_ONBOARDING, properties.onboardingTokenTtl());
+    }
+
+    public String createAppOnboardingToken(long actorId) {
+        return createToken(actorId, AuthRoles.ONBOARDING, TYPE_ONBOARDING, properties.onboardingTokenTtl(), null, "app");
     }
 
     /** 서명·만료 검증 후 클레임을 파싱한다. 만료는 EXPIRED_TOKEN, 그 외 위변조·형식 오류는 INVALID_TOKEN. */
@@ -79,10 +83,15 @@ public class JwtProvider {
             String client = claims.get("client", String.class);
             if ((sid != null && !sid.matches("[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}"))
                     || (client != null && !"app".equals(client) && !"web".equals(client))
-                    || ("app".equals(client) && sid == null)) {
+                    || ("app".equals(client) && sid == null && !TYPE_ONBOARDING.equals(type))) {
                 throw new BusinessException(AuthErrorCode.INVALID_TOKEN);
             }
-            return new JwtClaims(Long.parseLong(claims.getSubject()), role, type, sid, client, claims.getId());
+            long subject = Long.parseLong(claims.getSubject());
+            if (TYPE_ONBOARDING.equals(type) && (!AuthRoles.ONBOARDING.equals(role) || subject == 0
+                    || (subject < 0 && !"app".equals(client)))) {
+                throw new BusinessException(AuthErrorCode.INVALID_TOKEN);
+            }
+            return new JwtClaims(subject, role, type, sid, client, claims.getId());
         } catch (ExpiredJwtException e) {
             throw new BusinessException(AuthErrorCode.EXPIRED_TOKEN, e);
         } catch (JwtException | IllegalArgumentException e) {
@@ -111,8 +120,7 @@ public class JwtProvider {
                 .compact();
     }
 
-    /** subject 파싱 값. access/refresh는 userId, onboarding 토큰은 kakaoId다. */
-    // 기존 userId -> subjectId로 변경 (kakaoId인 경우 userId로의 혼동 우려로 중립적인 네이밍으로 수정)
+    /** access/refresh의 subject는 회원 ID이고, 가입 토큰의 subject는 OnboardingPrincipal의 actorId다. */
     public record JwtClaims(Long subjectId, String role, String type, String sid, String client, String tokenId) {
 
         public JwtClaims(Long subjectId, String role, String type, String sid, String client) {

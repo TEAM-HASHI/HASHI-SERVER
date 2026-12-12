@@ -1,8 +1,18 @@
 package org.sopt.hashi.auth.internal.jwt;
 
-/**
- * 온보딩(가입 전) 임시 인증 principal. 아직 회원이 아니므로 userId가 아니라 kakaoId를 담는다.
- * {@link MemberPrincipal}과 타입이 달라 온보딩 식별자를 회원 식별자로 오용할 수 없다.
- */
-public record OnboardingPrincipal(Long kakaoId) {
+/** 카카오 actorId는 양수 카카오 ID, Apple은 auth_account 행 ID의 음수다. */
+public record OnboardingPrincipal(Long actorId, boolean app) {
+    public OnboardingPrincipal(Long kakaoId) {
+        this(kakaoId, false);
+    }
+
+    public OnboardingPrincipal {
+        if (actorId == null || actorId == 0 || (!app && actorId < 0)) {
+            throw new IllegalArgumentException("Invalid onboarding actor");
+        }
+    }
+
+    public boolean isApple() {
+        return actorId < 0;
+    }
 }

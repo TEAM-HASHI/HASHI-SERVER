@@ -1,6 +1,8 @@
 package org.sopt.hashi.user.web;
 
 import jakarta.validation.Valid;
+import jakarta.servlet.http.HttpServletResponse;
+import org.sopt.hashi.auth.OnboardingSessions;
 import org.sopt.hashi.shared.swagger.ApiErrorResponse;
 import org.sopt.hashi.shared.error.CommonErrorCode;
 import org.sopt.hashi.shared.error.CommonSuccessCode;
@@ -34,13 +36,15 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/v1/users")
 public class UserController {
 
+    private final OnboardingSessions onboardingSessions;
     private final OnboardingService onboardingService;
     private final UserProfileService userProfileService;
     private final UserWithdrawalService userWithdrawalService;
 
     public UserController(OnboardingService onboardingService,
                           UserProfileService userProfileService,
-                          UserWithdrawalService userWithdrawalService) {
+                          UserWithdrawalService userWithdrawalService, OnboardingSessions onboardingSessions) {
+        this.onboardingSessions = onboardingSessions;
         this.onboardingService = onboardingService;
         this.userProfileService = userProfileService;
         this.userWithdrawalService = userWithdrawalService;
@@ -49,7 +53,7 @@ public class UserController {
     /** 온보딩(가입 완료) — 로그인 시 받은 signup_token 쿠키(또는 온보딩 토큰)로 인증. 성공 시 정식 JWT가 응답에 실려 즉시 로그인 상태가 된다. */
     @ApiException(value = CommonErrorCode.class, codes = {"INVALID_INPUT", "UNAUTHORIZED", "FORBIDDEN"})
     @ApiException(value = UserErrorCode.class,
-            codes = {"DUPLICATE_NICKNAME", "DUPLICATE_EMAIL", "DUPLICATE_PHONE", "DUPLICATE_USER_INFO", "INVALID_INVITE_CODE", "PHONE_PROOF_REQUIRED", "INVITE_REWARD_UNAVAILABLE"})
+            codes = {"DUPLICATE_NICKNAME", "RESERVED_NICKNAME", "DUPLICATE_EMAIL", "DUPLICATE_PHONE", "DUPLICATE_USER_INFO", "INVALID_INVITE_CODE", "PHONE_PROOF_REQUIRED", "PHONE_PROOF_UNAVAILABLE", "INVITE_REWARD_UNAVAILABLE"})
     @ApiErrorResponse(status = HttpStatus.NOT_FOUND, code = "MEDIA-001",
             message = "이미지 자산을 찾을 수 없습니다")
     @ApiErrorResponse(status = HttpStatus.FORBIDDEN, code = "MEDIA-002",
@@ -62,9 +66,10 @@ public class UserController {
     @ResponseStatus(HttpStatus.CREATED)
     @PostMapping("/onboarding")
     public SuccessResponse<OnboardingResponse> completeOnboarding(
-            @Valid @RequestBody CompleteOnboardingRequest request) {
-        return SuccessResponse.of(UserSuccessCode.ONBOARDING_COMPLETED,
-                onboardingService.completeOnboarding(request));
+            @Valid @RequestBody CompleteOnboardingRequest request, HttpServletResponse response) {
+        long userId = onboardingService.completeOnboarding(request).userId();
+        var tokens = onboardingSessions.complete(userId, response);
+        return SuccessResponse.of(UserSuccessCode.ONBOARDING_COMPLETED, new OnboardingResponse(userId, tokens));
     }
 
     /**
@@ -97,7 +102,7 @@ public class UserController {
     /** 내 정보 부분 수정 — null 필드는 유지한다. 중복이면 필드별 409(USER-001·002·003), 저장 경합은 USER-004. */
     @ApiException(value = CommonErrorCode.class, codes = {"INVALID_INPUT", "UNAUTHORIZED", "FORBIDDEN"})
     @ApiException(value = UserErrorCode.class,
-            codes = {"NOT_FOUND", "DUPLICATE_NICKNAME", "DUPLICATE_EMAIL", "DUPLICATE_PHONE", "DUPLICATE_USER_INFO"})
+            codes = {"NOT_FOUND", "DUPLICATE_NICKNAME", "RESERVED_NICKNAME", "DUPLICATE_EMAIL", "DUPLICATE_PHONE", "DUPLICATE_USER_INFO"})
     @ApiErrorResponse(status = HttpStatus.NOT_FOUND, code = "MEDIA-001",
             message = "이미지 자산을 찾을 수 없습니다")
     @ApiErrorResponse(status = HttpStatus.FORBIDDEN, code = "MEDIA-002",

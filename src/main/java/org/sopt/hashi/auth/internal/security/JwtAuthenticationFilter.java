@@ -93,9 +93,9 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             JwtProvider.JwtClaims claims = jwtProvider.parse(token);
             Object principal;
             if (claims.isOnboardingToken()) {
-                // 온보딩 임시 토큰 — Redis의 현재 토큰과 대조(1회용·교체 감지). principal은 kakaoId.
+                // 온보딩 임시 토큰 — Redis의 현재 토큰과 대조해 교체 또는 사용된 토큰을 차단한다.
                 onboardingTokenStore.validate(claims.subjectId(), token);
-                principal = new OnboardingPrincipal(claims.subjectId());
+                principal = new OnboardingPrincipal(claims.subjectId(), claims.isApp());
             } else if (claims.isAccessToken()) {
                 rejectIfBlacklisted(claims);
                 principal = new MemberPrincipal(claims.subjectId());
@@ -110,7 +110,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             SecurityContextHolder.getContext().setAuthentication(authentication);
             if (claims.isAccessToken()) {
                 // 사용자 단위 로그 추적용 — 요청 종료 시 RequestLoggingFilter가 MDC를 clear한다.
-                // 온보딩 토큰의 subjectId는 kakaoId라 userId로 오인되지 않게 심지 않는다.
+                // 온보딩 토큰의 subjectId는 가입 전 식별자라 userId로 오인되지 않게 심지 않는다.
                 MDC.put(RequestLoggingFilter.USER_ID_KEY, String.valueOf(claims.subjectId()));
             }
         } catch (BusinessException e) {
