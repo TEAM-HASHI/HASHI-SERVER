@@ -5,5 +5,6 @@ package org.sopt.hashi.auth.internal.account;
  * 제공자가 늘어나면 여기에 추가한다(카카오 외 확장을 위해 인증 계정을 users에서 분리했다).
  */
 public enum AuthProvider {
-    KAKAO
+    KAKAO,
+    APPLE
 }

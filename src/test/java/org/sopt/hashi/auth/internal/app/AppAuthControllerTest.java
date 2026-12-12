@@ -1,8 +1,10 @@
 package org.sopt.hashi.auth.internal.app;
 
+import org.sopt.hashi.auth.AppTokenResponse;
 import static org.hamcrest.Matchers.allOf;
 import static org.hamcrest.Matchers.containsString;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -10,6 +12,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.context.annotation.ComponentScan.Filter;
@@ -20,6 +24,10 @@ import org.springframework.http.MediaType;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.sopt.hashi.auth.code.AuthErrorCode;
+import org.sopt.hashi.auth.internal.account.AuthProvider;
+import org.sopt.hashi.auth.internal.apple.AppleProviderClient;
+import org.sopt.hashi.shared.error.BusinessException;
 import org.sopt.hashi.auth.internal.jwt.AuthRoles;
 import org.sopt.hashi.auth.internal.jwt.JwtProvider;
 import org.sopt.hashi.auth.internal.onboarding.OnboardingJwtIssuer;
@@ -32,7 +40,7 @@ import org.sopt.hashi.auth.internal.security.SecurityConfig;
 import org.sopt.hashi.auth.internal.token.OnboardingTokenStore;
 import org.sopt.hashi.auth.internal.token.TokenBlacklist;
 
-@WebMvcTest(controllers = AppAuthController.class,
+@WebMvcTest(controllers = {AppAuthController.class, AppleAppController.class},
         excludeFilters = @Filter(type = FilterType.ASSIGNABLE_TYPE, classes = OnboardingJwtIssuer.class))
 @Import({SecurityConfig.class, JwtAuthenticationFilter.class, JwtProvider.class, CookieUtil.class,
         OriginValidator.class, JwtAuthenticationEntryPoint.class, JwtAccessDeniedHandler.class})
@@ -40,18 +48,19 @@ import org.sopt.hashi.auth.internal.token.TokenBlacklist;
         "jwt.secret=test-secret-key-must-be-at-least-32-bytes-long", "jwt.access-token-ttl=30m",
         "jwt.refresh-token-ttl=14d", "jwt.onboarding-token-ttl=30m", "kakao.client-id=test",
         "kakao.redirect-uri=https://web.example/callback", "hashi.cors.allowed-origins=https://web.example",
-        "springdoc.api-docs.enabled=false", "springdoc.swagger-ui.enabled=false"
+        "apple.enabled=true", "springdoc.api-docs.enabled=false", "springdoc.swagger-ui.enabled=false"
 })
 class AppAuthControllerTest {
     @Autowired MockMvc mvc;
     @Autowired JwtProvider jwt;
     @MockitoBean AppAuthService service;
+    @MockitoBean AppleProviderClient apple;
     @MockitoBean OnboardingTokenStore onboarding;
     @MockitoBean TokenBlacklist blacklist;
 
     @Test
     void 앱_재발급과_로그아웃은_본문을_받고_웹_쿠키를_변경하지_않는다() throws Exception {
-        when(service.reissue("refresh")).thenReturn(new AppAuthService.AppTokenResponse("a", "r", 1800, 1209600));
+        when(service.reissue("refresh")).thenReturn(new AppTokenResponse("a", "r", 1800, 1209600));
         mvc.perform(post("/api/v1/auth/app/reissue").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"refreshToken\":\"refresh\"}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.accessToken").value("a"))
@@ -85,15 +94,50 @@ class AppAuthControllerTest {
                 .andExpect(status().isBadRequest());
     }
 
-    @Test
-    void 앱_로그인은_본문_토큰이고_쿠키는_설정하지_않는다() throws Exception {
-        when(service.login("sdk")).thenReturn(new AppAuthService.AppLoginResponse(true,
-                new AppAuthService.AppTokenResponse("access", "refresh", 1800, 1209600)));
-        mvc.perform(post("/api/v1/auth/app/kakao/login").contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"kakaoAccessToken\":\"sdk\"}"))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.data.tokens.refreshToken").value("refresh"))
+    @ParameterizedTest
+    @CsvSource({"kakao, kakaoAccessToken, AUTH-200", "apple, authorizationCode, AUTH-207"})
+    void 앱_회원은_본문으로_토큰을_받고_쿠키는_받지_않는다(String provider, String field, String successCode) throws Exception {
+        var member = new AppAuthService.AppLoginResponse(true,
+                new AppTokenResponse("access", "refresh", 1800, 1209600), null);
+        if ("apple".equals(provider)) {
+            when(apple.exchange("sdk")).thenReturn("apple-sub");
+            when(service.loginVerifiedAccount(AuthProvider.APPLE, "apple-sub")).thenReturn(member);
+        } else {
+            when(service.login("sdk")).thenReturn(member);
+        }
+
+        mvc.perform(post("/api/v1/auth/app/" + provider + "/login").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"" + field + "\":\"sdk\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.code").value(successCode))
+                .andExpect(jsonPath("$.data.registered").value(true))
+                .andExpect(jsonPath("$.data.tokens.accessToken").value("access"))
+                .andExpect(jsonPath("$.data.tokens.refreshToken").value("refresh"))
                 .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE))
                 .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"));
+    }
+
+    @Test
+    void 애플_미가입자는_로그인_쿠키와_토큰_없이_가입_안내를_받는다() throws Exception {
+        when(apple.exchange("valid-code")).thenReturn("new-apple-sub");
+        when(service.loginVerifiedAccount(AuthProvider.APPLE, "new-apple-sub")).thenReturn(
+                new AppAuthService.AppLoginResponse(false, null, "signup"));
+
+        mvc.perform(post("/api/v1/auth/app/apple/login").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"authorizationCode\":\"valid-code\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.code").value("AUTH-201"))
+                .andExpect(jsonPath("$.data.onboardingToken").value("signup"))
+                .andExpect(jsonPath("$.data.registered").value(false)).andExpect(jsonPath("$.data.tokens").isEmpty())
+                .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE));
+    }
+
+    @Test
+    void 유효하지_않은_애플_인증_코드는_미가입_응답을_반환하지_않는다() throws Exception {
+        when(apple.exchange("expired-code")).thenThrow(new BusinessException(AuthErrorCode.APPLE_AUTH_FAILED));
+        mvc.perform(post("/api/v1/auth/app/apple/login").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"authorizationCode\":\"expired-code\"}"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value(AuthErrorCode.APPLE_AUTH_FAILED.getCode()));
+        verifyNoInteractions(service);
     }
 
     @Test
@@ -127,12 +171,14 @@ class AppAuthControllerTest {
                         .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isForbidden());
     }
 
-    @Test
-    void 검증에_실패한_토큰은_응답에_노출되지_않는다() throws Exception {
-        mvc.perform(post("/api/v1/auth/app/reissue").contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"refreshToken\":\"" + "secret".repeat(700) + "\"}"))
+    @ParameterizedTest
+    @CsvSource({"reissue, refreshToken", "apple/login, authorizationCode"})
+    void 검증에_실패한_인증값은_응답에_노출되지_않는다(String path, String field) throws Exception {
+        mvc.perform(post("/api/v1/auth/app/" + path).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"" + field + "\":\"" + "secret".repeat(700) + "\"}"))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.errors[0].rejectedValue").isEmpty())
                 .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"));
+        verifyNoInteractions(apple, service);
     }
 
     private String exchangeBody() {

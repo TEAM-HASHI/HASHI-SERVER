@@ -40,7 +40,7 @@ class CurrentActorProviderImpl implements CurrentActorProvider {
             }
         }
         if (principal instanceof OnboardingPrincipal onboardingPrincipal && isOnboarding) {
-            return new CurrentActor(ActorType.ONBOARDING, onboardingPrincipal.kakaoId());
+            return new CurrentActor(ActorType.ONBOARDING, onboardingPrincipal.actorId());
         }
         throw unauthorized();
     }

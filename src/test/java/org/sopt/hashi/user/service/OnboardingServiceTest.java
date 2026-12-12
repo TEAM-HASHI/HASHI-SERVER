@@ -16,6 +16,9 @@ import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.hibernate.exception.ConstraintViolationException;
+import org.springframework.dao.DataIntegrityViolationException;
+import java.sql.SQLException;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
@@ -113,9 +116,21 @@ class OnboardingServiceTest {
 
             assertThatThrownBy(() -> onboardingService.completeOnboarding(request))
                     .isInstanceOf(BusinessException.class)
-                    .hasFieldOrPropertyWithValue("errorCode", UserErrorCode.DUPLICATE_NICKNAME);
+                    .hasFieldOrPropertyWithValue("errorCode", UserErrorCode.RESERVED_NICKNAME);
         }
         verify(userRepository, never()).save(any(User.class));
+        verifyNoInteractions(authAccountPort, mediaPort);
+    }
+
+    @Test
+    void 사전_검사_직후_다른_가입이_같은_번호를_저장해도_휴대폰_필드_오류를_준다() {
+        var violation = new ConstraintViolationException("duplicate",
+                new SQLException("duplicate", "23000", 1062), "users.uk_users_phone");
+        doThrow(new DataIntegrityViolationException("duplicate", violation))
+                .when(userRepository).save(any(User.class));
+
+        assertThatThrownBy(() -> onboardingService.completeOnboarding(request(null, null)))
+                .hasFieldOrPropertyWithValue("errorCode", UserErrorCode.DUPLICATE_PHONE);
         verifyNoInteractions(authAccountPort, mediaPort);
     }
 

@@ -154,7 +154,7 @@ class UserProfileServiceTest {
                 new CheckProfileAvailabilityRequest(null, "01012345678", null));
 
         assertThat(response.phone().available()).isFalse();
-        assertThat(response.phone().message()).isEqualTo("중복된 전화번호입니다.");
+        assertThat(response.phone().message()).isEqualTo("이미 가입된 휴대폰 번호예요. 기존에 가입한 방법으로 로그인해 주세요.");
         verify(currentUserProvider, never()).currentUserId();
         verify(userRepository, never()).existsByPhoneAndIdNot(anyString(), any());
     }
@@ -167,6 +167,7 @@ class UserProfileServiceTest {
                 new CheckProfileAvailabilityRequest("한입여행자", null, null));
 
         assertThat(response.nickname().available()).isFalse();
+        assertThat(response.nickname().message()).isEqualTo("사용할 수 없는 닉네임입니다.");
         verify(userRepository, never()).existsByNicknameAndIdNot(anyString(), any());
     }
 

@@ -38,6 +38,9 @@ public class SignupPhoneService {
 
     byte[] consumeForSignup(String phone, boolean hasInvite) {
         if (!policy.enabled) {
+            if (auth.isAppOnboarding()) {
+                throw new BusinessException(UserErrorCode.PHONE_PROOF_UNAVAILABLE);
+            }
             if (hasInvite) {
                 throw new BusinessException(UserErrorCode.INVITE_REWARD_UNAVAILABLE);
             }
