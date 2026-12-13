@@ -1,9 +1,11 @@
 package org.sopt.hashi.notification.service;
 
 import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.Optional;
 import java.util.function.BiFunction;
 import lombok.extern.slf4j.Slf4j;
 import org.sopt.hashi.auth.CurrentUserProvider;
@@ -15,6 +17,7 @@ import org.sopt.hashi.notification.dto.NotificationListResponse;
 import org.sopt.hashi.notification.dto.NotificationResponse;
 import org.sopt.hashi.notification.dto.NotificationUnreadResponse;
 import org.sopt.hashi.notification.internal.event.NotificationPushRequestedEvent;
+import org.sopt.hashi.reservation.ReservationPort;
 import org.sopt.hashi.shared.error.BusinessException;
 import org.sopt.hashi.user.UserPort;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -39,17 +42,20 @@ public class NotificationService {
     private final NotificationRepository notificationRepository;
     private final CurrentUserProvider currentUserProvider;
     private final UserPort userPort;
+    private final ReservationPort reservationPort;
     private final ApplicationEventPublisher eventPublisher;
     private final Clock clock;
 
     public NotificationService(NotificationRepository notificationRepository,
                                CurrentUserProvider currentUserProvider,
                                UserPort userPort,
+                               ReservationPort reservationPort,
                                ApplicationEventPublisher eventPublisher,
                                @Qualifier("japanClock") Clock clock) {
         this.notificationRepository = notificationRepository;
         this.currentUserProvider = currentUserProvider;
         this.userPort = userPort;
+        this.reservationPort = reservationPort;
         this.eventPublisher = eventPublisher;
         this.clock = clock;
     }
@@ -75,6 +81,47 @@ public class NotificationService {
         if (!userPort.lockActiveUser(notification.getUserId())) {
             return false;
         }
+        return store(notification);
+    }
+
+    /**
+     * 입금 안내 알림을 저장하면서 그 예약의 입금 기한을 확정한다. 입금 기한은 입금 안내가 알림함에 저장된 시각부터
+     * 24시간이라(후불 결제 정책), 기한 확정과 알림 저장을 한 트랜잭션에 묶고 확정된 기한으로 문구를 만든다.
+     *
+     * <p>순서는 {@code ReservationPort.recordPaymentNotice}의 계약을 따른다 — 회원 행 잠금 → 기한 확정(예약 행 잠금) →
+     * 문구 생성 → 저장. 이 예약의 입금 안내가 이미 있으면 기한을 다시 확정하지 않는다(고객이 받은 기한을 바꾸지 않는다).
+     * 예약이 이미 입금 대기를 벗어났으면(확정·취소 등) 입금 안내를 보내지 않는다.
+     *
+     * <p>기한을 확정한 뒤 알림을 저장하지 못하면 예외로 트랜잭션을 되돌린다 — 안내 없이 기한만 확정되면 안 된다.
+     * 식당명은 부르기 전에 확인한다({@link NotificationContent#paymentRequested}가 받는 값이어야 한다).
+     *
+     * @return 알림을 새로 만들었으면 true, 탈퇴한 회원이거나 이미 만든 알림이거나 입금 대기가 아니면 false
+     */
+    @Transactional
+    public boolean sendPaymentRequested(Long userId, long reservationId, String restaurantName) {
+        if (!userPort.lockActiveUser(userId)) {
+            return false;
+        }
+        String dedupKey = NotificationContent.paymentRequestedKey(reservationId);
+        if (notificationRepository.findByUserIdAndDedupKey(userId, dedupKey).isPresent()) {
+            return false;
+        }
+        Optional<Instant> deadline = reservationPort.recordPaymentNotice(reservationId);
+        if (deadline.isEmpty()) {
+            log.info("입금 대기가 아니라 입금 안내를 보내지 않음. reservationId={}", reservationId);
+            return false;
+        }
+        NotificationContent content = NotificationContent.paymentRequested(reservationId, restaurantName, deadline.get());
+        Notification notification = Notification.create(userId, content.type(), content.title(), content.body(),
+                content.targetId(), content.dedupKey());
+        if (!store(notification)) {
+            throw new IllegalStateException("입금 기한을 확정했지만 입금 안내를 저장하지 못했다. reservationId=" + reservationId);
+        }
+        return true;
+    }
+
+    /** 회원 행을 잠근 뒤에 부른다. 같은 사건 키의 알림이 이미 있으면 만들지 않는다. */
+    private boolean store(Notification notification) {
         boolean created = notificationRepository.insertIfAbsent(
                 notification.getUserId(), notification.getType().name(), notification.getTitle(),
                 notification.getBody(), notification.getTargetId(), notification.getDedupKey(), now()) > 0;

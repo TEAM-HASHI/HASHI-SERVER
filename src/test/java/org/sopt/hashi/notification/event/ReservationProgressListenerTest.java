@@ -2,9 +2,11 @@ package org.sopt.hashi.notification.event;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeast;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
@@ -40,8 +42,6 @@ class ReservationProgressListenerTest {
                 NotificationContent.reservationRerequested(RESERVATION_ID, RESTAURANT, VISIT_AT));
         assertThat(sentFor(Step.CONTACTING)).containsExactly(
                 NotificationContent.reservationContacting(RESERVATION_ID, RESTAURANT));
-        assertThat(sentFor(Step.PAYMENT_REQUESTED)).containsExactly(
-                NotificationContent.paymentRequested(RESERVATION_ID, RESTAURANT, DEADLINE));
         assertThat(sentFor(Step.CONFIRMED)).containsExactly(
                 NotificationContent.reservationConfirmed(RESERVATION_ID, RESTAURANT, VISIT_AT));
         assertThat(sentFor(Step.FAILED)).containsExactly(NotificationContent.reservationUnavailable(RESERVATION_ID));
@@ -53,6 +53,29 @@ class ReservationProgressListenerTest {
                 NotificationContent.reservationCanceledByRestaurant(RESERVATION_ID));
         assertThat(sentFor(Step.PAYMENT_EXPIRED)).containsExactly(
                 NotificationContent.reservationPaymentExpired(RESERVATION_ID));
+    }
+
+    @Test
+    void 입금_안내_단계는_이벤트의_임시_기한으로_보내지_않고_기한을_확정하며_보내는_경로로_넘긴다() {
+        listener.on(event(Step.PAYMENT_REQUESTED, RESTAURANT, 0L));
+
+        verify(notificationService).sendPaymentRequested(USER_ID, RESERVATION_ID, RESTAURANT);
+        verify(notificationService, never()).send(any(), any());
+    }
+
+    @Test
+    void 입금_안내_이벤트에_기한이_실리지_않아도_기한을_확정하며_보내는_경로로_넘긴다() {
+        listener.on(new ReservationProgressEvent(RESERVATION_ID, USER_ID, Step.PAYMENT_REQUESTED, RESTAURANT,
+                VISIT_AT, null, 0L));
+
+        verify(notificationService).sendPaymentRequested(USER_ID, RESERVATION_ID, RESTAURANT);
+    }
+
+    @Test
+    void 식당명이_없는_입금_안내_이벤트는_기한을_확정하지_않고_끝낸다() {
+        assertThatCode(() -> listener.on(event(Step.PAYMENT_REQUESTED, " ", 0L))).doesNotThrowAnyException();
+
+        verifyNoInteractions(notificationService);
     }
 
     @ParameterizedTest

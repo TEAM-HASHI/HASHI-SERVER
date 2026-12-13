@@ -21,6 +21,8 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -583,9 +585,11 @@ class NotificationModuleTest {
 
     @Test
     void 예약_진행_이벤트를_받아_예약자에게_알림을_만들고_같은_이벤트를_다시_받아도_한_건이다(Scenario scenario) {
-        Instant deadline = Instant.parse("2026-12-03T05:00:00Z");
+        // 이벤트에는 입금 대기 전환 시각 기준의 임시 기한이 실리고, 알림을 저장하며 확정한 기한은 5분 늦다
+        Instant provisional = Instant.parse("2026-12-03T05:00:00Z");
+        given(reservationPort.recordPaymentNotice(12L)).willReturn(Optional.of(provisional.plusSeconds(300)));
         ReservationProgressEvent event = new ReservationProgressEvent(12L, USER_ID, Step.PAYMENT_REQUESTED,
-                "하시 스시", LocalDateTime.of(2026, 12, 20, 19, 0), deadline, 0L);
+                "하시 스시", LocalDateTime.of(2026, 12, 20, 19, 0), provisional, 0L);
 
         scenario.publish(event)
                 .andWaitForStateChange(() -> notificationRepository.count(), count -> count == 1)
@@ -598,7 +602,25 @@ class NotificationModuleTest {
                 .extracting(NotificationResponse::type, NotificationResponse::title, NotificationResponse::body,
                         NotificationResponse::targetId)
                 .containsExactly(tuple(NotificationType.PAYMENT_REQUESTED, "예약이 가능해요. 수수료를 입금해 주세요",
-                        "[하시 스시] 12월 3일 오후 2시까지 입금해 주세요.", 12L));
+                        "[하시 스시] 12월 3일 오후 2시 5분까지 입금해 주세요.", 12L));
+        // 같은 이벤트를 다시 받으면 이미 보낸 안내가 있어 기한을 다시 확정하지 않는다
+        verify(reservationPort, times(1)).recordPaymentNotice(12L);
+    }
+
+    @Test
+    void 기한을_확정한_뒤_입금_안내를_저장하지_못하면_예외로_되돌린다() {
+        // 기한 확정과 저장 사이에 같은 사건 키의 알림이 먼저 들어온 경우
+        given(reservationPort.recordPaymentNotice(12L)).willAnswer(invocation -> {
+            CompletableFuture.runAsync(() -> send(NotificationType.PAYMENT_REQUESTED, "먼저 저장된 안내",
+                    NotificationContent.paymentRequestedKey(12L), 12L)).join();
+            return Optional.of(Instant.parse("2026-12-03T05:05:00Z"));
+        });
+
+        assertThatThrownBy(() -> notificationService.sendPaymentRequested(USER_ID, 12L, "하시 스시"))
+                .isInstanceOf(IllegalStateException.class);
+
+        assertThat(notificationService.getNotifications(null, null).notifications())
+                .extracting(NotificationResponse::title).containsExactly("먼저 저장된 안내");
     }
 
     @Test

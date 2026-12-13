@@ -15,6 +15,9 @@ import org.springframework.stereotype.Component;
  *
  * <p>취소나 실패로 사용 포인트를 되돌렸으면 포인트 반환 알림을 함께 보낸다. 환불 금액을 안내하는 알림은 어드민이
  * 환불 완료 처리한 단계에서 입력된 금액으로 보낸다.
+ *
+ * <p>입금 안내는 알림을 저장하는 트랜잭션에서 입금 기한을 확정하고 그 기한으로 보낸다(후불 결제 정책: 기한은 입금
+ * 안내가 저장된 시각부터 24시간). 이벤트에 실린 기한은 입금 대기 전환 시각 기준의 임시 값이라 문구에 쓰지 않는다.
  */
 @Slf4j
 @Component
@@ -28,6 +31,10 @@ public class ReservationProgressListener {
 
     @ApplicationModuleListener
     public void on(ReservationProgressEvent event) {
+        if (event.step() == ReservationProgressEvent.Step.PAYMENT_REQUESTED) {
+            sendPaymentRequested(event);
+            return;
+        }
         List<NotificationContent> contents;
         try {
             contents = contents(event);
@@ -40,6 +47,18 @@ public class ReservationProgressListener {
         contents.forEach(content -> notificationService.send(event.userId(), content));
     }
 
+    /**
+     * 입금 기한은 입금 안내가 저장되는 시각부터 센다 — 이벤트에 실린 임시 기한은 쓰지 않고(없어도 된다) 저장하며 확정한
+     * 기한으로 보낸다. 문구를 만들 수 없는 식당명은 기한을 확정하기 전에 걸러, 확정 뒤에 실패해 끝없이 재제출되지 않게 한다.
+     */
+    private void sendPaymentRequested(ReservationProgressEvent event) {
+        if (event.restaurantName() == null || event.restaurantName().isBlank()) {
+            log.error("입금 안내를 만들 수 없는 이벤트(식당명 없음). reservationId={}", event.reservationId());
+            return;
+        }
+        notificationService.sendPaymentRequested(event.userId(), event.reservationId(), event.restaurantName());
+    }
+
     private static List<NotificationContent> contents(ReservationProgressEvent event) {
         long id = event.reservationId();
         List<NotificationContent> contents = new ArrayList<>();
@@ -48,8 +67,7 @@ public class ReservationProgressListener {
             case REREQUESTED -> NotificationContent.reservationRerequested(
                     id, event.restaurantName(), event.reservedAt());
             case CONTACTING -> NotificationContent.reservationContacting(id, event.restaurantName());
-            case PAYMENT_REQUESTED -> NotificationContent.paymentRequested(
-                    id, event.restaurantName(), event.paymentDeadline());
+            case PAYMENT_REQUESTED -> throw new IllegalStateException("입금 안내는 기한을 확정하며 따로 보낸다");
             case CONFIRMED -> NotificationContent.reservationConfirmed(
                     id, event.restaurantName(), event.reservedAt());
             case FAILED -> NotificationContent.reservationUnavailable(id);
