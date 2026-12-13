@@ -5,7 +5,7 @@ import java.util.List;
 import lombok.extern.slf4j.Slf4j;
 import org.sopt.hashi.auth.code.AuthErrorCode;
 import org.sopt.hashi.shared.error.BusinessException;
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.stereotype.Component;
@@ -44,12 +44,19 @@ public class RefreshTokenStore {
     private final RedisTemplate<String, Object> redisTemplate;
     private final JwtProperties properties;
     private final AuthRedisWrites writes;
+    private final AuthRedisWrites.WriteScript rotate;
 
     public RefreshTokenStore(RedisTemplate<String, Object> redisTemplate, JwtProperties properties,
-            @Value(AuthRedisWrites.TRACKING) boolean trackMigration) {
+            boolean trackMigration) {
+        this(redisTemplate, properties, new AuthRedisWrites(trackMigration, null));
+    }
+
+    @Autowired
+    RefreshTokenStore(RedisTemplate<String, Object> redisTemplate, JwtProperties properties, AuthRedisWrites writes) {
         this.redisTemplate = redisTemplate;
         this.properties = properties;
-        this.writes = new AuthRedisWrites(trackMigration);
+        this.writes = writes;
+        this.rotate = writes.script(ROTATE_SCRIPT);
     }
 
     /** 로그인 시 현재 리프레시 토큰을 저장한다(TTL = refresh 만료시간). */
@@ -62,15 +69,18 @@ public class RefreshTokenStore {
      * 불일치(이미 회전된 토큰 재사용)면 세션을 무효화하고 TOKEN_REUSE_DETECTED를 던진다.
      */
     public void rotate(String role, Long subjectId, String presentedToken, String newToken) {
-        Long result = redisTemplate.execute(writes.script(ROTATE_SCRIPT), List.of(key(role, subjectId)),
+        long result = rotate.execute(redisTemplate, List.of(key(role, subjectId)),
                 presentedToken, newToken, properties.refreshTokenTtl().toMillis());
-        if (result == null || result == NOT_FOUND) {
+        if (result == NOT_FOUND) {
             throw new BusinessException(AuthErrorCode.REFRESH_TOKEN_NOT_FOUND);
         }
         if (result == REUSE_DETECTED) {
             // 탈취 가능성이 있는 보안 이벤트 — 토큰 값은 로그에 남기지 않는다.
             log.warn("리프레시 토큰 재사용 감지, 세션 무효화. role={}, subjectId={}", role, subjectId);
             throw new BusinessException(AuthErrorCode.TOKEN_REUSE_DETECTED);
+        }
+        if (result != 1) {
+            throw new IllegalStateException("Unexpected refresh rotation result");
         }
     }
 

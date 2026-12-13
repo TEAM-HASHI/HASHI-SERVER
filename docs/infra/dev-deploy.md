@@ -140,6 +140,8 @@ GRAFANA_ADMIN_PASSWORD
 
 ```text
 GRAFANA_ADMIN_USER
+HASHI_AUTH_MIGRATION_TRACKING
+HASHI_AUTH_MIGRATION_GENERATION
 HASHI_RESTAURANT_MAP_SESSION_ENABLED
 HASHI_RESTAURANT_MAP_SESSION_SIGNINGKEY
 HASHI_RESTAURANT_MAP_REDIS_MODE
@@ -151,6 +153,23 @@ HASHI_RESTAURANT_MAP_REDIS_PASSWORD
 HASHI_RESTAURANT_MAP_REDIS_CONNECTTIMEOUT
 HASHI_RESTAURANT_MAP_REDIS_TIMEOUT
 ```
+
+인증 Redis를 이전할 때는 원본에 쓰는 모든 서버에서 `HASHI_AUTH_MIGRATION_TRACKING=true`로 변경 키를 기록한다.
+이 서버들에는 `HASHI_AUTH_MIGRATION_GENERATION`을 동일한 양의 정수로 지정한다. 앞에 0을 붙이지 않는다. 세대 변수를 생략하면 쓰기 권한을 검사하지 않는다.
+세대를 지정하면 서버는 인증 정보를 변경하기 전에 같은 Lua 실행에서 현재 Redis가 primary인지 확인한다.
+`dw3:gate` 값이 `<세대>:<현재 primary의 run_id>`와 일치해야 한다. 키가 없거나 값이 다르면 서버는 HTTP 503과 `AUTH-016`을 반환한다.
+
+앱 계정에는 `INFO server`, `INFO replication`과 `dw3:gate` 읽기를 허용한다. `dw3:gate` 쓰기 권한은 전환 제어기에만 준다.
+세대 검사가 켜지면 앱은 차단 표식을 저장하는 Lua 안에서 `dw3:withdrawals` 해시에 요청별 표식과 차단 키를 기록한다.
+커밋 시 해당 요청의 대기 항목만 제거하고 롤백 시 저장된 표식이 일치하는 경우에만 차단까지 해제한다.
+원본 앱에 이 해시의 HSET, HGET, HDEL을 허용하고 제어기와 복사 계정에는 HLEN만 허용한다.
+
+기존 클라이언트와 트랜잭션을 정리한 뒤 TEAM-HASHI/k8s#12의 제어기로 인계한다.
+같은 Lua 실행에서 HLEN이 0일 때만 원본 쓰기를 닫는다. 게이트를 직접 덮어쓰지 않는다.
+결과 불명, 프로세스 종료, primary 교체 또는 콜백 실패 시 대기 항목이 남으면 인계를 보류한다.
+원본의 단독 쓰기 권한과 DB 트랜잭션 결과를 확인한 후 원래 요청 표식으로만 처리를 재시도한다.
+표식을 로그로 출력하거나 대기 해시를 일괄 삭제하지 않는다.
+이 설정만으로 다른 클라이언트의 쓰기나 장애 조치 후 양쪽 저장소의 동시 쓰기를 막을 수는 없다.
 
 지도 세션은 `HASHI_RESTAURANT_MAP_SESSION_ENABLED=false`가 기본값이다. 키 준비와 공개 활성화는
 별개이며, 키는 현재 EC2 런타임 환경 파일에서 관리한다. `HASHI_RESTAURANT_MAP_SESSION_SIGNINGKEY`는

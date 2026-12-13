@@ -38,6 +38,29 @@ class RefreshTokenStoreTest {
         assertThatThrownBy(() -> source.revoke("ROLE_ADMIN", 1L)).isSameAs(failure);
     }
 
+    @Test
+    void 잘못된_세대_설정은_쓰기_보호를_해제하지_않고_거절한다() {
+        for (String invalid : java.util.List.of("", "0", "-1", "01", "1:abc")) {
+            assertThatThrownBy(() -> new AuthRedisWrites(false, invalid))
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
+    }
+
+    @Test
+    void 서버_교체로_거부된_회전은_로그인_실패와_구별한다() {
+        givenRotateScriptReturns(-3L);
+        assertThatThrownBy(() -> store.rotate("ROLE_ADMIN", 7L, "old", "new"))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("errorCode", AuthErrorCode.SESSION_WRITE_FENCED);
+    }
+
+    @Test
+    void 알_수_없는_회전_결과를_성공으로_처리하지_않는다() {
+        givenRotateScriptReturns(2L);
+        assertThatThrownBy(() -> store.rotate("ROLE_ADMIN", 7L, "old", "new"))
+                .isInstanceOf(IllegalStateException.class);
+    }
+
     private void givenRotateScriptReturns(Long result) {
         given(redisTemplate.execute(any(RedisScript.class), anyList(), any(), any(), any()))
                 .willReturn(result);

@@ -1,6 +1,7 @@
 package org.sopt.hashi.auth.internal.token;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
@@ -56,9 +57,27 @@ class TokenBlacklistTest {
     @Test
     @DisplayName("차단 해제는 내 표식일 때만 지우는 스크립트를 실행한다 — 다른 탈퇴 요청의 표식은 건드리지 않는다")
     void 차단_해제() {
+        given(redisTemplate.execute(any(RedisScript.class), eq(List.of("auth:blacklist:user:7")),
+                eq("withdrawn:mine"))).willReturn(1L);
+
         blacklist.unblockUser(7L, "withdrawn:mine");
 
         verify(redisTemplate).execute(any(RedisScript.class), eq(List.of("auth:blacklist:user:7")),
                 eq("withdrawn:mine"));
+    }
+
+    @Test
+    void 이전_세대가_없는_커밋은_Redis에_추가로_접근하지_않는다() {
+        blacklist.confirmWithdrawal(7L, "withdrawn:mine");
+        Mockito.verifyNoInteractions(redisTemplate);
+    }
+
+    @Test
+    void 탈퇴_롤백에서_차단_해제_결과가_없으면_실패를_알린다() {
+        given(redisTemplate.execute(any(RedisScript.class), eq(List.of("auth:blacklist:user:7")),
+                eq("withdrawn:mine"))).willReturn(null);
+
+        assertThatThrownBy(() -> blacklist.unblockUser(7L, "withdrawn:mine"))
+                .isInstanceOf(IllegalStateException.class);
     }
 }

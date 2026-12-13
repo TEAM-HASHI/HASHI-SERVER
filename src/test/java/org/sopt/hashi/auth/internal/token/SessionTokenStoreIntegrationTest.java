@@ -13,12 +13,18 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.sopt.hashi.auth.code.AuthErrorCode;
 import org.sopt.hashi.auth.internal.jwt.JwtProperties;
 import org.sopt.hashi.config.RedisConfig;
 import org.sopt.hashi.shared.error.BusinessException;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.RedisScript;
+import org.springframework.test.context.support.TestPropertySourceUtils;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -241,6 +247,111 @@ class SessionTokenStoreIntegrationTest {
         assertThat(blacklist.isUserBlocked(8L)).isFalse();
         assertThat(redis.opsForHash().keys("dw3:dirty")).contains(
                 "auth:refresh:ROLE_ADMIN:1", "auth:onboarding:7", "auth:blacklist:user:8");
+    }
+
+    @Test
+    void 탈퇴_결과가_확정될_때까지_인계를_막고_재처리해도_다른_요청의_차단은_유지한다() {
+        var properties = new JwtProperties("test-secret-long-enough-for-32-bytes",
+                Duration.ofMinutes(30), Duration.ofDays(14), Duration.ofMinutes(30));
+        var blacklist = new TokenBlacklist(legacy, properties, new AuthRedisWrites(true, "7"));
+        String owner;
+        try (var conn = connection.getConnection()) {
+            owner = conn.serverCommands().info("server").getProperty("run_id");
+        }
+        redis.opsForValue().set("dw3:gate", "7:" + owner);
+        String first = blacklist.blockUser(8L);
+        assertThat(redis.opsForHash().size("dw3:withdrawals")).isOne();
+        redis.opsForValue().set("dw3:gate", "7:stale-primary");
+        assertFenced(() -> blacklist.unblockUser(8L, first));
+        assertThat(redis.opsForHash().size("dw3:withdrawals")).isOne();
+        redis.opsForValue().set("dw3:gate", "7:" + owner);
+        blacklist.unblockUser(8L, first);
+        assertThat(blacklist.isUserBlocked(8L)).isFalse();
+        assertThat(redis.hasKey("dw3:withdrawals")).isFalse();
+        assertThat(redis.opsForHash().entries("dw3:dirty"))
+                .containsOnlyKeys("auth:blacklist:user:8").containsValue("2");
+
+        String earlier = blacklist.blockUser(8L);
+        String committed = blacklist.blockUser(8L);
+        blacklist.confirmWithdrawal(8L, committed);
+        assertThat(redis.opsForHash().size("dw3:withdrawals")).isOne();
+        blacklist.unblockUser(8L, earlier);
+        blacklist.unblockUser(8L, committed);
+        assertThat(redis.hasKey("dw3:withdrawals")).isFalse();
+        assertThat(legacy.opsForValue().get("auth:blacklist:user:8")).isEqualTo(committed);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void 이전_세대는_세션과_만료_필드와_변경_이력을_수정할_수_없다(boolean tracking) {
+        try (var context = new AnnotationConfigApplicationContext()) {
+            TestPropertySourceUtils.addInlinedPropertiesToEnvironment(context,
+                    "hashi.auth.migration.tracking=" + tracking, "hashi.auth.migration.generation=7");
+            context.registerBean("redisTemplate", RedisTemplate.class, () -> legacy);
+            context.registerBean(StringRedisTemplate.class, () -> redis);
+            context.registerBean(ObjectMapper.class, () -> new ObjectMapper());
+            context.registerBean(JwtProperties.class, () -> new JwtProperties("test-secret-long-enough-for-32-bytes",
+                    Duration.ofMinutes(30), Duration.ofDays(14), Duration.ofMinutes(30)));
+            context.register(AuthRedisWrites.class, SessionTokenStore.class, RefreshTokenStore.class,
+                    OnboardingTokenStore.class, TokenBlacklist.class);
+            context.refresh();
+            var sessions = context.getBean(SessionTokenStore.class);
+            var refresh = context.getBean(RefreshTokenStore.class);
+            var onboarding = context.getBean(OnboardingTokenStore.class);
+            var blacklist = context.getBean(TokenBlacklist.class);
+
+            String owner;
+            try (var conn = connection.getConnection()) {
+                owner = conn.serverCommands().info("server").getProperty("run_id");
+            }
+            var values = redis.opsForValue();
+            assertFenced(() -> onboarding.save(7L, "missing"));
+            values.set("dw3:gate", "7:wrong-primary");
+            assertFenced(() -> onboarding.save(7L, "wrong-primary"));
+            values.set("dw3:gate", "8:" + owner);
+            assertFenced(() -> onboarding.save(7L, "stale"));
+            assertThat(redis.hasKey("dw3:sequence")).isFalse();
+
+            values.set("dw3:gate", "7:" + owner);
+            onboarding.save(7L, "signup");
+            String marker = blacklist.blockUser(8L);
+            refresh.save("ROLE_ADMIN", 1L, "admin");
+            sessions.save(7L, "app", "app", "parent");
+            sessions.issueCode(7L, "app", "code", SessionTokenStore.digest(VERIFIER));
+            var bridge = sessions.findCode("code");
+            redis.opsForHash().put(KEY, "expired", "{\"expires\":1}");
+            var expiry = RedisScript.of("return redis.call('PEXPIRETIME', KEYS[1])", Long.class);
+            long expiresAt = redis.execute(expiry, List.of(KEY));
+            assertThat(expiresAt).isPositive();
+            var entries = redis.opsForHash().entries(KEY);
+            var revision = values.get("dw3:sequence");
+            var dirty = redis.opsForHash().entries("dw3:dirty");
+            assertThat(revision).isEqualTo(tracking ? "5" : null);
+            assertThat(dirty).doesNotContainKey("dw3:gate");
+
+            values.set("dw3:gate", "closed:7:" + owner);
+            assertFenced(() -> sessions.rotate(7L, "app", "app", "parent", "next"));
+            assertFenced(() -> sessions.exchange(bridge, "code", VERIFIER, "child", "child-refresh"));
+            assertFenced(() -> sessions.revokeAll(7L));
+            assertFenced(() -> refresh.rotate("ROLE_ADMIN", 1L, "admin", "new"));
+            assertFenced(() -> refresh.revoke("ROLE_ADMIN", 1L));
+            assertFenced(() -> onboarding.save(7L, "new"));
+            assertFenced(() -> onboarding.consume(7L));
+            assertFenced(() -> blacklist.unblockUser(8L, marker));
+            onboarding.validate(7L, "signup");
+            assertThat(blacklist.isUserBlocked(8L)).isTrue();
+            assertThat(legacy.opsForValue().get("auth:refresh:ROLE_ADMIN:1")).isEqualTo("admin");
+            assertThat(redis.opsForHash().entries(KEY)).isEqualTo(entries);
+            assertThat(redis.execute(expiry, List.of(KEY))).isEqualTo(expiresAt);
+            assertThat(sessions.findCode("code")).isEqualTo(bridge);
+            assertThat(values.get("dw3:sequence")).isEqualTo(revision);
+            assertThat(redis.opsForHash().entries("dw3:dirty")).isEqualTo(dirty);
+        }
+    }
+
+    private void assertFenced(Runnable write) {
+        assertThatThrownBy(write::run).isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("errorCode", AuthErrorCode.SESSION_WRITE_FENCED);
     }
 
     private SessionTokenStore.BridgeCode prepareCode() {
