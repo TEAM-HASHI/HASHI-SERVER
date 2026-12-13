@@ -11,7 +11,8 @@ import java.time.LocalDateTime;
  *
  * @param restaurantName  발행 시점의 식당명. 등록 식당이 삭제돼 이름을 얻지 못하면 표시용 대체값
  * @param reservedAt      방문 일시(식당 현지 시각)
- * @param paymentDeadline 입금 기한. 입금 대기에 들어간 적이 없으면 null
+ * @param paymentDeadline 입금 기한. 입금 대기에 들어간 적이 없으면 null. 입금 요청 단계에서는 전환 시각 기준의 임시 기한이고,
+ *                        알림 모듈은 입금 안내를 저장하며 확정한 기한을 쓴다
  * @param returnedPoint   이 사건으로 예약자에게 되돌린 사용 포인트. 없으면 0
  * @param refundedAmount  이 사건으로 기록한 실제 환불 금액(원). 환불 완료 단계가 아니면 0
  */
