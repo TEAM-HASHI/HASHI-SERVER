@@ -18,8 +18,8 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.sopt.hashi.media.domain.ImageAssetRepository;
@@ -47,22 +47,23 @@ class MediaStartupRecoveryTest {
     private static final Clock CLOCK = Clock.fixed(
             Instant.parse("2026-08-27T09:00:00Z"), ZoneOffset.UTC);
 
-    @Test
-    void Ready_event는_각_시작_작업을_한번씩_실행한다() {
-        try (Fixture fixture = new Fixture()) {
+    @ParameterizedTest
+    @CsvSource({", 1", "false, 0", "true, 1"})
+    void Ready_event는_스케줄링을_막지_않은_경우에만_각_작업을_한번씩_실행한다(String scheduling, int attempts) {
+        try (Fixture fixture = new Fixture(scheduling)) {
             assertThatCode(fixture::publishReadyEvent).doesNotThrowAnyException();
 
-            fixture.verifyAttempts(1, 1, 1);
-            verify(fixture.metrics).recordEprResubmission("startup");
-            assertThat(fixture.transactions.readOnly).containsExactly(true);
-            assertThat(fixture.transactions.commits).isEqualTo(1);
+            fixture.verifyAttempts(attempts, attempts, attempts);
+            verify(fixture.metrics, times(attempts)).recordEprResubmission("startup");
+            assertThat(fixture.transactions.readOnly).hasSize(attempts).allMatch(Boolean::booleanValue);
+            assertThat(fixture.transactions.commits).isEqualTo(attempts);
         }
     }
 
     @ParameterizedTest
     @EnumSource(StartupTask.class)
     void 시작_작업_실패는_다른_작업과_다음_예약_실행을_막지_않는다(StartupTask task) {
-        try (Fixture fixture = new Fixture()) {
+        try (Fixture fixture = new Fixture(null)) {
             fixture.failOnce(task);
 
             assertThatCode(fixture::publishReadyEvent).doesNotThrowAnyException();
@@ -81,7 +82,7 @@ class MediaStartupRecoveryTest {
     @EnumSource(TransactionFailure.class)
     void transaction_proxy의_begin과_commit_실패도_격리하고_다음_예약_실행은_성공한다(
             TransactionFailure failure) {
-        try (Fixture fixture = new Fixture()) {
+        try (Fixture fixture = new Fixture(null)) {
             fixture.transactions.failure = failure;
 
             assertThatCode(fixture::publishReadyEvent).doesNotThrowAnyException();
@@ -134,7 +135,7 @@ class MediaStartupRecoveryTest {
         private final MediaProcessingRecoveryScheduler processingRecovery;
         private final MediaAssetMetricsRefresher metricsRefresher;
 
-        private Fixture() {
+        private Fixture(String scheduling) {
             MediaRecoveryProperties properties = new MediaRecoveryProperties(
                     true, null, null, 0, null, null, 0, 0, 0, null, null, null, null, null);
             when(assets.countStalledProcessing(any(), any(), any())).thenReturn(7L);
@@ -156,6 +157,10 @@ class MediaStartupRecoveryTest {
 
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource(
                     "test", Map.of("hashi.media.queue.enabled", "true")));
+            if (scheduling != null) {
+                context.getEnvironment().getPropertySources().addFirst(new MapPropertySource(
+                        "scheduling", Map.of("hashi.scheduling.enabled", scheduling)));
+            }
             context.registerBean(MediaEventPublicationRecovery.class, () -> publicationRecovery);
             context.registerBean(MediaProcessingRecoveryScheduler.class, () -> processingRecovery);
             context.registerBean(MediaAssetMetricsRefresher.class, () -> metricsRefresher);

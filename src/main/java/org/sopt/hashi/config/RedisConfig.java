@@ -54,6 +54,9 @@ public class RedisConfig {
     @Bean
     public LettuceClientOptionsBuilderCustomizer lettuceSocketOptionsCustomizer(
             RedisProperties redisProperties) {
+        if (redisProperties.getSsl().getBundle() != null && redisProperties.getUrl() != null) {
+            throw new IllegalArgumentException("Remove SPRING_DATA_REDIS_URL when using the Redis TLS bundle");
+        }
         SocketOptions.Builder socketOptions = SocketOptions.builder()
                 .tcpUserTimeout(SocketOptions.TcpUserTimeoutOptions.builder()
                         .tcpUserTimeout(TCP_USER_TIMEOUT)

@@ -8,6 +8,7 @@ import java.util.function.Predicate;
 import lombok.extern.slf4j.Slf4j;
 import org.sopt.hashi.user.UserWithdrawnEvent;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.modulith.events.EventPublication;
@@ -24,6 +25,7 @@ import org.springframework.stereotype.Component;
  */
 @Slf4j
 @Component
+@ConditionalOnBooleanProperty(name = "hashi.scheduling.enabled", matchIfMissing = true)
 public class UserEventPublicationRecovery {
 
     /** 주기 실행이 건드리지 않는 publication 나이 — 방금 발행돼 아직 처리 중인 것을 두 번 보내지 않기 위한 여유. */
