@@ -1,0 +1,65 @@
+name: Build Spring for GKE
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.repository == 'TEAM-HASHI/HASHI-SERVER' && github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-latest
+    environment: dev
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      IMAGE_REPOSITORY: ${{ vars.IMAGE_REPOSITORY }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Verify the runtime and prepare a minimal build context
+        env:
+          PROVIDER: ${{ vars.GCP_WIF_PROVIDER }}
+          ACCOUNT: ${{ vars.GCP_SERVICE_ACCOUNT }}
+        run: |
+          set -euo pipefail
+          test -n "$PROVIDER"
+          test -n "$ACCOUNT"
+          [[ $IMAGE_REPOSITORY =~ ^[a-z][a-z0-9-]*-docker\.pkg\.dev/[a-z][a-z0-9-]{4,28}[a-z0-9]/hashi$ ]] || exit 1
+          bash gradlew --no-daemon test bootJar
+          jar tf build/libs/app.jar > "$RUNNER_TEMP/classes"
+          for class in SchemaMigration ApiMaintenanceFilter SchedulingConfig; do
+            grep -Fxq "BOOT-INF/classes/org/sopt/hashi/config/$class.class" "$RUNNER_TEMP/classes"
+          done
+          mkdir -p "$RUNNER_TEMP/context/build/libs"
+          cp Dockerfile "$RUNNER_TEMP/context/"
+          install -m 0644 build/libs/app.jar "$RUNNER_TEMP/context/build/libs/app.jar"
+      - id: auth
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+          token_format: access_token
+          create_credentials_file: false
+      - name: Push the image and record its digest
+        env:
+          TOKEN: ${{ steps.auth.outputs.access_token }}
+          DOCKER_CONFIG: ${{ runner.temp }}/docker-auth
+        run: |
+          set -euo pipefail
+          registry=${IMAGE_REPOSITORY%%/*}
+          mkdir -m 700 "$DOCKER_CONFIG"
+          trap 'docker logout "$registry"' EXIT
+          printf '%s' "$TOKEN" | docker login -u oauth2accesstoken --password-stdin "$registry"
+          unset TOKEN
+          docker buildx build --platform linux/amd64 --push --metadata-file "$RUNNER_TEMP/image.json" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            -t "$IMAGE_REPOSITORY/server:$GITHUB_SHA" "$RUNNER_TEMP/context"
+          digest=$(jq -er '."containerimage.digest" | select(test("^sha256:[a-f0-9]{64}$"))' "$RUNNER_TEMP/image.json")
+          printf 'Source %s\n\nImage %s/server@%s\n' "$GITHUB_SHA" "$IMAGE_REPOSITORY" "$digest" >> "$GITHUB_STEP_SUMMARY"
