@@ -23,6 +23,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.sopt.hashi.auth.internal.jwt.JwtProperties;
 import org.sopt.hashi.auth.internal.token.RefreshTokenStore;
+import org.sopt.hashi.auth.internal.token.RefreshTokenTestConfiguration;
 import org.sopt.hashi.config.RedisConfig;
 import org.sopt.hashi.restaurant.code.RestaurantErrorCode;
 import org.sopt.hashi.restaurant.domain.MapQueryBounds;
@@ -267,7 +268,7 @@ class MapRedisIsolationIntegrationTest {
     @Configuration(proxyBeanMethods = false)
     @EnableConfigurationProperties({MapRedisProperties.class, MapSessionProperties.class})
     @Import({RedisConfig.class, MapRedisConnection.class, RedisMapSessionStore.class, MapSessionSerializer.class,
-            MapSessionLimits.class, MapCapacityMetrics.class, RefreshTokenStore.class})
+            MapSessionLimits.class, MapCapacityMetrics.class, RefreshTokenTestConfiguration.class})
     static class ConfigurationUnderTest {
         @Bean
         MeterRegistry meterRegistry() {
