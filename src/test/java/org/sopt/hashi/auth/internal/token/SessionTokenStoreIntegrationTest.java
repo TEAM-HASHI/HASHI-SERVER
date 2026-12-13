@@ -249,6 +249,38 @@ class SessionTokenStoreIntegrationTest {
                 "auth:refresh:ROLE_ADMIN:1", "auth:onboarding:7", "auth:blacklist:user:8");
     }
 
+    @Test
+    void 탈퇴_결과가_확정될_때까지_인계를_막고_재처리해도_다른_요청의_차단은_유지한다() {
+        var properties = new JwtProperties("test-secret-long-enough-for-32-bytes",
+                Duration.ofMinutes(30), Duration.ofDays(14), Duration.ofMinutes(30));
+        var blacklist = new TokenBlacklist(legacy, properties, new AuthRedisWrites(true, "7"));
+        String owner;
+        try (var conn = connection.getConnection()) {
+            owner = conn.serverCommands().info("server").getProperty("run_id");
+        }
+        redis.opsForValue().set("dw3:gate", "7:" + owner);
+        String first = blacklist.blockUser(8L);
+        assertThat(redis.opsForHash().size("dw3:withdrawals")).isOne();
+        redis.opsForValue().set("dw3:gate", "7:stale-primary");
+        assertFenced(() -> blacklist.unblockUser(8L, first));
+        assertThat(redis.opsForHash().size("dw3:withdrawals")).isOne();
+        redis.opsForValue().set("dw3:gate", "7:" + owner);
+        blacklist.unblockUser(8L, first);
+        assertThat(blacklist.isUserBlocked(8L)).isFalse();
+        assertThat(redis.hasKey("dw3:withdrawals")).isFalse();
+        assertThat(redis.opsForHash().entries("dw3:dirty"))
+                .containsOnlyKeys("auth:blacklist:user:8").containsValue("2");
+
+        String earlier = blacklist.blockUser(8L);
+        String committed = blacklist.blockUser(8L);
+        blacklist.confirmWithdrawal(8L, committed);
+        assertThat(redis.opsForHash().size("dw3:withdrawals")).isOne();
+        blacklist.unblockUser(8L, earlier);
+        blacklist.unblockUser(8L, committed);
+        assertThat(redis.hasKey("dw3:withdrawals")).isFalse();
+        assertThat(legacy.opsForValue().get("auth:blacklist:user:8")).isEqualTo(committed);
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void 이전_세대는_세션과_만료_필드와_변경_이력을_수정할_수_없다(boolean tracking) {

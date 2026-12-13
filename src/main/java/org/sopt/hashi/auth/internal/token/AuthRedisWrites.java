@@ -27,6 +27,7 @@ final class AuthRedisWrites {
                 end
             end
             """;
+    private final String guard;
     private final String prefix;
     private final WriteScript set;
     private final WriteScript delete;
@@ -36,13 +37,26 @@ final class AuthRedisWrites {
         if (generation != null && !generation.matches("[1-9][0-9]*")) {
             throw new IllegalArgumentException("hashi.auth.migration.generation must be a positive integer");
         }
-        prefix = (generation == null ? "" : GUARD.formatted(generation)) + (tracking ? MARK : "");
+        guard = generation == null ? "" : GUARD.formatted(generation);
+        prefix = guard + (tracking ? MARK : "");
         set = script(RedisScript.of("redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[2]); return 1", Long.class));
         delete = script(RedisScript.of("return redis.call('DEL', KEYS[1])", Long.class));
     }
 
     WriteScript script(RedisScript<Long> action) {
         return new WriteScript(prefix.isEmpty() ? action : RedisScript.of(prefix + action.getScriptAsString(), Long.class));
+    }
+
+    boolean guarded() {
+        return !guard.isEmpty();
+    }
+
+    WriteScript completeWithdrawal() {
+        // Committing only retires the pending request. The blacklist entry has already been tracked.
+        return new WriteScript(RedisScript.of(guard + """
+                if redis.call('HGET', 'dw3:withdrawals', ARGV[1]) ~= KEYS[1] then return 0 end
+                return redis.call('HDEL', 'dw3:withdrawals', ARGV[1])
+                """, Long.class));
     }
 
     record WriteScript(RedisScript<Long> script) {

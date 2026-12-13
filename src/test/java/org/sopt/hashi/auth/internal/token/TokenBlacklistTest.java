@@ -67,6 +67,12 @@ class TokenBlacklistTest {
     }
 
     @Test
+    void 이전_세대가_없는_커밋은_Redis에_추가로_접근하지_않는다() {
+        blacklist.confirmWithdrawal(7L, "withdrawn:mine");
+        Mockito.verifyNoInteractions(redisTemplate);
+    }
+
+    @Test
     void 탈퇴_롤백에서_차단_해제_결과가_없으면_실패를_알린다() {
         given(redisTemplate.execute(any(RedisScript.class), eq(List.of("auth:blacklist:user:7")),
                 eq("withdrawn:mine"))).willReturn(null);

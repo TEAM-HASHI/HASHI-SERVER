@@ -8,7 +8,6 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
-import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -69,17 +68,31 @@ class AuthAccountPortImplTest {
     }
 
     @Test
-    @DisplayName("탈퇴 트랜잭션이 롤백되면 이 요청의 표식만 되돌리고, 커밋되면 그대로 둔다")
-    void 롤백_시_블랙리스트_복구() {
+    void 탈퇴가_커밋되면_차단을_유지하고_이전_대기만_해제한다() {
         port.unlinkWithdrawnAccount(7L);
-        List<TransactionSynchronization> synchronizations =
-                TransactionSynchronizationManager.getSynchronizations();
+        var synchronizations = TransactionSynchronizationManager.getSynchronizations();
         assertThat(synchronizations).hasSize(1);
 
         synchronizations.getFirst().afterCompletion(TransactionSynchronization.STATUS_COMMITTED);
+        verify(tokenBlacklist).confirmWithdrawal(7L, "withdrawn:mine");
         verify(tokenBlacklist, never()).unblockUser(7L, "withdrawn:mine");
+    }
 
-        synchronizations.getFirst().afterCompletion(TransactionSynchronization.STATUS_ROLLED_BACK);
+    @Test
+    void 결과가_불명확한_탈퇴는_정리하지_않는다() {
+        port.unlinkWithdrawnAccount(7L);
+        TransactionSynchronizationManager.getSynchronizations().getFirst()
+                .afterCompletion(TransactionSynchronization.STATUS_UNKNOWN);
+        verify(tokenBlacklist, never()).confirmWithdrawal(7L, "withdrawn:mine");
+        verify(tokenBlacklist, never()).unblockUser(7L, "withdrawn:mine");
+    }
+
+    @Test
+    void 롤백된_탈퇴는_내_표식만_복구하고_커밋_처리하지_않는다() {
+        port.unlinkWithdrawnAccount(7L);
+        TransactionSynchronizationManager.getSynchronizations().getFirst()
+                .afterCompletion(TransactionSynchronization.STATUS_ROLLED_BACK);
         verify(tokenBlacklist).unblockUser(7L, "withdrawn:mine");
+        verify(tokenBlacklist, never()).confirmWithdrawal(7L, "withdrawn:mine");
     }
 }

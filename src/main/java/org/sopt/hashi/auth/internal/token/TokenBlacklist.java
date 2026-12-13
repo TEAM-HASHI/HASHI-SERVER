@@ -22,6 +22,18 @@ public class TokenBlacklist {
     private static final String KEY_PREFIX = "auth:blacklist:user:";
     /** 표식 값 = 사유 + 요청별 고유값. 사유는 Redis에서 바로 읽히고, 고유값은 다른 요청의 표식을 지우지 않기 위한 구분값이다. */
     private static final String WITHDRAWN_MARKER_PREFIX = "withdrawn:";
+    private static final RedisScript<Long> BEGIN_WITHDRAWAL = RedisScript.of("""
+            redis.call('HSET', 'dw3:withdrawals', ARGV[1], KEYS[1])
+            redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[2])
+            return 1
+            """, Long.class);
+    private static final RedisScript<Long> ROLLBACK_WITHDRAWAL = RedisScript.of("""
+            if redis.call('HGET', 'dw3:withdrawals', ARGV[1]) ~= KEYS[1] then return 0 end
+            if redis.call('GET', KEYS[1]) == ARGV[1] then
+                redis.call('DEL', KEYS[1])
+            end
+            return redis.call('HDEL', 'dw3:withdrawals', ARGV[1])
+            """, Long.class);
     /**
      * 저장값이 이 요청의 표식일 때만 지운다(원자 비교·삭제). 같은 회원의 탈퇴 요청 두 개가 겹쳐 앞 요청의 늦은 롤백 정리가
      * 뒤 요청이 성공 후 쓴 표식을 지우는 일을 막는다. ARGV는 저장 시와 같은 값 직렬화기로 넘어가 비교가 일치한다.
@@ -41,6 +53,8 @@ public class TokenBlacklist {
     private final RedisTemplate<String, Object> redisTemplate;
     private final JwtProperties properties;
     private final AuthRedisWrites writes;
+    private final AuthRedisWrites.WriteScript begin;
+    private final AuthRedisWrites.WriteScript commit;
     private final AuthRedisWrites.WriteScript unblock;
 
     public TokenBlacklist(RedisTemplate<String, Object> redisTemplate, JwtProperties properties,
@@ -53,14 +67,27 @@ public class TokenBlacklist {
         this.redisTemplate = redisTemplate;
         this.properties = properties;
         this.writes = writes;
-        this.unblock = writes.script(UNBLOCK_IF_MARKER_SCRIPT);
+        this.begin = writes.script(BEGIN_WITHDRAWAL);
+        this.commit = writes.completeWithdrawal();
+        this.unblock = writes.script(writes.guarded() ? ROLLBACK_WITHDRAWAL : UNBLOCK_IF_MARKER_SCRIPT);
     }
 
     /** 회원의 모든 토큰을 차단하고 이 요청의 표식 값을 돌려준다(TTL = 리프레시 만료시간 + 여유). */
     public String blockUser(Long userId) {
         String marker = WITHDRAWN_MARKER_PREFIX + UUID.randomUUID();
-        writes.set(redisTemplate, key(userId), marker, properties.refreshTokenTtl().plus(TTL_MARGIN));
+        Duration ttl = properties.refreshTokenTtl().plus(TTL_MARGIN);
+        if (writes.guarded()) {
+            begin.execute(redisTemplate, List.of(key(userId)), marker, ttl.toMillis());
+        } else {
+            writes.set(redisTemplate, key(userId), marker, ttl);
+        }
         return marker;
+    }
+
+    public void confirmWithdrawal(Long userId, String marker) {
+        if (writes.guarded()) {
+            commit.execute(redisTemplate, List.of(key(userId)), marker);
+        }
     }
 
     /** 이 요청이 등록한 표식일 때만 차단을 되돌린다 — 탈퇴 트랜잭션이 롤백돼 회원이 유지될 때 쓴다. */

@@ -77,7 +77,10 @@ class AuthAccountPortImpl implements AuthAccountPort {
             public void afterCompletion(int status) {
                 if (status == STATUS_ROLLED_BACK) {
                     tokenBlacklist.unblockUser(userId, marker);
+                } else if (status == STATUS_COMMITTED) {
+                    tokenBlacklist.confirmWithdrawal(userId, marker);
                 }
+                // An unknown outcome keeps the handoff blocked until the transaction is reconciled.
             }
         });
         sessionTokenStore.revokeAll(userId);
