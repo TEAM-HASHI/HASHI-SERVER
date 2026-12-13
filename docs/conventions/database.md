@@ -15,15 +15,13 @@ HASHI는 DB schema를 Flyway migration으로 관리한다. Hibernate는 schema�
     `CI - Flyway Migration Order` 워크플로가 실행 시점의 최신 base와 비교해 검사한다.
   - 다른 migration PR이 먼저 머지되면 남은 PR은 version을 "develop 최대 version + 1"로 바꾸고(파일명과 문서·테스트의
     version 표기 포함) 머지한다. 코드를 바꾸지 않았다면 머지 직전에 이 워크플로만 다시 실행해 통과를 확인한다.
-  - migration PR이 여러 개면 하나씩 머지하고, 개발 서버 배포(`cd-dev`) 성공을 확인한 뒤 다음 PR을 머지한다.
-  - `cd-dev`도 배포 전에 마지막으로 dev 서버에 배포한 develop 커밋과 비교해 같은 검사를 하고, 머지된 migration의
-    수정·삭제도 막는다. 여기서 실패하면 개발 서버는 마지막 배포 상태로 남는다. 순서를 어긴 migration은
-    dev DB에 적용되지 않았으므로 그 version만 "develop 최대 version + 1"로 바꾸는 PR을 머지해 복구한다
-    (한 번 merge된 migration을 고치지 않는다는 규칙의 유일한 예외).
-  - 검사가 잘못 막았다고 판단되면(예: 아직 아무 데도 적용하지 않은 migration을 되돌린 경우) dev DB의
-    `flyway_schema_history`를 확인한 뒤 develop에서 `cd-dev`를 수동 실행(`workflow_dispatch`)한다. 수동 실행은 이 검사를 건너뛴다.
-  - 비교 기준인 "마지막 배포"에는 성공한 run 외에, 배포 단계까지 갔다가 헬스 체크 등에서 실패한 run과 성공한 뒤
-    다시 실행했다가 실패한 run도 포함한다. 이런 run도 dev DB에 migration을 적용했을 수 있기 때문이다.
+  - migration PR은 하나씩 머지하고 `Build Spring for GKE`에서 개발 배포 성공을 확인한 뒤 다음 PR을 머지한다.
+  - `develop` push 빌드는 변경 전 커밋과 비교해 머지된 migration의 수정·삭제와 번호 충돌을 검사한다.
+    GKE 배포는 전용 Flyway Job을 먼저 실행하고 성공한 뒤 Spring 이미지를 교체한다.
+  - Flyway Job이 실패하면 같은 DB의 `flyway_schema_history`와 실제 schema를 확인한다. 실패 원인을 해결한 뒤
+    [개발 배포 절차](https://github.com/TEAM-HASHI/k8s/blob/main/docs/dev-delivery.md)에 따라 다시 배포한다.
+  - 애플리케이션 교체 중에는 기존 버전이 먼저 적용된 schema를 사용할 수 있어야 한다.
+    기존 버전과 복구 이미지가 더 이상 사용하는 테이블과 컬럼만 후속 migration에서 정리한다.
   - `hotfix/*`에는 migration을 넣지 않는다. main에 들어간 version은 develop의 같은 번호와 겹치거나, 나중에
     release가 낮은 번호를 가져올 때 운영 기동을 막는다. schema 변경이 필요하면 develop을 거쳐 release로 내보낸다.
 - `baselineOnMigrate=true`를 상시 설정하지 않는다.
