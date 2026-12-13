@@ -1,12 +1,12 @@
 package org.sopt.hashi.user.service;
 
 import org.sopt.hashi.user.domain.SignupPhoneStore;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.stereotype.Component;
 import org.springframework.scheduling.annotation.Scheduled;
 
 @Component
-@ConditionalOnProperty(name = "spring.flyway.enabled", havingValue = "true", matchIfMissing = true)
+@ConditionalOnExpression("${hashi.scheduling.enabled:${spring.flyway.enabled:true}}")
 class SignupPhoneCleanup {
     private final SignupPhoneStore store;
 

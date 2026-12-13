@@ -26,7 +26,7 @@ class OnboardingTokenStoreTest {
     private final JwtProperties properties = new JwtProperties(
             "test-secret-key-must-be-at-least-32-bytes-long",
             Duration.ofMinutes(30), Duration.ofDays(14), Duration.ofMinutes(30));
-    private final OnboardingTokenStore store = new OnboardingTokenStore(redisTemplate, properties);
+    private final OnboardingTokenStore store = new OnboardingTokenStore(redisTemplate, properties, false);
 
     @Test
     @DisplayName("현재 저장된 토큰과 일치하면 통과한다")

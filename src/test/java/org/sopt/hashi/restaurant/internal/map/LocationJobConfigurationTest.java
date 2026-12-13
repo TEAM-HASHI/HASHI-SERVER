@@ -8,6 +8,7 @@ import java.time.Instant;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
+import org.sopt.hashi.config.SchedulingConfig;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.autoconfigure.task.TaskSchedulingAutoConfiguration;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
@@ -44,7 +45,7 @@ class LocationJobConfigurationTest {
             return null;
         }).when(worker).runOnce();
         context.withConfiguration(AutoConfigurations.of(TaskSchedulingAutoConfiguration.class))
-                .withUserConfiguration(LocationJobScheduler.class)
+                .withUserConfiguration(SchedulingConfig.class, LocationJobScheduler.class)
                 .withBean(RestaurantLocationWorker.class, () -> worker)
                 .withPropertyValues("hashi.map.location-job.enabled=true", "hashi.map.location-job.poll-delay=60000")
                 .run(result -> {

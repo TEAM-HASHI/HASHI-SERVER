@@ -27,6 +27,7 @@ class MapRedisPropertiesTest {
                                 "HASHI_RESTAURANT_MAP_REDIS_HOST", "map-redis.synthetic",
                                 "HASHI_RESTAURANT_MAP_REDIS_PORT", "16379",
                                 "HASHI_RESTAURANT_MAP_REDIS_SSL", "true",
+                                "HASHI_RESTAURANT_MAP_REDIS_CACERTIFICATE", "/tls/ca.crt",
                                 "HASHI_RESTAURANT_MAP_REDIS_USERNAME", "synthetic-user",
                                 "HASHI_RESTAURANT_MAP_REDIS_PASSWORD", "synthetic-password",
                                 "HASHI_RESTAURANT_MAP_REDIS_CONNECTTIMEOUT", "500ms",
@@ -41,6 +42,7 @@ class MapRedisPropertiesTest {
                     assertThat(settings.ssl()).isTrue();
                     assertThat(settings.connectTimeout()).isEqualTo(Duration.ofMillis(500));
                     assertThat(settings.timeout()).isEqualTo(Duration.ofSeconds(1));
+                    assertThat(properties.getCaCertificate()).isEqualTo("/tls/ca.crt");
                     assertThat(properties.getUsername()).isEqualTo("synthetic-user");
                     assertThat(properties.getPassword()).isEqualTo("synthetic-password");
                     assertThat(properties.toString()).doesNotContain("synthetic-user", "synthetic-password");
@@ -69,7 +71,7 @@ class MapRedisPropertiesTest {
                 properties -> properties.setPort("0"), properties -> properties.setPort("65536"),
                 properties -> properties.setConnectTimeout(null), properties -> properties.setTimeout("0ms"),
                 properties -> properties.setTimeout("31s"), properties -> properties.setMode("auto"),
-                properties -> properties.setMode(null));
+                properties -> properties.setCaCertificate("/tls/ca.crt"), properties -> properties.setMode(null));
     }
 
     @Configuration(proxyBeanMethods = false)

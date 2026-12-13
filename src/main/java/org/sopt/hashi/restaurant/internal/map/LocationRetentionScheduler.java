@@ -4,6 +4,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.SmartLifecycle;
 import org.springframework.beans.factory.ObjectProvider;
@@ -12,6 +13,7 @@ import org.springframework.stereotype.Component;
 /** Private executor avoids changing Spring's default scheduler used by unrelated media work. */
 @Slf4j
 @Component
+@ConditionalOnBooleanProperty(name = "hashi.scheduling.enabled", matchIfMissing = true)
 @ConditionalOnProperty(prefix = "hashi.map.maintenance", name = "retention-enabled", havingValue = "true")
 public class LocationRetentionScheduler implements SmartLifecycle {
     private final LocationRetentionService service;

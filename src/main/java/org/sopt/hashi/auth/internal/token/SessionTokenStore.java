@@ -11,9 +11,11 @@ import org.sopt.hashi.auth.code.AuthErrorCode;
 import org.sopt.hashi.auth.internal.jwt.JwtProperties;
 import org.sopt.hashi.shared.error.BusinessException;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
+import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.stereotype.Component;
 
 /** 세션 회전·앱 그룹 폐기·코드 교환을 Redis 안에서 원자적으로 처리한다. */
@@ -27,13 +29,16 @@ public class SessionTokenStore {
     private final StringRedisTemplate redis;
     private final RedisTemplate<String, Object> legacyRedis;
     private final JwtProperties properties;
+    private final RedisScript<Long> sessionScript;
     private final ObjectMapper mapper;
 
     public SessionTokenStore(StringRedisTemplate redis, RedisTemplate<String, Object> legacyRedis,
-                             JwtProperties properties, ObjectMapper mapper) {
+                             JwtProperties properties, ObjectMapper mapper,
+                             @Value(AuthRedisWrites.TRACKING) boolean trackMigration) {
         this.redis = redis;
         this.legacyRedis = legacyRedis;
         this.properties = properties;
+        this.sessionScript = new AuthRedisWrites(trackMigration).script(SCRIPT);
         this.mapper = mapper;
     }
 
@@ -98,7 +103,7 @@ public class SessionTokenStore {
         var arguments = new java.util.ArrayList<String>(List.of(operation, sid, client, token, replacement,
                 Long.toString(properties.refreshTokenTtl().toSeconds())));
         arguments.addAll(List.of(extra));
-        Long result = redis.execute(SCRIPT,
+        Long result = redis.execute(sessionScript,
                 List.of("auth:sessions:ROLE_USER:" + userId, "auth:blacklist:user:" + userId, thirdKey),
                 arguments.toArray());
         if (result != null && result == 1) {
