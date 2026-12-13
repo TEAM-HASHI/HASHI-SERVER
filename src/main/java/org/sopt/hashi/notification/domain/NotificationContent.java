@@ -47,6 +47,11 @@ public record NotificationContent(NotificationType type, String title, String bo
                 "예약이 가능해요. 수수료를 입금해 주세요", tagged(restaurantName, deadline(paymentDeadline)));
     }
 
+    /** 입금 안내 알림의 사건 키 — 알림을 만들기 전에 이미 보낸 안내가 있는지 찾을 때 쓴다. */
+    public static String paymentRequestedKey(long reservationId) {
+        return NotificationType.PAYMENT_REQUESTED.name() + ":" + reservationId;
+    }
+
     public static NotificationContent paymentDeadlineReminder(long reservationId, String restaurantName,
                                                               Instant paymentDeadline) {
         return ofReservation(NotificationType.PAYMENT_DEADLINE_REMINDER, reservationId,
