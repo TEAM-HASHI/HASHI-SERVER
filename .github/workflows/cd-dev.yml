@@ -10,6 +10,7 @@ permissions:
   contents: read
   # 배포 전 migration 순서 검사가 마지막 성공 배포 커밋을 조회한다.
   actions: read
+  pull-requests: read
 
 concurrency:
   group: cd-dev
@@ -64,8 +65,22 @@ jobs:
       - name: Grant execute permission for Gradle
         run: chmod +x ./gradlew
 
+      - name: Check PR tests for the deployment tree
+        id: ci
+        if: ${{ github.event_name == 'push' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/deploy/verified_ci.py
+
       - name: Build with Gradle
-        run: ./gradlew clean build --no-daemon
+        env:
+          VERIFIED: ${{ steps.ci.outputs.verified }}
+        run: |
+          if [[ "$VERIFIED" == "true" ]]; then
+            ./gradlew clean bootJar --no-daemon
+          else
+            ./gradlew clean build --no-daemon
+          fi
 
       - name: Log in to Docker Hub
         env:
