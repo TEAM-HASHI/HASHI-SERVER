@@ -46,6 +46,11 @@ class ProfileAvailabilityChecker {
                 : !userRepository.existsByPhoneAndIdNot(phone, excludedUserId);
     }
 
+    /** 번호 중복 안내는 화면마다 다르다 — 제외할 회원이 없는 가입은 기존 가입 방법 안내, 회원의 수정은 사용 중 안내. */
+    static UserErrorCode duplicatePhone(Long excludedUserId) {
+        return excludedUserId == null ? UserErrorCode.DUPLICATE_PHONE : UserErrorCode.DUPLICATE_MEMBER_PHONE;
+    }
+
     /** 전달된(null 아닌) 값만 검사해 첫 번째 중복 필드의 에러로 거절한다 — 닉네임·이메일·연락처 순. */
     void requireAvailable(String nickname, String email, String phone, Long excludedUserId) {
         UserErrorCode nicknameError = nickname == null ? null : nicknameError(nickname, excludedUserId);
@@ -56,7 +61,7 @@ class ProfileAvailabilityChecker {
             throw new BusinessException(UserErrorCode.DUPLICATE_EMAIL);
         }
         if (phone != null && !isPhoneAvailable(phone, excludedUserId)) {
-            throw new BusinessException(UserErrorCode.DUPLICATE_PHONE);
+            throw new BusinessException(duplicatePhone(excludedUserId));
         }
     }
 }
