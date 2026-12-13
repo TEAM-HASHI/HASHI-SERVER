@@ -3,9 +3,11 @@
 > 이 문서는 개발 서버 배포 구조와 운영 기준을 정리한다.
 > 비밀번호, 토큰, access key, private key, 공개 IP, AWS 계정 ID, DB 계정, DB 비밀번호, 내부 AWS 리소스 endpoint 값은 문서에 작성하지 않는다.
 
+`develop` 머지 후 [Build Spring for GKE](https://github.com/TEAM-HASHI/HASHI-SERVER/actions/workflows/gke-build.yml)가 이미지를 빌드한다. 개발 배포는 `k8s` 저장소의 GitHub-hosted runner가 GKE DNS 엔드포인트를 통해 수행한다. 서버 Actions 실행 요약에서 연결된 배포 실행을 확인한다. [현재 개발 배포 절차](https://github.com/TEAM-HASHI/k8s/blob/main/docs/dev-delivery.md)
+
 ---
 
-## 1. 개요
+## 1. 이전 EC2 배포 기록
 
 개발 환경은 GitHub Actions를 통해 EC2에 자동 배포한다.
 
