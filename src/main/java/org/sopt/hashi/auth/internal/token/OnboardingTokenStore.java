@@ -3,7 +3,7 @@ import org.sopt.hashi.auth.internal.jwt.JwtProperties;
 
 import org.sopt.hashi.auth.code.AuthErrorCode;
 import org.sopt.hashi.shared.error.BusinessException;
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.stereotype.Component;
 
@@ -21,10 +21,15 @@ public class OnboardingTokenStore {
     private final AuthRedisWrites writes;
 
     public OnboardingTokenStore(RedisTemplate<String, Object> redisTemplate, JwtProperties properties,
-            @Value(AuthRedisWrites.TRACKING) boolean trackMigration) {
+            boolean trackMigration) {
+        this(redisTemplate, properties, new AuthRedisWrites(trackMigration, null));
+    }
+
+    @Autowired
+    OnboardingTokenStore(RedisTemplate<String, Object> redisTemplate, JwtProperties properties, AuthRedisWrites writes) {
         this.redisTemplate = redisTemplate;
         this.properties = properties;
-        this.writes = new AuthRedisWrites(trackMigration);
+        this.writes = writes;
     }
 
     /** 소셜 인증 성공(비회원) 시 임시 토큰을 저장한다. 재로그인하면 새 토큰으로 교체된다. */

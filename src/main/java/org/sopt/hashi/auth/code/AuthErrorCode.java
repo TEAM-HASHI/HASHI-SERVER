@@ -25,7 +25,8 @@ public enum AuthErrorCode implements ErrorCode {
     APP_AUTH_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "AUTH-012", "앱 로그인을 사용할 수 없습니다"),
     APPLE_AUTH_FAILED(HttpStatus.UNAUTHORIZED, "AUTH-013", "Apple 인증에 실패했습니다"),
     APPLE_SERVER_ERROR(HttpStatus.BAD_GATEWAY, "AUTH-014", "Apple 인증 서버와 통신할 수 없습니다"),
-    APPLE_AUTH_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "AUTH-015", "Apple 로그인을 사용할 수 없습니다");
+    APPLE_AUTH_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "AUTH-015", "Apple 로그인을 사용할 수 없습니다"),
+    SESSION_WRITE_FENCED(HttpStatus.SERVICE_UNAVAILABLE, "AUTH-016", "세션 저장소 전환 중입니다");
 
     private final HttpStatus status;
     private final String code;

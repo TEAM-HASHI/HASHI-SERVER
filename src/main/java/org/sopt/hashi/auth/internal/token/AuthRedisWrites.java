@@ -2,12 +2,22 @@ package org.sopt.hashi.auth.internal.token;
 
 import java.time.Duration;
 import java.util.List;
+import org.sopt.hashi.auth.code.AuthErrorCode;
+import org.sopt.hashi.shared.error.BusinessException;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.script.RedisScript;
+import org.springframework.stereotype.Component;
 
-/** 이전 원본에서만 Lua로 쓰기 전에 변경 가능한 키를 기록한다. 단일 Redis DB 전용이다. */
-record AuthRedisWrites(boolean tracking) {
-    static final String TRACKING = "${hashi.auth.migration.tracking:false}";
+@Component
+final class AuthRedisWrites {
+    private static final String GUARD = """
+            local role = redis.call('INFO', 'replication'):match('role:([a-z]+)')
+            local owner = redis.call('INFO', 'server'):match('run_id:([a-f0-9]+)')
+            if role ~= 'master' or not owner or redis.call('GET', 'dw3:gate') ~= '%s:' .. owner then
+                return -3
+            end
+            """;
     private static final String MARK = """
             redis.call('INCR', 'dw3:sequence')
             local revision = redis.call('GET', 'dw3:sequence')
@@ -17,28 +27,50 @@ record AuthRedisWrites(boolean tracking) {
                 end
             end
             """;
-    private static final RedisScript<Long> SET = RedisScript.of(
-            MARK + "redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[2]); return 1", Long.class);
-    private static final RedisScript<Long> DELETE = RedisScript.of(
-            MARK + "return redis.call('DEL', KEYS[1])", Long.class);
+    private final String prefix;
+    private final WriteScript set;
+    private final WriteScript delete;
 
-    RedisScript<Long> script(RedisScript<Long> action) {
-        return tracking ? RedisScript.of(MARK + action.getScriptAsString(), Long.class) : action;
+    AuthRedisWrites(@Value("${hashi.auth.migration.tracking:false}") boolean tracking,
+                    @Value("${hashi.auth.migration.generation:#{null}}") String generation) {
+        if (generation != null && !generation.matches("[1-9][0-9]*")) {
+            throw new IllegalArgumentException("hashi.auth.migration.generation must be a positive integer");
+        }
+        prefix = (generation == null ? "" : GUARD.formatted(generation)) + (tracking ? MARK : "");
+        set = script(RedisScript.of("redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[2]); return 1", Long.class));
+        delete = script(RedisScript.of("return redis.call('DEL', KEYS[1])", Long.class));
+    }
+
+    WriteScript script(RedisScript<Long> action) {
+        return new WriteScript(prefix.isEmpty() ? action : RedisScript.of(prefix + action.getScriptAsString(), Long.class));
+    }
+
+    record WriteScript(RedisScript<Long> script) {
+        long execute(RedisTemplate<String, ?> redis, List<String> keys, Object... args) {
+            Long result = redis.execute(script, keys, args);
+            if (result == null) {
+                throw new IllegalStateException("Missing auth write result");
+            }
+            if (result == -3) {
+                throw new BusinessException(AuthErrorCode.SESSION_WRITE_FENCED);
+            }
+            return result;
+        }
     }
 
     void set(RedisTemplate<String, Object> redis, String key, String value, Duration ttl) {
-        if (tracking) {
-            redis.execute(SET, List.of(key), value, ttl.toMillis());
-        } else {
+        if (prefix.isEmpty()) {
             redis.opsForValue().set(key, value, ttl);
+        } else {
+            set.execute(redis, List.of(key), value, ttl.toMillis());
         }
     }
 
     void delete(RedisTemplate<String, Object> redis, String key) {
-        if (tracking) {
-            redis.execute(DELETE, List.of(key));
-        } else {
+        if (prefix.isEmpty()) {
             redis.delete(key);
+        } else {
+            delete.execute(redis, List.of(key));
         }
     }
 }

@@ -140,6 +140,8 @@ GRAFANA_ADMIN_PASSWORD
 
 ```text
 GRAFANA_ADMIN_USER
+HASHI_AUTH_MIGRATION_TRACKING
+HASHI_AUTH_MIGRATION_GENERATION
 HASHI_RESTAURANT_MAP_SESSION_ENABLED
 HASHI_RESTAURANT_MAP_SESSION_SIGNINGKEY
 HASHI_RESTAURANT_MAP_REDIS_MODE
@@ -151,6 +153,15 @@ HASHI_RESTAURANT_MAP_REDIS_PASSWORD
 HASHI_RESTAURANT_MAP_REDIS_CONNECTTIMEOUT
 HASHI_RESTAURANT_MAP_REDIS_TIMEOUT
 ```
+
+인증 Redis를 이전할 때는 원본에 쓰는 모든 서버에서 `HASHI_AUTH_MIGRATION_TRACKING=true`로 변경 키를 기록한다.
+이 서버들에는 `HASHI_AUTH_MIGRATION_GENERATION`을 동일한 양의 정수로 지정한다. 앞에 0을 붙이지 않는다. 세대 변수를 생략하면 쓰기 권한을 검사하지 않는다.
+세대를 지정하면 서버는 인증 정보를 변경하기 전에 같은 Lua 실행에서 현재 Redis가 primary인지 확인한다.
+`dw3:gate` 값이 `<세대>:<현재 primary의 run_id>`와 일치해야 한다. 키가 없거나 값이 다르면 서버는 HTTP 503과 `AUTH-016`을 반환한다.
+
+앱 계정에는 `INFO server`, `INFO replication`과 `dw3:gate` 읽기를 허용한다. `dw3:gate` 쓰기 권한은 전환 제어기에만 준다.
+이전 버전의 직접 쓰기와 진행 중인 탈퇴 롤백 처리를 모두 끝낸 뒤 원본 쓰기를 닫는다.
+이 설정만으로 다른 클라이언트의 쓰기나 장애 조치 후 양쪽 저장소의 동시 쓰기를 막을 수는 없다.
 
 지도 세션은 `HASHI_RESTAURANT_MAP_SESSION_ENABLED=false`가 기본값이다. 키 준비와 공개 활성화는
 별개이며, 키는 현재 EC2 런타임 환경 파일에서 관리한다. `HASHI_RESTAURANT_MAP_SESSION_SIGNINGKEY`는

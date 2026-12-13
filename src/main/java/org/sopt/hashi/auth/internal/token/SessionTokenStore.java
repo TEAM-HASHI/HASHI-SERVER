@@ -11,11 +11,10 @@ import org.sopt.hashi.auth.code.AuthErrorCode;
 import org.sopt.hashi.auth.internal.jwt.JwtProperties;
 import org.sopt.hashi.shared.error.BusinessException;
 import org.springframework.core.io.ClassPathResource;
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
-import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.stereotype.Component;
 
 /** 세션 회전·앱 그룹 폐기·코드 교환을 Redis 안에서 원자적으로 처리한다. */
@@ -29,16 +28,21 @@ public class SessionTokenStore {
     private final StringRedisTemplate redis;
     private final RedisTemplate<String, Object> legacyRedis;
     private final JwtProperties properties;
-    private final RedisScript<Long> sessionScript;
+    private final AuthRedisWrites.WriteScript sessionScript;
     private final ObjectMapper mapper;
 
     public SessionTokenStore(StringRedisTemplate redis, RedisTemplate<String, Object> legacyRedis,
-                             JwtProperties properties, ObjectMapper mapper,
-                             @Value(AuthRedisWrites.TRACKING) boolean trackMigration) {
+                             JwtProperties properties, ObjectMapper mapper, boolean trackMigration) {
+        this(redis, legacyRedis, properties, mapper, new AuthRedisWrites(trackMigration, null));
+    }
+
+    @Autowired
+    SessionTokenStore(StringRedisTemplate redis, RedisTemplate<String, Object> legacyRedis,
+                      JwtProperties properties, ObjectMapper mapper, AuthRedisWrites writes) {
         this.redis = redis;
         this.legacyRedis = legacyRedis;
         this.properties = properties;
-        this.sessionScript = new AuthRedisWrites(trackMigration).script(SCRIPT);
+        this.sessionScript = writes.script(SCRIPT);
         this.mapper = mapper;
     }
 
@@ -94,6 +98,9 @@ public class SessionTokenStore {
             execute(Long.valueOf(bridge.userId()), codeKey(hash), "exchange", bridge.parent(), "app", "",
                     digest(refresh), hash, digest(verifier), bridge.userId(), sid);
         } catch (BusinessException e) {
+            if (e.getErrorCode() == AuthErrorCode.SESSION_WRITE_FENCED) {
+                throw e;
+            }
             throw new BusinessException(AuthErrorCode.INVALID_WEBVIEW_CODE);
         }
     }
@@ -103,19 +110,22 @@ public class SessionTokenStore {
         var arguments = new java.util.ArrayList<String>(List.of(operation, sid, client, token, replacement,
                 Long.toString(properties.refreshTokenTtl().toSeconds())));
         arguments.addAll(List.of(extra));
-        Long result = redis.execute(sessionScript,
+        long result = sessionScript.execute(redis,
                 List.of("auth:sessions:ROLE_USER:" + userId, "auth:blacklist:user:" + userId, thirdKey),
                 arguments.toArray());
-        if (result != null && result == 1) {
+        if (result == 1) {
             return;
         }
-        if (result != null && result == -1) {
+        if (result == -1) {
             throw new BusinessException(AuthErrorCode.TOKEN_REUSE_DETECTED);
         }
-        if (result != null && result == -2) {
+        if (result == -2) {
             throw new BusinessException(AuthErrorCode.SESSION_LIMIT_EXCEEDED);
         }
-        throw new BusinessException(AuthErrorCode.REFRESH_TOKEN_NOT_FOUND);
+        if (result == 0) {
+            throw new BusinessException(AuthErrorCode.REFRESH_TOKEN_NOT_FOUND);
+        }
+        throw new IllegalStateException("Unexpected session operation result");
     }
 
     public static String digest(String value) {
