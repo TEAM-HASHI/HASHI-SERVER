@@ -20,6 +20,7 @@ import org.sopt.hashi.user.migration.UserProfileBackfillCheckpointStore.Acquisit
 import org.sopt.hashi.user.migration.UserProfileBackfillCheckpointStore.Lease;
 import org.sopt.hashi.user.migration.UserProfileBackfillCheckpointStore.Snapshot;
 import org.sopt.hashi.user.migration.UserProfileBackfillSummary.Status;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
@@ -28,6 +29,7 @@ import org.springframework.stereotype.Component;
 
 @Slf4j
 @Component
+@ConditionalOnBooleanProperty(name = "hashi.batch.enabled", matchIfMissing = true)
 @ConditionalOnProperty(
         prefix = "hashi.user.profile-backfill",
         name = "enabled",

@@ -19,6 +19,7 @@ import org.sopt.hashi.media.MediaBackfillSourceException.Reason;
 import org.sopt.hashi.shared.migration.BoundedKeysetLoop;
 import org.sopt.hashi.shared.migration.BoundedRetry;
 import org.sopt.hashi.shared.migration.ConsecutiveFailureGuard;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
@@ -27,6 +28,7 @@ import org.springframework.stereotype.Component;
 
 @Slf4j
 @Component
+@ConditionalOnBooleanProperty(name = "hashi.batch.enabled", matchIfMissing = true)
 @ConditionalOnProperty(
         prefix = "hashi.magazine.media-backfill",
         name = "enabled",

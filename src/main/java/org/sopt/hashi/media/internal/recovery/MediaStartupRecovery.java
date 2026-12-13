@@ -3,12 +3,14 @@ package org.sopt.hashi.media.internal.recovery;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.sopt.hashi.media.internal.metrics.MediaAssetMetricsRefresher;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 
 @Component
+@ConditionalOnBooleanProperty(name = "hashi.scheduling.enabled", matchIfMissing = true)
 @ConditionalOnProperty(prefix = "hashi.media.queue", name = "enabled", havingValue = "true")
 public class MediaStartupRecovery {
 

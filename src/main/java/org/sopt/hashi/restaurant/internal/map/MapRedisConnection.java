@@ -2,10 +2,12 @@ package org.sopt.hashi.restaurant.internal.map;
 
 import io.lettuce.core.ClientOptions;
 import io.lettuce.core.SocketOptions;
+import io.lettuce.core.SslOptions;
 import io.lettuce.core.resource.ClientResources;
 import io.lettuce.core.resource.DefaultClientResources;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
+import java.io.File;
 import lombok.extern.slf4j.Slf4j;
 import org.sopt.hashi.restaurant.code.RestaurantErrorCode;
 import org.sopt.hashi.shared.error.BusinessException;
@@ -70,18 +72,26 @@ public class MapRedisConnection {
         if (clientResources == null) {
             clientResources = DefaultClientResources.builder().ioThreadPoolSize(2).computationThreadPoolSize(2).build();
         }
+        var options = ClientOptions.builder()
+                .socketOptions(SocketOptions.builder().connectTimeout(settings.connectTimeout())
+                        .keepAlive(true).build())
+                .requestQueueSize(256)
+                .disconnectedBehavior(ClientOptions.DisconnectedBehavior.REJECT_COMMANDS);
         var client = LettuceClientConfiguration.builder()
                 .clientResources(clientResources)
-                .commandTimeout(settings.timeout())
-                .clientOptions(ClientOptions.builder()
-                        .socketOptions(SocketOptions.builder().connectTimeout(settings.connectTimeout())
-                                .keepAlive(true).build())
-                        .requestQueueSize(256)
-                        .disconnectedBehavior(ClientOptions.DisconnectedBehavior.REJECT_COMMANDS)
-                        .build());
+                .commandTimeout(settings.timeout());
         if (settings.ssl()) {
-            client.useSsl(); // 기본 인증서/호스트 검증 유지.
+            client.useSsl();
+            String ca = properties.getCaCertificate();
+            if (ca != null && !ca.isBlank()) {
+                try {
+                    options.sslOptions(SslOptions.builder().trustManager(new File(ca)).build());
+                } catch (IllegalArgumentException exception) {
+                    throw unavailable();
+                }
+            }
         }
+        client.clientOptions(options.build());
         var created = new LettuceConnectionFactory(server, client.build());
         try {
             created.afterPropertiesSet();

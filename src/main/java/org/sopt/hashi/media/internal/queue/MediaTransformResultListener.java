@@ -5,10 +5,12 @@ import io.awspring.cloud.sqs.listener.acknowledgement.Acknowledgement;
 import org.sopt.hashi.media.internal.metrics.MediaPipelineMetrics;
 import org.sopt.hashi.media.service.MediaTransformResultApplication;
 import org.sopt.hashi.media.service.MediaTransformResultService;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 @Component
+@ConditionalOnBooleanProperty(name = "hashi.media.queue.consumer.enabled", matchIfMissing = true)
 @ConditionalOnProperty(prefix = "hashi.media.queue", name = "enabled", havingValue = "true")
 public class MediaTransformResultListener {
 

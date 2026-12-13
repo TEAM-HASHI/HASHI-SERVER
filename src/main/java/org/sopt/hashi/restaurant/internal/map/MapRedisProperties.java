@@ -18,6 +18,7 @@ public class MapRedisProperties {
     private String host;
     private String port = "6379";
     private String ssl = "false";
+    private String caCertificate;
     private String username;
     private String password;
     private String connectTimeout = "2s";
@@ -39,6 +40,7 @@ public class MapRedisProperties {
             Duration parsedConnectTimeout = DurationStyle.detectAndParse(connectTimeout.strip());
             Duration parsedTimeout = DurationStyle.detectAndParse(timeout.strip());
             if (host == null || host.isBlank() || parsedPort < 1 || parsedPort > 65535
+                    || (caCertificate != null && !caCertificate.isBlank() && !Boolean.parseBoolean(ssl))
                     || !validTimeout(parsedConnectTimeout) || !validTimeout(parsedTimeout)
                     || !("true".equalsIgnoreCase(ssl) || "false".equalsIgnoreCase(ssl))) {
                 throw new IllegalArgumentException();

@@ -61,6 +61,7 @@ dependencies {
 
     // aws
     implementation 'software.amazon.awssdk:s3'
+    runtimeOnly 'software.amazon.awssdk:sts'
     implementation 'io.awspring.cloud:spring-cloud-aws-starter-sqs'
 
     // validation

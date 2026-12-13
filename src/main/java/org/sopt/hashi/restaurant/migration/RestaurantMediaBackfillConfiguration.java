@@ -1,6 +1,7 @@
 package org.sopt.hashi.restaurant.migration;
 
 import java.util.concurrent.Executor;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -10,6 +11,7 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 
 @EnableAsync
 @Configuration(proxyBeanMethods = false)
+@ConditionalOnBooleanProperty(name = "hashi.batch.enabled", matchIfMissing = true)
 @EnableConfigurationProperties(RestaurantMediaBackfillProperties.class)
 public class RestaurantMediaBackfillConfiguration {
 

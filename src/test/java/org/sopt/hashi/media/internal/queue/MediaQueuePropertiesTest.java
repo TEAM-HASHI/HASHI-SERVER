@@ -1,9 +1,12 @@
 package org.sopt.hashi.media.internal.queue;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import software.amazon.awssdk.services.sqs.SqsAsyncClient;
 
 class MediaQueuePropertiesTest {
 
@@ -61,5 +64,22 @@ class MediaQueuePropertiesTest {
                         "hashi.media.queue.publisher-max-pool-size=2"
                 )
                 .run(context -> assertThat(context).hasFailed());
+    }
+
+    @Test
+    void 소비를_막아도_발행이_가능하다() {
+        contextRunner
+                .withUserConfiguration(SqsMediaTransformRequestPublisher.class, MediaTransformResultListener.class)
+                .withBean(ObjectMapper.class)
+                .withBean(SqsAsyncClient.class, () -> mock(SqsAsyncClient.class))
+                .withPropertyValues("hashi.media.queue.enabled=true",
+                        "hashi.media.queue.consumer.enabled=false",
+                        "hashi.media.queue.request-queue-url=https://sqs.example.invalid/request",
+                        "hashi.media.queue.result-queue-url=https://sqs.example.invalid/result")
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context).hasSingleBean(MediaTransformRequestPublisher.class);
+                    assertThat(context).doesNotHaveBean(MediaTransformResultListener.class);
+                });
     }
 }
