@@ -123,24 +123,18 @@ jobs:
           else
             echo 'A newer develop revision superseded this build.' >> "$GITHUB_STEP_SUMMARY"
           fi
-      - name: Scope a token to the release repository
-        if: steps.current.outputs.current == 'true'
-        id: app
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
-        with:
-          client-id: ${{ vars.GKE_DEV_RELEASE_APP_CLIENT_ID }}
-          private-key: ${{ secrets.GKE_DEV_RELEASE_APP_PRIVATE_KEY }}
-          owner: TEAM-HASHI
-          repositories: k8s
-          permission-actions: write
       - name: Dispatch and wait for the GKE dev release
         if: steps.current.outputs.current == 'true'
         env:
-          GH_TOKEN: ${{ steps.app.outputs.token }}
+          GH_TOKEN: ${{ secrets.GKE_DEV_RELEASE_PAT }}
           DIGEST: ${{ needs.build.outputs.digest }}
           BUILD_ATTEMPT: ${{ needs.build.outputs.attempt }}
         run: |
           set -euo pipefail
+          if [[ -z "$GH_TOKEN" ]]; then
+            echo '::error::Set GKE_DEV_RELEASE_PAT in the dev environment.'
+            exit 1
+          fi
           [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
           [[ "$BUILD_ATTEMPT" =~ ^[1-9][0-9]*$ ]]
           release_id=$(
