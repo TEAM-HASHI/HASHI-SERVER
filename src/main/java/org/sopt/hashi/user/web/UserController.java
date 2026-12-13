@@ -105,7 +105,7 @@ public class UserController {
      */
     @ApiException(value = CommonErrorCode.class, codes = {"INVALID_INPUT", "UNAUTHORIZED", "FORBIDDEN"})
     @ApiException(value = UserErrorCode.class,
-            codes = {"NOT_FOUND", "DUPLICATE_NICKNAME", "RESERVED_NICKNAME", "DUPLICATE_EMAIL", "DUPLICATE_PHONE", "DUPLICATE_USER_INFO",
+            codes = {"NOT_FOUND", "DUPLICATE_NICKNAME", "RESERVED_NICKNAME", "DUPLICATE_EMAIL", "DUPLICATE_MEMBER_PHONE", "DUPLICATE_USER_INFO",
                     "PHONE_PROOF_REQUIRED", "UNSUPPORTED_MEMBER_PHONE"})
     @ApiErrorResponse(status = HttpStatus.NOT_FOUND, code = "MEDIA-001",
             message = "이미지 자산을 찾을 수 없습니다")

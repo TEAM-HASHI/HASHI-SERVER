@@ -43,7 +43,7 @@ class PhoneChangeProofTest {
         when(users.existsByPhoneAndIdNot(NEW_PHONE, 1L)).thenReturn(true);
 
         assertThatThrownBy(() -> proof.issue(1L, NEW_PHONE))
-                .hasFieldOrPropertyWithValue("errorCode", UserErrorCode.DUPLICATE_PHONE);
+                .hasFieldOrPropertyWithValue("errorCode", UserErrorCode.DUPLICATE_MEMBER_PHONE);
         verifyNoInteractions(challenges);
     }
 

@@ -182,7 +182,7 @@ class MemberPhoneChangeMySqlTest {
         assertThat(memberPhone.confirm(challenge.challengeId(), taken)).isTrue();
         existing(32);
         assertThatThrownBy(() -> save(taken))
-                .hasFieldOrPropertyWithValue("errorCode", UserErrorCode.DUPLICATE_PHONE);
+                .hasFieldOrPropertyWithValue("errorCode", UserErrorCode.DUPLICATE_MEMBER_PHONE);
         assertThat(profiles.getMyInfo().phone()).isEqualTo(phone(31));
 
         // 어느 쪽이 먼저 유일 인덱스를 잡는지는 실행마다 달라 여러 번 겨룬다. 홀수 회차의 회원은 기존 번호를 인증해 둬서
@@ -226,14 +226,18 @@ class MemberPhoneChangeMySqlTest {
             var memberResult = pool.submit(() -> changeAfterProof(member, contested, start));
             UserErrorCode rivalError = rivalResult.get(30, TimeUnit.SECONDS);
             UserErrorCode memberError = memberResult.get(30, TimeUnit.SECONDS);
-            assertThat(new UserErrorCode[] {rivalError, memberError})
-                    .containsExactlyInAnyOrder(null, UserErrorCode.DUPLICATE_PHONE);
+            // 진 쪽이 가입이면 가입 문구, 회원이면 수정 문구의 오류라 코드로 비교한다.
+            assertThat(new String[] {code(rivalError), code(memberError)}).containsExactlyInAnyOrder(null, "USER-003");
             signIn(member);
             assertThat(profiles.getMyInfo().phone()).isEqualTo(memberError == null ? contested : before);
         } finally {
             pool.shutdownNow();
         }
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM users WHERE phone=?", Integer.class, contested)).isOne();
+    }
+
+    private static String code(UserErrorCode error) {
+        return error == null ? null : error.getCode();
     }
 
     private UserErrorCode changeAfterProof(long member, String number, CyclicBarrier start) throws Exception {

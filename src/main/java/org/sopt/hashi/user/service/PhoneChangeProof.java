@@ -29,7 +29,7 @@ class PhoneChangeProof {
     /** 이미 다른 회원이 쓰는 번호는 문자를 보내기 전에 거절한다. 발급 뒤의 선점은 저장 단계에서 다시 막는다. */
     SignupPhoneChallengeResponse issue(long userId, String newPhone) {
         if (users.existsByPhoneAndIdNot(newPhone, userId)) {
-            throw new BusinessException(UserErrorCode.DUPLICATE_PHONE);
+            throw new BusinessException(UserErrorCode.DUPLICATE_MEMBER_PHONE);
         }
         return challenges.issue(issueLimit(userId), context(userId), newPhone);
     }

@@ -93,7 +93,7 @@ public class UserProfileService {
                 request.nickname() == null ? null : FieldAvailability.of(nicknameError == null, nicknameError),
                 request.phone() == null ? null : FieldAvailability.of(
                         availabilityChecker.isPhoneAvailable(request.phone(), excludedUserId),
-                        UserErrorCode.DUPLICATE_PHONE),
+                        ProfileAvailabilityChecker.duplicatePhone(excludedUserId)),
                 request.email() == null ? null : FieldAvailability.of(
                         availabilityChecker.isEmailAvailable(request.email(), excludedUserId),
                         UserErrorCode.DUPLICATE_EMAIL));
@@ -209,7 +209,7 @@ public class UserProfileService {
         try {
             userRepository.flush();
         } catch (DataIntegrityViolationException e) {
-            throw new BusinessException(UserUniqueConflict.codeOf(e), e);
+            throw new BusinessException(UserUniqueConflict.codeOf(e, UserErrorCode.DUPLICATE_MEMBER_PHONE), e);
         }
     }
 

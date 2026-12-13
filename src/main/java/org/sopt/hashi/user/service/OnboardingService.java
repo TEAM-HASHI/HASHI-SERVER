@@ -88,7 +88,7 @@ public class OnboardingService {
             return userRepository.save(user);
         } catch (DataIntegrityViolationException e) {
             // 사전 검사 후 다른 가입이 먼저 커밋한 경우에도 해당 입력 필드에 안내한다.
-            throw new BusinessException(UserUniqueConflict.codeOf(e), e);
+            throw new BusinessException(UserUniqueConflict.codeOf(e, UserErrorCode.DUPLICATE_PHONE), e);
         }
     }
 }

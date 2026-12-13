@@ -150,6 +150,18 @@ class UserProfileServiceTest {
     }
 
     @Test
+    void 회원의_번호_중복_확인은_수정_화면_문구로_안내한다() {
+        when(currentUserProvider.isAuthenticatedUser()).thenReturn(true);
+        when(userRepository.existsByPhoneAndIdNot("01012345678", 1L)).thenReturn(true);
+
+        ProfileAvailabilityResponse response = userProfileService.checkAvailability(
+                new CheckProfileAvailabilityRequest(null, "01012345678", null));
+
+        assertThat(response.phone().available()).isFalse();
+        assertThat(response.phone().message()).isEqualTo("이미 사용 중인 휴대폰 번호예요.");
+    }
+
+    @Test
     void 온보딩_토큰의_중복_확인은_제외할_회원_없이_전체_회원과_비교한다() {
         when(currentUserProvider.isAuthenticatedUser()).thenReturn(false);
         when(userRepository.existsByPhone("01012345678")).thenReturn(true);
@@ -297,7 +309,7 @@ class UserProfileServiceTest {
 
         assertThatThrownBy(() -> userProfileService.updateMyInfo(
                 new UpdateMyInfoRequest(null, null, null, "01099998888", null, null)))
-                .hasFieldOrPropertyWithValue("errorCode", UserErrorCode.DUPLICATE_PHONE);
+                .hasFieldOrPropertyWithValue("errorCode", UserErrorCode.DUPLICATE_MEMBER_PHONE);
         verify(verifications, never()).save(any());
     }
 
