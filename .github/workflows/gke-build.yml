@@ -12,6 +12,8 @@ jobs:
     environment: dev
     permissions:
       contents: read
+      actions: read
+      pull-requests: read
       id-token: write
     env:
       IMAGE_REPOSITORY: ${{ vars.IMAGE_REPOSITORY }}
@@ -23,16 +25,26 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - name: Check PR tests for the build tree
+        id: ci
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/deploy/verified_ci.py
       - name: Verify the runtime and prepare a minimal build context
         env:
           PROVIDER: ${{ vars.GCP_WIF_PROVIDER }}
           ACCOUNT: ${{ vars.GCP_SERVICE_ACCOUNT }}
+          VERIFIED: ${{ steps.ci.outputs.verified }}
         run: |
           set -euo pipefail
           test -n "$PROVIDER"
           test -n "$ACCOUNT"
           [[ $IMAGE_REPOSITORY =~ ^[a-z][a-z0-9-]*-docker\.pkg\.dev/[a-z][a-z0-9-]{4,28}[a-z0-9]/hashi$ ]] || exit 1
-          bash gradlew --no-daemon test bootJar
+          if [[ "$VERIFIED" == "true" ]]; then
+            bash gradlew --no-daemon bootJar
+          else
+            bash gradlew --no-daemon test bootJar
+          fi
           jar tf build/libs/app.jar > "$RUNNER_TEMP/classes"
           for class in SchemaMigration ApiMaintenanceFilter SchedulingConfig; do
             grep -Fxq "BOOT-INF/classes/org/sopt/hashi/config/$class.class" "$RUNNER_TEMP/classes"
