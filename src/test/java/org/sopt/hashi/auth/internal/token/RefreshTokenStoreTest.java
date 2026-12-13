@@ -27,7 +27,16 @@ class RefreshTokenStoreTest {
     private final JwtProperties properties = new JwtProperties(
             "test-secret-key-must-be-at-least-32-bytes-long",
             Duration.ofMinutes(30), Duration.ofDays(14), Duration.ofMinutes(30));
-    private final RefreshTokenStore store = new RefreshTokenStore(redisTemplate, properties);
+    private final RefreshTokenStore store = new RefreshTokenStore(redisTemplate, properties, false);
+
+    @Test
+    void 이전_기록_실패를_로그아웃_성공으로_처리하지_않는다() {
+        var source = new RefreshTokenStore(redisTemplate, properties, true);
+        var failure = new org.springframework.data.redis.RedisSystemException("tracking unavailable", null);
+        given(redisTemplate.execute(any(RedisScript.class), anyList())).willThrow(failure);
+
+        assertThatThrownBy(() -> source.revoke("ROLE_ADMIN", 1L)).isSameAs(failure);
+    }
 
     private void givenRotateScriptReturns(Long result) {
         given(redisTemplate.execute(any(RedisScript.class), anyList(), any(), any(), any()))

@@ -1,12 +1,12 @@
 package org.sopt.hashi.auth.internal.account;
 
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 @Component
-@ConditionalOnProperty(name = "spring.flyway.enabled", havingValue = "true", matchIfMissing = true)
+@ConditionalOnExpression("${hashi.scheduling.enabled:${spring.flyway.enabled:true}}")
 public class PendingSignupCleanup {
     private final AuthAccountRepository accounts;
 

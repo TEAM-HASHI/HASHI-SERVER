@@ -3,6 +3,7 @@ import org.sopt.hashi.auth.internal.jwt.JwtProperties;
 
 import org.sopt.hashi.auth.code.AuthErrorCode;
 import org.sopt.hashi.shared.error.BusinessException;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.stereotype.Component;
 
@@ -17,15 +18,18 @@ public class OnboardingTokenStore {
 
     private final RedisTemplate<String, Object> redisTemplate;
     private final JwtProperties properties;
+    private final AuthRedisWrites writes;
 
-    public OnboardingTokenStore(RedisTemplate<String, Object> redisTemplate, JwtProperties properties) {
+    public OnboardingTokenStore(RedisTemplate<String, Object> redisTemplate, JwtProperties properties,
+            @Value(AuthRedisWrites.TRACKING) boolean trackMigration) {
         this.redisTemplate = redisTemplate;
         this.properties = properties;
+        this.writes = new AuthRedisWrites(trackMigration);
     }
 
     /** 소셜 인증 성공(비회원) 시 임시 토큰을 저장한다. 재로그인하면 새 토큰으로 교체된다. */
     public void save(Long actorId, String onboardingToken) {
-        redisTemplate.opsForValue().set(key(actorId), onboardingToken, properties.onboardingTokenTtl());
+        writes.set(redisTemplate, key(actorId), onboardingToken, properties.onboardingTokenTtl());
     }
 
     /** 제시된 토큰이 현재 토큰과 일치하는지 검증한다(폐기·교체된 토큰 차단). */
@@ -38,7 +42,7 @@ public class OnboardingTokenStore {
 
     /** 온보딩 완료 시 1회용 토큰을 폐기한다. */
     public void consume(Long actorId) {
-        redisTemplate.delete(key(actorId));
+        writes.delete(redisTemplate, key(actorId));
     }
 
     private String key(Long actorId) {

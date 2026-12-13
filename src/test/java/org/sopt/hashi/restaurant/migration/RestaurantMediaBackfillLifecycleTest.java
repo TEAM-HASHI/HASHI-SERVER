@@ -14,6 +14,8 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.sopt.hashi.media.MediaBackfillPort;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
@@ -42,9 +44,13 @@ class RestaurantMediaBackfillLifecycleTest {
                     "hashi.restaurant.media-backfill.max-attempts=3",
                     "hashi.restaurant.media-backfill.retry-initial-delay=200ms");
 
-    @Test
-    void 기본_비활성_상태에서는_runner와_executor가_없고_시작_이벤트로_실행되지_않는다() {
-        contextRunner.run(context -> {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void 기본값이거나_배치를_차단하면_시작_이벤트로_실행되지_않는다(boolean blockBatch) {
+        var runner = blockBatch
+                ? contextRunner.withPropertyValues("hashi.batch.enabled=false", "hashi.restaurant.media-backfill.enabled=true")
+                : contextRunner;
+        runner.run(context -> {
             assertThat(context).hasNotFailed().doesNotHaveBean(RestaurantMediaBackfillRunner.class);
             assertThat(context).doesNotHaveBean(RestaurantMediaBackfillConfiguration.EXECUTOR);
             context.publishEvent(new ApplicationReadyEvent(

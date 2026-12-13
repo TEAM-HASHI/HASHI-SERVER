@@ -28,7 +28,7 @@ class TokenBlacklistTest {
     private final JwtProperties properties = new JwtProperties(
             "test-secret-key-must-be-at-least-32-bytes-long",
             Duration.ofMinutes(30), Duration.ofDays(14), Duration.ofMinutes(30));
-    private final TokenBlacklist blacklist = new TokenBlacklist(redisTemplate, properties);
+    private final TokenBlacklist blacklist = new TokenBlacklist(redisTemplate, properties, false);
 
     @Test
     @DisplayName("차단은 회원 단위 키에 요청별 표식을 리프레시 만료시간보다 긴 TTL로 남긴다")

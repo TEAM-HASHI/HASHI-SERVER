@@ -42,7 +42,7 @@ class SessionTokenStoreIntegrationTest {
         redis = new StringRedisTemplate(connection);
         legacy = new RedisConfig().redisTemplate(connection);
         store = new SessionTokenStore(redis, legacy, new JwtProperties("test-secret-long-enough-for-32-bytes",
-                Duration.ofMinutes(30), Duration.ofDays(14), Duration.ofMinutes(30)), new ObjectMapper());
+                Duration.ofMinutes(30), Duration.ofDays(14), Duration.ofMinutes(30)), new ObjectMapper(), false);
     }
 
     @AfterAll
@@ -204,6 +204,43 @@ class SessionTokenStoreIntegrationTest {
         assertThat(redis.opsForHash().size(KEY)).isEqualTo(128);
         assertThat(store.findCode("code")).isEqualTo(bridge);
         store.rotate(7L, "browser-0", "web", "token-0", "browser-rotated");
+    }
+
+    @Test
+    void 이전_원본에서만_세션_삭제와_토큰_재사용_거부까지_변경으로_남긴다() {
+        store.save(7L, "web", "web", "original");
+        assertThat(redis.hasKey("dw3:dirty")).isFalse();
+
+        var properties = new JwtProperties("test-secret-long-enough-for-32-bytes",
+                Duration.ofMinutes(30), Duration.ofDays(14), Duration.ofMinutes(30));
+        var sessions = new SessionTokenStore(redis, legacy, properties, new ObjectMapper(), true);
+        var refresh = new RefreshTokenStore(legacy, properties, true);
+        var onboarding = new OnboardingTokenStore(legacy, properties, true);
+        var blacklist = new TokenBlacklist(legacy, properties, true);
+        sessions.save(7L, "app", "app", "original");
+        sessions.issueCode(7L, "app", "code", SessionTokenStore.digest(VERIFIER));
+        refresh.save("ROLE_ADMIN", 1L, "admin");
+        onboarding.save(7L, "signup");
+        onboarding.validate(7L, "signup");
+        redis.delete("dw3:dirty");
+
+        sessions.exchange(sessions.findCode("code"), "code", VERIFIER, "child", "token");
+        assertThat(redis.opsForHash().keys("dw3:dirty")).contains(KEY,
+                "auth:webview:code:" + SessionTokenStore.digest("code"));
+        Object revision = redis.opsForHash().get("dw3:dirty", KEY);
+        assertThatThrownBy(() -> sessions.rotate(7L, "app", "app", "wrong", "ignored"))
+                .isInstanceOf(BusinessException.class);
+        assertThat(redis.opsForHash().get("dw3:dirty", KEY)).isNotEqualTo(revision);
+        assertThat(redis.opsForHash().keys(KEY)).containsExactly("web");
+        assertThatThrownBy(() -> refresh.rotate("ROLE_ADMIN", 1L, "wrong", "ignored"))
+                .isInstanceOf(BusinessException.class);
+        assertThat(redis.hasKey("auth:refresh:ROLE_ADMIN:1")).isFalse();
+        onboarding.consume(7L);
+        String marker = blacklist.blockUser(8L);
+        blacklist.unblockUser(8L, marker);
+        assertThat(blacklist.isUserBlocked(8L)).isFalse();
+        assertThat(redis.opsForHash().keys("dw3:dirty")).contains(
+                "auth:refresh:ROLE_ADMIN:1", "auth:onboarding:7", "auth:blacklist:user:8");
     }
 
     private SessionTokenStore.BridgeCode prepareCode() {

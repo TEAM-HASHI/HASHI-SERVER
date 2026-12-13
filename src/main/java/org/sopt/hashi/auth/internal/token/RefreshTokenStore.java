@@ -5,6 +5,7 @@ import java.util.List;
 import lombok.extern.slf4j.Slf4j;
 import org.sopt.hashi.auth.code.AuthErrorCode;
 import org.sopt.hashi.shared.error.BusinessException;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.stereotype.Component;
@@ -42,15 +43,18 @@ public class RefreshTokenStore {
 
     private final RedisTemplate<String, Object> redisTemplate;
     private final JwtProperties properties;
+    private final AuthRedisWrites writes;
 
-    public RefreshTokenStore(RedisTemplate<String, Object> redisTemplate, JwtProperties properties) {
+    public RefreshTokenStore(RedisTemplate<String, Object> redisTemplate, JwtProperties properties,
+            @Value(AuthRedisWrites.TRACKING) boolean trackMigration) {
         this.redisTemplate = redisTemplate;
         this.properties = properties;
+        this.writes = new AuthRedisWrites(trackMigration);
     }
 
     /** 로그인 시 현재 리프레시 토큰을 저장한다(TTL = refresh 만료시간). */
     public void save(String role, Long subjectId, String refreshToken) {
-        redisTemplate.opsForValue().set(key(role, subjectId), refreshToken, properties.refreshTokenTtl());
+        writes.set(redisTemplate, key(role, subjectId), refreshToken, properties.refreshTokenTtl());
     }
 
     /**
@@ -58,7 +62,7 @@ public class RefreshTokenStore {
      * 불일치(이미 회전된 토큰 재사용)면 세션을 무효화하고 TOKEN_REUSE_DETECTED를 던진다.
      */
     public void rotate(String role, Long subjectId, String presentedToken, String newToken) {
-        Long result = redisTemplate.execute(ROTATE_SCRIPT, List.of(key(role, subjectId)),
+        Long result = redisTemplate.execute(writes.script(ROTATE_SCRIPT), List.of(key(role, subjectId)),
                 presentedToken, newToken, properties.refreshTokenTtl().toMillis());
         if (result == null || result == NOT_FOUND) {
             throw new BusinessException(AuthErrorCode.REFRESH_TOKEN_NOT_FOUND);
@@ -72,7 +76,7 @@ public class RefreshTokenStore {
 
     /** 세션 무효화(로그아웃·탈퇴·재사용 감지 시). 리프레시 토큰을 삭제한다. */
     public void revoke(String role, Long subjectId) {
-        redisTemplate.delete(key(role, subjectId));
+        writes.delete(redisTemplate, key(role, subjectId));
     }
 
     private String key(String role, Long subjectId) {

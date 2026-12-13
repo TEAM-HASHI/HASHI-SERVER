@@ -4,6 +4,7 @@ import org.sopt.hashi.auth.internal.jwt.JwtProperties;
 import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.stereotype.Component;
@@ -39,22 +40,25 @@ public class TokenBlacklist {
 
     private final RedisTemplate<String, Object> redisTemplate;
     private final JwtProperties properties;
+    private final AuthRedisWrites writes;
 
-    public TokenBlacklist(RedisTemplate<String, Object> redisTemplate, JwtProperties properties) {
+    public TokenBlacklist(RedisTemplate<String, Object> redisTemplate, JwtProperties properties,
+            @Value(AuthRedisWrites.TRACKING) boolean trackMigration) {
         this.redisTemplate = redisTemplate;
         this.properties = properties;
+        this.writes = new AuthRedisWrites(trackMigration);
     }
 
     /** 회원의 모든 토큰을 차단하고 이 요청의 표식 값을 돌려준다(TTL = 리프레시 만료시간 + 여유). */
     public String blockUser(Long userId) {
         String marker = WITHDRAWN_MARKER_PREFIX + UUID.randomUUID();
-        redisTemplate.opsForValue().set(key(userId), marker, properties.refreshTokenTtl().plus(TTL_MARGIN));
+        writes.set(redisTemplate, key(userId), marker, properties.refreshTokenTtl().plus(TTL_MARGIN));
         return marker;
     }
 
     /** 이 요청이 등록한 표식일 때만 차단을 되돌린다 — 탈퇴 트랜잭션이 롤백돼 회원이 유지될 때 쓴다. */
     public void unblockUser(Long userId, String marker) {
-        redisTemplate.execute(UNBLOCK_IF_MARKER_SCRIPT, List.of(key(userId)), marker);
+        redisTemplate.execute(writes.script(UNBLOCK_IF_MARKER_SCRIPT), List.of(key(userId)), marker);
     }
 
     public boolean isUserBlocked(Long userId) {
