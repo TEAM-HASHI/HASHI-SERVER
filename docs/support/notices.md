@@ -35,13 +35,23 @@ spec v3 NOTICE_DETAIL은 inside resize로 원본 비율을 유지하고 metadata
 본 PR은 config 활성화·AWS 호출을 수행하지 않는다. 기존 pipeline 비활성화/v1/v2 환경에서는 NOTICE 발급이 거절된다.
 
 ## 유형·읽음 (#346)
-기획: NOTIFICATION_NOTICE §4.1. 공지 푸시 발송(§4.3)은 이 범위가 아니다.
+기획: NOTIFICATION_NOTICE §4.1. 공지 푸시 발송(§4.3)은 아래 "푸시 발송 (#375)"에서 다룬다.
 - `type`: `NOTICE`(공지) / `EVENT`(이벤트) / `UPDATE`(업데이트). 공개 목록·상세, 관리자 목록·상세 응답에 내려준다.
 - 관리자 POST·PUT 요청의 `type`은 선택이다. 생략하면 등록은 `NOTICE`, 수정은 기존 유형을 유지한다. 게시 후 유형만 바꿔도 수정으로 기록한다.
 - 공개 목록 항목은 `noticeId/type/title/lastModifiedAt/read`다. `read`는 로그인 회원 본인 기준이며 비로그인은 항상 false다.
 - 읽음 처리 API는 따로 없다. 로그인 회원(ROLE_USER)이 GET /api/v1/notices/{id}에 성공하면 서버가 기록한다. 목록 조회, 비로그인 조회, 404, 관리자 상세 조회는 기록하지 않는다.
 - 만료·무효 토큰으로 조회하면 비로그인으로 처리한다.
 - V62: `support_notice.notice_type`(기존 행은 `NOTICE`), `support_notice_read(user_id, notice_id, read_at)` PK (user_id, notice_id). 다시 읽어도 최초 `read_at`을 유지한다.
+
+## 푸시 발송 (#375)
+기획: NOTIFICATION_NOTICE §4.3, NOTIFICATION_SETTINGS §4.2~4.3. 푸시 문구와 광고성 지정 방식은 PM 확인(2026-12-14)을 따른다.
+- 게시·수정만으로는 푸시가 나가지 않는다. 운영자가 `POST /api/v1/admin/notices/{noticeId}/push`를 호출할 때마다 한 번 발송한다.
+- 요청 본문은 `body`(푸시 본문, 필수, 200자 이하)와 `advertising`(광고성 정보 여부, 필수)이다. 푸시 제목은 요청 시점의 공지 제목을 그대로 쓴다.
+- 게시된 공지만 보낼 수 있다. 초안은 409 `SUPPORT-013`, 없거나 삭제된 공지는 404 `SUPPORT-001`이다. 성공은 202 `ADMIN-222`이며 발송은 요청 뒤 비동기로 진행된다.
+- 대상은 회원이 아니라 기기다. 로그인 여부와 관계없이 전체 알림을 켠 기기에 보내고, `advertising`이 true면 그중 광고성 정보 수신에 동의한 기기에만 보낸다.
+- 푸시 data는 `type=SERVICE_NOTICE`, `targetId={공지 ID}`다. 소식 알림과 달리 알림함에 저장하지 않아 `notificationId`는 없다. 앱은 `targetId`의 공지 상세로 이동하고, 로그인 회원의 읽음 처리는 상세 조회가 한다.
+- 발송은 notification 모듈이 한다. 푸시가 꺼진 환경(`hashi.notification.push.enabled=false`)에서는 요청이 202로 끝나지만 실제로는 발송되지 않는다.
+- 요청 뒤 10분 안에 보내지 못한 푸시는 보내지 않는다. 일부 기기에 전달한 뒤 실패한 묶음은 다시 보내지 않는다(ADR 0006).
 
 ## Migration 적용 순서
 현재 develop의 V32(회원 탈퇴) 이후 공지 V36 → V36.1, 약관 V37 순서로 적용한다.
