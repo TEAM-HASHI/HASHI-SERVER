@@ -5,6 +5,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import org.springframework.data.domain.Limit;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
@@ -105,6 +106,29 @@ public interface NotificationDeviceRepository extends JpaRepository<Notification
                                   OR (newer.updatedAt = d.updatedAt AND newer.id > d.id)))))
             """)
     List<String> findPushTargetTokensByUserId(@Param("userId") Long userId);
+
+    /**
+     * 공지 푸시를 보낼 기기를 기기 ID 순으로 한 묶음 읽는다 — 로그인 여부와 관계없이 전체 알림을 켠 기기가 대상이고,
+     * 광고성 푸시면 그중 광고성 정보 수신에 동의한 기기만 고른다(NOTIFICATION_NOTICE §4.3, NOTIFICATION_SETTINGS §4.3).
+     *
+     * <p>같은 토큰이 더 최근에 갱신된 다른 기기 행에도 있으면 옛 행은 뺀다 — 그 토큰의 수신 설정은 지금 쓰는 기기의
+     * 것이어야 한다.
+     *
+     * @param afterDeviceId 이 ID보다 큰 기기부터 읽는다. 처음이면 0
+     */
+    @Query("""
+            SELECT new org.sopt.hashi.notification.domain.NoticePushTarget(d.id, d.pushToken)
+            FROM NotificationDevice d
+            WHERE d.id > :afterDeviceId AND d.pushEnabled = true AND d.pushToken IS NOT NULL
+              AND (:consentedOnly = false OR d.marketingConsent = true)
+              AND NOT EXISTS (
+                  SELECT 1 FROM NotificationDevice newer
+                  WHERE newer.pushToken = d.pushToken AND newer.updatedAt > d.updatedAt)
+            ORDER BY d.id
+            """)
+    List<NoticePushTarget> findNoticePushTargets(@Param("afterDeviceId") Long afterDeviceId,
+                                                 @Param("consentedOnly") boolean consentedOnly,
+                                                 Limit limit);
 
     @Query("SELECT d.id FROM NotificationDevice d WHERE d.pushToken = :pushToken ORDER BY d.id")
     List<Long> findIdsByPushToken(@Param("pushToken") String pushToken);

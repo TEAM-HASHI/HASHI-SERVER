@@ -23,6 +23,20 @@ public interface NoticeRepository extends JpaRepository<Notice, Long> {
     @Query("select n from Notice n where n.id = :id and n.deleted = false")
     Optional<Notice> findForUpdate(@Param("id") Long id);
 
+    /**
+     * 공지의 푸시 발송 요청을 기록한다. 마지막 요청이 {@code resendableBefore}보다 늦으면 기록하지 않고 0을 돌려준다.
+     * 삭제됐거나 게시 전인 공지도 0이다(호출 측이 공지 행을 잠그고 먼저 확인한다).
+     * 조건 확인과 기록이 한 문장이라 동시에 들어온 요청 중 하나만 1을 받는다. 공지 수정 시각은 바꾸지 않는다.
+     */
+    @Modifying
+    @Query("""
+            update Notice n set n.lastPushRequestedAt = :now
+            where n.id = :id and n.deleted = false and n.publishedAt is not null
+            and (n.lastPushRequestedAt is null or n.lastPushRequestedAt <= :resendableBefore)
+            """)
+    int markPushRequested(@Param("id") Long id, @Param("now") LocalDateTime now,
+                          @Param("resendableBefore") LocalDateTime resendableBefore);
+
     @Query("""
             select new org.sopt.hashi.support.NoticeSummaryInfo(
                 n.id, n.type, n.title, n.publishedAt, coalesce(n.modifiedAfterPublicationAt, n.publishedAt),

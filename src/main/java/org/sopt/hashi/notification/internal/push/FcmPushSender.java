@@ -71,13 +71,14 @@ class FcmPushSender implements PushSender {
         }
         if (rejected > 0) {
             // 요청 형식 오류 등은 다시 보내도 같고 토큰 탓인지도 알 수 없어, 토큰을 지우지도 재시도하지도 않는다
-            log.warn("FCM이 일부 기기 발송을 거부했다. notificationId={}, rejected={}",
-                    message.notificationId(), rejected);
+            log.warn("FCM이 일부 기기 발송을 거부했다. type={}, notificationId={}, targetId={}, rejected={}",
+                    message.type(), message.notificationId(), message.targetId(), rejected);
         }
         if (transientFailures > 0) {
             // 서비스 계정 키·프로젝트 설정 오류도 여기로 온다 — 원인을 남기지 않으면 재시도만 반복하다 기한이 지난다
-            log.warn("FCM 발송이 일시 실패했다. notificationId={}, failures={}, firstError={}",
-                    message.notificationId(), transientFailures, firstTransientError);
+            log.warn("FCM 발송이 일시 실패했다. type={}, notificationId={}, targetId={}, failures={}, firstError={}",
+                    message.type(), message.notificationId(), message.targetId(), transientFailures,
+                    firstTransientError);
         }
         boolean retryable = response.getSuccessCount() == 0 && transientFailures > 0;
         return new PushResult(response.getSuccessCount(), invalidTokens, retryable);
@@ -90,8 +91,10 @@ class FcmPushSender implements PushSender {
                         .setTitle(message.title())
                         .setBody(message.body())
                         .build())
-                .putData(DATA_NOTIFICATION_ID, String.valueOf(message.notificationId()))
-                .putData(DATA_TYPE, message.type().name());
+                .putData(DATA_TYPE, message.type());
+        if (message.notificationId() != null) {
+            builder.putData(DATA_NOTIFICATION_ID, String.valueOf(message.notificationId()));
+        }
         if (message.targetId() != null) {
             builder.putData(DATA_TARGET_ID, String.valueOf(message.targetId()));
         }

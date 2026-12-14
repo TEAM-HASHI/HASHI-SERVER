@@ -22,6 +22,7 @@ import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
@@ -50,6 +51,7 @@ import org.sopt.hashi.notification.internal.push.PushSender;
 import org.sopt.hashi.notification.internal.reminder.NotificationReminderScheduler;
 import org.sopt.hashi.notification.internal.retention.NotificationRetentionScheduler;
 import org.sopt.hashi.shared.error.BusinessException;
+import org.sopt.hashi.support.NoticePushRequestedEvent;
 import org.sopt.hashi.reservation.ReservationPort;
 import org.sopt.hashi.reservation.ReservationProgressEvent;
 import org.sopt.hashi.reservation.ReservationProgressEvent.Step;
@@ -157,6 +159,7 @@ class NotificationModuleTest {
         jdbcTemplate.update("DELETE FROM event_publication");
         jdbcTemplate.update("DELETE FROM notification");
         jdbcTemplate.update("DELETE FROM notification_device");
+        jdbcTemplate.update("DELETE FROM notification_notice_push");
         given(userPort.lockActiveUser(anyLong())).willReturn(true);
         given(currentUserProvider.currentUserId()).willReturn(USER_ID);
         given(pushSender.send(any(), anyList()))
@@ -349,11 +352,56 @@ class NotificationModuleTest {
         assertThat(tokens.getValue()).containsExactlyInAnyOrder("token-phone", "token-tablet");
         assertThat(message.getValue().title()).isEqualTo("예약 확정");
         assertThat(message.getValue().body()).isEqualTo("예약 확정 본문");
-        assertThat(message.getValue().type()).isEqualTo(NotificationType.RESERVATION_CONFIRMED);
+        assertThat(message.getValue().type()).isEqualTo(NotificationType.RESERVATION_CONFIRMED.name());
         assertThat(message.getValue().targetId()).isEqualTo(1L);
         assertThat(message.getValue().notificationId()).isEqualTo(
                 notificationRepository.findByUserIdAndDedupKey(USER_ID, "reservation:1:confirmed")
                         .orElseThrow().getId());
+    }
+
+    @Test
+    void 공지_푸시는_로그인_여부와_관계없이_전체_알림을_켠_기기에_한_번만_보내고_알림함에는_남기지_않는다(Scenario scenario) {
+        insertDevice(USER_ID, "token-member", true);
+        insertDevice(null, "token-guest", true);
+        insertDevice(OTHER_USER_ID, "token-muted", false);
+        insertDevice(null, null, true);
+        // 같은 토큰이 더 최근에 갱신된 기기 행에 있으면 그 기기의 설정을 따른다 — 지금은 전체 알림을 껐다
+        insertDevice(USER_ID, "token-moved", true, LocalDateTime.now().minusDays(1));
+        insertDevice(OTHER_USER_ID, "token-moved", false);
+        NoticePushRequestedEvent request = noticePush(false);
+
+        scenario.publish(request)
+                .andWaitForStateChange(this::noticePushCount, count -> count == 1)
+                .andVerify(count -> assertThat(count).isEqualTo(1));
+        scenario.publish(request)
+                .andWaitForStateChange(this::incompletePublicationCount, count -> count == 0)
+                .andVerify(count -> assertThat(count).isZero());
+
+        ArgumentCaptor<PushMessage> message = ArgumentCaptor.forClass(PushMessage.class);
+        ArgumentCaptor<List<String>> tokens = ArgumentCaptor.captor();
+        verify(pushSender, timeout(WAIT.toMillis()).times(1)).send(message.capture(), tokens.capture());
+        assertThat(tokens.getValue()).containsExactlyInAnyOrder("token-member", "token-guest");
+        assertThat(message.getValue())
+                .isEqualTo(new PushMessage(null, PushMessage.SERVICE_NOTICE, "연말 이벤트", "지금 확인해 보세요", 5L));
+        assertThat(notificationRepository.count()).isZero();
+    }
+
+    @Test
+    void 광고성_공지_푸시는_전체_알림을_켜고_광고성_수신에_동의한_기기에만_보낸다(Scenario scenario) {
+        insertDevice(USER_ID, "token-consented", true);
+        insertDevice(null, "token-guest-consented", true);
+        insertDevice(OTHER_USER_ID, "token-not-consented", true);
+        insertDevice(OTHER_USER_ID, "token-consented-muted", false);
+        jdbcTemplate.update("UPDATE notification_device SET marketing_consent = TRUE WHERE push_token IN (?, ?, ?)",
+                "token-consented", "token-guest-consented", "token-consented-muted");
+
+        scenario.publish(noticePush(true))
+                .andWaitForStateChange(this::noticePushCount, count -> count == 1)
+                .andVerify(count -> assertThat(count).isEqualTo(1));
+
+        ArgumentCaptor<List<String>> tokens = ArgumentCaptor.captor();
+        verify(pushSender, timeout(WAIT.toMillis())).send(any(), tokens.capture());
+        assertThat(tokens.getValue()).containsExactlyInAnyOrder("token-consented", "token-guest-consented");
     }
 
     @Test
@@ -719,6 +767,15 @@ class NotificationModuleTest {
     private boolean send(Long userId, NotificationType type, String title, String dedupKey, Long targetId) {
         return notificationService.send(userId,
                 new NotificationContent(type, title, title + " 본문", targetId, dedupKey));
+    }
+
+    private NoticePushRequestedEvent noticePush(boolean advertising) {
+        return new NoticePushRequestedEvent(UUID.randomUUID(), 5L, "연말 이벤트", "지금 확인해 보세요", advertising,
+                Instant.now());
+    }
+
+    private Integer noticePushCount() {
+        return jdbcTemplate.queryForObject("SELECT COUNT(*) FROM notification_notice_push", Integer.class);
     }
 
     private void insertDevice(Long userId, String pushToken, boolean pushEnabled) {

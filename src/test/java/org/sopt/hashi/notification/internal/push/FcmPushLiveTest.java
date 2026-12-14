@@ -24,7 +24,7 @@ class FcmPushLiveTest {
     private static final String DEVICE_TOKEN_ENV = "HASHI_NOTIFICATION_PUSH_LIVE_TOKEN";
 
     private static final PushMessage MESSAGE = new PushMessage(
-            1L, NotificationType.RESERVATION_CONFIRMED, "HASHI 푸시 연동 확인", "이 알림이 보이면 연동이 된 것입니다", 1L);
+            1L, NotificationType.RESERVATION_CONFIRMED.name(), "HASHI 푸시 연동 확인", "이 알림이 보이면 연동이 된 것입니다", 1L);
 
     @Test
     void 없는_토큰으로_보내면_FCM이_인증을_통과시킨_뒤_토큰을_거부한다() {

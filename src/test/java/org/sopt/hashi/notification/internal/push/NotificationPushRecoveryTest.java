@@ -11,11 +11,13 @@ import static org.mockito.Mockito.verify;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.UUID;
 import java.util.function.Predicate;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.sopt.hashi.auth.UserLoggedOutEvent;
 import org.sopt.hashi.notification.internal.event.NotificationPushRequestedEvent;
+import org.sopt.hashi.support.NoticePushRequestedEvent;
 import org.springframework.modulith.events.EventPublication;
 import org.springframework.modulith.events.IncompleteEventPublications;
 
@@ -35,6 +37,18 @@ class NotificationPushRecoveryTest {
         Instant threshold = Instant.now(CLOCK).minus(NotificationPushRecovery.RESUBMIT_AGE);
         assertThat(predicate.test(publication(PUSH, threshold))).isTrue();
         assertThat(predicate.test(publication(PUSH, threshold.plusSeconds(1)))).isFalse();
+    }
+
+    @Test
+    void 공지_푸시_발송_요청도_기준_시간보다_오래되면_재제출한다() {
+        recovery.resubmitFailedDeliveries();
+
+        Object noticePush = new NoticePushRequestedEvent(UUID.fromString("11111111-1111-4111-8111-111111111111"),
+                5L, "연말 이벤트", "지금 확인해 보세요", false, Instant.now(CLOCK));
+        Predicate<EventPublication> predicate = capturedPredicate();
+        Instant threshold = Instant.now(CLOCK).minus(NotificationPushRecovery.RESUBMIT_AGE);
+        assertThat(predicate.test(publication(noticePush, threshold))).isTrue();
+        assertThat(predicate.test(publication(noticePush, threshold.plusSeconds(1)))).isFalse();
     }
 
     @Test

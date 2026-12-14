@@ -89,6 +89,29 @@ class NoticeAuthorizationTest {
     }
 
     @Test
+    void 공지_푸시_발송은_ADMIN만_요청할_수_있고_본문과_광고성_여부가_없으면_400이다() throws Exception {
+        String push = "/api/v1/admin/notices/1/push";
+        String body = "{\"body\":\"지금 확인해 보세요\",\"advertising\":true}";
+        String admin = "Bearer " + jwtProvider.createAccessToken(1L, "ROLE_ADMIN");
+
+        mvc.perform(post(push).contentType(org.springframework.http.MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(post(push).header("Authorization", "Bearer " + jwtProvider.createAccessToken(1L, "ROLE_USER"))
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isForbidden());
+        mvc.perform(post(push).header("Authorization", admin).contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content("{\"body\":\" \"}"))
+                .andExpect(status().isBadRequest());
+        verifyNoInteractions(adminNoticeService);
+
+        mvc.perform(post(push).header("Authorization", admin).contentType(org.springframework.http.MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.code").value("ADMIN-222"));
+        org.mockito.Mockito.verify(adminNoticeService)
+                .sendPush(1L, new org.sopt.hashi.support.NoticePushCommand("지금 확인해 보세요", true));
+    }
+
+    @Test
     void 관리자_목록은_page_size와_전체건수를_반환한다() throws Exception {
         org.mockito.Mockito.when(adminNoticeService.list(1, 20)).thenReturn(
                 new org.sopt.hashi.admin.dto.AdminNoticeListResponse(java.util.List.of(

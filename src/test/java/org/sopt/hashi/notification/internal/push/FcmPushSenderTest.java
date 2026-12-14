@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 
 import com.google.firebase.messaging.BatchResponse;
 import com.google.firebase.messaging.FirebaseMessaging;
@@ -13,13 +14,16 @@ import com.google.firebase.messaging.MessagingErrorCode;
 import com.google.firebase.messaging.MulticastMessage;
 import com.google.firebase.messaging.SendResponse;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.sopt.hashi.notification.domain.NotificationType;
+import org.springframework.test.util.ReflectionTestUtils;
 
 class FcmPushSenderTest {
 
     private static final PushMessage MESSAGE =
-            new PushMessage(1L, NotificationType.RESERVATION_CONFIRMED, "예약 확정", "예약이 확정됐어요", 10L);
+            new PushMessage(1L, NotificationType.RESERVATION_CONFIRMED.name(), "예약 확정", "예약이 확정됐어요", 10L);
     private static final List<String> TOKENS = List.of("token-a", "token-b", "token-c");
 
     private final FirebaseMessaging messaging = mock(FirebaseMessaging.class);
@@ -86,6 +90,19 @@ class FcmPushSenderTest {
         assertThatThrownBy(() -> sender.send(MESSAGE, TOKENS))
                 .isInstanceOf(PushDeliveryException.class)
                 .hasCause(failure);
+    }
+
+    @Test
+    void 알림함에_없는_공지_푸시도_알림_ID_없이_보낸다() throws Exception {
+        givenResponses(success(), success(), success());
+
+        PushResult result = sender.send(PushMessage.ofNotice(5L, "연말 이벤트", "지금 확인해 보세요"), TOKENS);
+
+        assertThat(result.deliveredCount()).isEqualTo(3);
+        ArgumentCaptor<MulticastMessage> sent = ArgumentCaptor.forClass(MulticastMessage.class);
+        verify(messaging).sendEachForMulticast(sent.capture());
+        assertThat(ReflectionTestUtils.getField(sent.getValue(), "data"))
+                .isEqualTo(Map.of("type", "SERVICE_NOTICE", "targetId", "5"));
     }
 
     private void givenResponses(SendResponse... responses) throws Exception {
