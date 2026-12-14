@@ -4,12 +4,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.Cookie;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.sopt.hashi.auth.internal.account.PendingSignupCleanup;
 import org.sopt.hashi.auth.internal.apple.AppleProviderClient;
@@ -88,7 +90,7 @@ class AppSignupFlowTest {
         assertThat(access.isApp()).isTrue();
         assertThat(access.subjectId()).isEqualTo(userId);
         request(SIGNUP, token, PROFILE, 401);
-        verifyWebViewSession(tokens, userId);
+        verifyWebViewSessionAndDeviceLogout(tokens, userId);
         var login = request(appleLogin, null, Map.of("authorizationCode", "third"), 200).path("data");
         assertThat(login.get("registered").asBoolean()).isTrue();
         assertThat(jwt.parse(login.path("tokens").get("accessToken").asText()).subjectId()).isEqualTo(userId);
@@ -151,9 +153,14 @@ class AppSignupFlowTest {
                 .containsExactlyInAnyOrder("active-subject", "registered-subject");
     }
 
-    private void verifyWebViewSession(JsonNode tokens, long userId) throws Exception {
+    private void verifyWebViewSessionAndDeviceLogout(JsonNode tokens, long userId) throws Exception {
+        String appAccess = tokens.path("accessToken").asText();
+        String installationId = UUID.randomUUID().toString();
+        registerAppDevice(appAccess, installationId);
+        assertThat(deviceUserId(installationId)).isEqualTo(userId);
+
         String verifier = "v".repeat(43);
-        var code = request("/api/v1/auth/webview/code", tokens.get("accessToken").asText(),
+        var code = request("/api/v1/auth/webview/code", appAccess,
                 Map.of("codeChallenge", SessionTokenStore.digest(verifier)), 200).path("data").get("code").asText();
         var exchange = mvc.perform(post("/api/v1/auth/webview/exchange").header(HttpHeaders.ORIGIN, "http://localhost:5173")
                 .contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsBytes(
@@ -168,10 +175,34 @@ class AppSignupFlowTest {
         var refreshedWeb = java.net.HttpCookie.parse(reissue.getHeader(HttpHeaders.SET_COOKIE)).getFirst().getValue();
 
         var rotated = request("/api/v1/auth/app/reissue", null, Map.of("refreshToken", tokens.get("refreshToken").asText()), 200);
-        request("/api/v1/auth/app/logout", null, Map.of("refreshToken", rotated.path("data").get("refreshToken").asText()), 200);
+        String refresh = rotated.path("data").path("refreshToken").asText();
+        for (int attempt = 0; attempt < 2; attempt++) {
+            var response = mvc.perform(post("/api/v1/auth/app/logout")
+                    .header("X-Installation-Id", installationId).contentType(MediaType.APPLICATION_JSON)
+                    .content(mapper.writeValueAsBytes(Map.of("refreshToken", refresh)))).andReturn().getResponse();
+            assertThat(response.getStatus()).isEqualTo(200);
+            assertThat(mapper.readTree(response.getContentAsByteArray()).path("code").asText()).isEqualTo("AUTH-205");
+            assertThat(deviceUserId(installationId)).isNull();
+        }
+        registerAppDevice(appAccess, installationId);
+        assertThat(deviceUserId(installationId)).isNull();
+
         var loggedOut = mvc.perform(post("/api/v1/auth/reissue").header(HttpHeaders.ORIGIN, "http://localhost:5173")
                 .cookie(new Cookie("refresh_token", refreshedWeb))).andReturn().getResponse();
         assertThat(loggedOut.getStatus()).isEqualTo(401);
+    }
+
+    private void registerAppDevice(String accessToken, String installationId) throws Exception {
+        var response = mvc.perform(put("/api/v1/notification-devices/me")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                .header("X-Installation-Id", installationId).contentType(MediaType.APPLICATION_JSON)
+                .content(mapper.writeValueAsBytes(Map.of("platform", "IOS")))).andReturn().getResponse();
+        assertThat(response.getStatus()).isEqualTo(200);
+    }
+
+    private Long deviceUserId(String installationId) {
+        return db.queryForObject("SELECT user_id FROM notification_device WHERE installation_id = ?", Long.class,
+                installationId);
     }
 
     private JsonNode request(String path, String token, Map<String, String> body, int status) throws Exception {

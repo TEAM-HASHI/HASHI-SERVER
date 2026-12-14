@@ -44,7 +44,7 @@ public class RefreshTokenStore {
     private final RedisTemplate<String, Object> redisTemplate;
     private final JwtProperties properties;
     private final AuthRedisWrites writes;
-    private final AuthRedisWrites.WriteScript rotate;
+    private final AuthRedisWrites.Command rotate;
 
     public RefreshTokenStore(RedisTemplate<String, Object> redisTemplate, JwtProperties properties,
             boolean trackMigration) {

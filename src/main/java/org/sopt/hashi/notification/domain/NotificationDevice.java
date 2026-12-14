@@ -54,12 +54,18 @@ public class NotificationDevice extends BaseTimeEntity {
     @Column(name = "user_id")
     private Long userId;
 
+    @Column(name = "app_session_id", length = 36)
+    private String appSessionId;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "platform", length = 20, nullable = false)
     private NotificationPlatform platform;
 
     @Column(name = "push_token", length = 512)
     private String pushToken;
+
+    @Column(name = "push_token_registered_at")
+    private LocalDateTime pushTokenRegisteredAt;
 
     /** 앱 내 전체 알림 — OFF면 예약·공지·광고성 푸시를 모두 보내지 않는다. 휴대폰 OS 알림 권한과는 별개다. */
     @Column(name = "push_enabled", nullable = false)
@@ -78,12 +84,18 @@ public class NotificationDevice extends BaseTimeEntity {
         this.platform = platform;
     }
 
-    public void registerPushToken(String pushToken) {
+    public void registerPushToken(String pushToken, LocalDateTime registeredAt) {
         this.pushToken = pushToken;
+        this.pushTokenRegisteredAt = registeredAt;
     }
 
-    public void linkUser(Long userId) {
+    public void linkUser(Long userId, String appSessionId) {
         this.userId = userId;
+        this.appSessionId = appSessionId;
+    }
+
+    public boolean isLinkedTo(Long userId, String appSessionId) {
+        return userId.equals(this.userId) && (this.appSessionId == null || this.appSessionId.equals(appSessionId));
     }
 
     public void changePushEnabled(boolean pushEnabled) {

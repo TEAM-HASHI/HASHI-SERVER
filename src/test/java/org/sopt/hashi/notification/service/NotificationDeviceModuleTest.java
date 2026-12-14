@@ -6,11 +6,15 @@ import static org.mockito.BDDMockito.given;
 
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
@@ -23,6 +27,9 @@ import org.awaitility.Awaitility;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
+import org.sopt.hashi.auth.AppDeviceLoggedOutEvent;
+import org.sopt.hashi.auth.AppSessionPort;
+import org.sopt.hashi.auth.AppSessionPort.AppSession;
 import org.sopt.hashi.auth.CurrentUserProvider;
 import org.sopt.hashi.auth.UserLoggedOutEvent;
 import org.sopt.hashi.auth.internal.LogoutEventPublisher;
@@ -38,8 +45,10 @@ import org.sopt.hashi.reservation.ReservationPort;
 import org.sopt.hashi.review.ReviewPort;
 import org.sopt.hashi.user.UserPort;
 import org.sopt.hashi.user.UserWithdrawnEvent;
+import org.sopt.testsupport.MySqlLockWaits;
 import org.sopt.testsupport.SharedMySql;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.data.redis.core.RedisTemplate;
@@ -87,6 +96,9 @@ class NotificationDeviceModuleTest {
     private JdbcTemplate jdbcTemplate;
 
     @Autowired
+    private ApplicationEventPublisher events;
+
+    @Autowired
     private LogoutEventPublisher logoutEventPublisher;
 
     @Autowired
@@ -95,8 +107,14 @@ class NotificationDeviceModuleTest {
     @Autowired
     private EntityManagerFactory entityManagerFactory;
 
+    @Autowired
+    private MySqlLockWaits lockWaits;
+
     @MockitoBean
     private CurrentUserProvider currentUserProvider;
+
+    @MockitoBean
+    private AppSessionPort appSessions;
 
     @MockitoBean
     private UserPort userPort;
@@ -223,9 +241,10 @@ class NotificationDeviceModuleTest {
         deviceService.register(PHONE, registration("token-a", null));
 
         asAnonymous();
-        deviceService.register(PHONE, registration("token-a", null));
+        deviceService.register(PHONE, registration("token-b", null));
 
         assertThat(device(PHONE).getUserId()).isEqualTo(USER_ID);
+        assertThat(device(PHONE).getPushToken()).isEqualTo("token-a");
     }
 
     @Test
@@ -258,6 +277,77 @@ class NotificationDeviceModuleTest {
                 .untilAsserted(() -> assertThat(device(PHONE).getUserId()).isNull());
         Awaitility.await().atMost(Duration.ofSeconds(10))
                 .untilAsserted(() -> assertThat(incompletePublicationCount()).isZero());
+    }
+
+    @Test
+    void 앱_로그아웃_이벤트는_기기_연결을_즉시_해제하고_반복돼도_새_로그인_연결을_유지한다() {
+        AppSession first = new AppSession(USER_ID, "c4440402-e5bf-4d5a-b620-4fbf7bb92ec9");
+        AppSession second = new AppSession(USER_ID, "9baf6861-429f-4246-a5d5-f76b3433504f");
+        asUser(USER_ID);
+        given(appSessions.currentAppSession()).willReturn(Optional.of(first));
+        given(appSessions.isActive(first)).willReturn(true);
+        var logout = new AppDeviceLoggedOutEvent(USER_ID, UUID.fromString(PHONE), first.sid());
+        deviceService.register(PHONE, registration("token-a", true));
+        assertThat(device(PHONE).getAppSessionId()).isEqualTo(first.sid());
+        var registeredAt = device(PHONE).getUpdatedAt();
+
+        events.publishEvent(logout);
+        events.publishEvent(logout);
+
+        assertThat(device(PHONE).getUserId()).isNull();
+        assertThat(device(PHONE).getAppSessionId()).isNull();
+        assertThat(device(PHONE).isMarketingConsent()).isTrue();
+        assertThat(device(PHONE).getPushToken()).isEqualTo("token-a");
+        assertThat(device(PHONE).getUpdatedAt()).isEqualTo(registeredAt);
+
+        given(appSessions.currentAppSession()).willReturn(Optional.of(second));
+        given(appSessions.isActive(second)).willReturn(true);
+        deviceService.register(PHONE, registration("token-a", null));
+        events.publishEvent(logout);
+
+        assertThat(device(PHONE).getUserId()).isEqualTo(USER_ID);
+        assertThat(device(PHONE).getAppSessionId()).isEqualTo(second.sid());
+    }
+
+    @Test
+    void 기기_행을_기다리는_동안_종료된_앱_세션은_회원_연결과_푸시_토큰을_바꾸지_않는다() throws Exception {
+        AppSession current = new AppSession(8L, "9baf6861-429f-4246-a5d5-f76b3433504f");
+        asUser(8L);
+        given(appSessions.currentAppSession()).willReturn(Optional.of(current));
+        given(appSessions.isActive(current)).willReturn(true);
+        deviceService.register(PHONE, registration("token-a", null));
+        deviceService.register(TABLET, registration("token-b", null));
+        long deviceId = device(PHONE).getId();
+        AppSession session = new AppSession(USER_ID, "c4440402-e5bf-4d5a-b620-4fbf7bb92ec9");
+        asUser(USER_ID);
+        given(appSessions.currentAppSession()).willReturn(Optional.of(session));
+        given(appSessions.isActive(session)).willReturn(true);
+
+        try (ExecutorService executor = Executors.newSingleThreadExecutor();
+             Connection blocker = jdbcTemplate.getDataSource().getConnection();
+             PreparedStatement lock = blocker.prepareStatement(
+                     "SELECT id FROM notification_device WHERE id = ? FOR UPDATE")) {
+            blocker.setAutoCommit(false);
+            lock.setLong(1, deviceId);
+            try (ResultSet rows = lock.executeQuery()) {
+                assertThat(rows.next()).isTrue();
+            }
+
+            Future<NotificationSettingsResponse> registering = executor.submit(() ->
+                    deviceService.register(PHONE, registration("token-b", null)));
+            try {
+                lockWaits.awaitOn("notification_device");
+                given(appSessions.isActive(session)).willReturn(false);
+            } finally {
+                blocker.commit();
+            }
+            registering.get(20, TimeUnit.SECONDS);
+        }
+
+        assertThat(device(PHONE).getUserId()).isEqualTo(current.userId());
+        assertThat(device(PHONE).getAppSessionId()).isEqualTo(current.sid());
+        assertThat(device(PHONE).getPushToken()).isEqualTo("token-a");
+        assertThat(device(TABLET).getPushToken()).isEqualTo("token-b");
     }
 
     // 락 경합은 타이밍에 따라 드러나 한 번으로는 놓친다
@@ -307,6 +397,7 @@ class NotificationDeviceModuleTest {
                 deviceService.register(index % 2 == 0 ? PHONE : TABLET, registration("token-shared", null)));
 
         assertThat(failures).isEmpty();
+        assertThat(deviceRepository.findIdsByPushToken("token-shared")).hasSize(1);
     }
 
     @RepeatedTest(20)
@@ -344,7 +435,7 @@ class NotificationDeviceModuleTest {
                 case 0 -> deviceService.register(PHONE, registration("token-" + index, null));
                 case 1 -> deviceService.updateSettings(PHONE,
                         new UpdateNotificationSettingsRequest(index % 8 == 1, index % 8 == 5));
-                case 2 -> deviceService.unlinkLoggedOutUser(USER_ID, PHONE);
+                case 2 -> deviceService.unlinkLoggedOutUser(USER_ID, PHONE, null);
                 default -> deviceService.unlinkWithdrawnUser(USER_ID);
             }
         });
@@ -361,7 +452,7 @@ class NotificationDeviceModuleTest {
             NotificationDevice stale = device(PHONE);
             runInNewTransaction(() -> jdbcTemplate.update(
                     "UPDATE notification_device SET push_enabled = FALSE WHERE installation_id = ?", PHONE));
-            stale.registerPushToken("token-b");
+            stale.registerPushToken("token-b", deviceRepository.currentDatabaseTime());
         });
 
         assertThat(device(PHONE).getPushToken()).isEqualTo("token-b");
@@ -384,9 +475,9 @@ class NotificationDeviceModuleTest {
         asUser(USER_ID);
         deviceService.register(PHONE, registration("token-a", null));
 
-        deviceService.unlinkLoggedOutUser(8L, PHONE);
-        deviceService.unlinkLoggedOutUser(USER_ID, "not-a-uuid");
-        deviceService.unlinkLoggedOutUser(USER_ID, TABLET);
+        deviceService.unlinkLoggedOutUser(8L, PHONE, null);
+        deviceService.unlinkLoggedOutUser(USER_ID, "not-a-uuid", null);
+        deviceService.unlinkLoggedOutUser(USER_ID, TABLET, null);
 
         assertThat(device(PHONE).getUserId()).isEqualTo(USER_ID);
         assertThat(deviceRepository.count()).isEqualTo(1);

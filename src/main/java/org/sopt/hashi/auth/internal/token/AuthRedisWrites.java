@@ -29,8 +29,8 @@ final class AuthRedisWrites {
             """;
     private final String guard;
     private final String prefix;
-    private final WriteScript set;
-    private final WriteScript delete;
+    private final Command set;
+    private final Command delete;
 
     AuthRedisWrites(@Value("${hashi.auth.migration.tracking:false}") boolean tracking,
                     @Value("${hashi.auth.migration.generation:#{null}}") String generation) {
@@ -43,23 +43,27 @@ final class AuthRedisWrites {
         delete = script(RedisScript.of("return redis.call('DEL', KEYS[1])", Long.class));
     }
 
-    WriteScript script(RedisScript<Long> action) {
-        return new WriteScript(prefix.isEmpty() ? action : RedisScript.of(prefix + action.getScriptAsString(), Long.class));
+    Command script(RedisScript<Long> action) {
+        return new Command(prefix.isEmpty() ? action : RedisScript.of(prefix + action.getScriptAsString(), Long.class));
+    }
+
+    Command untrackedScript(RedisScript<Long> action) {
+        return new Command(guard.isEmpty() ? action : RedisScript.of(guard + action.getScriptAsString(), Long.class));
     }
 
     boolean guarded() {
         return !guard.isEmpty();
     }
 
-    WriteScript completeWithdrawal() {
+    Command completeWithdrawal() {
         // Committing only retires the pending request. The blacklist entry has already been tracked.
-        return new WriteScript(RedisScript.of(guard + """
+        return untrackedScript(RedisScript.of("""
                 if redis.call('HGET', 'dw3:withdrawals', ARGV[1]) ~= KEYS[1] then return 0 end
                 return redis.call('HDEL', 'dw3:withdrawals', ARGV[1])
                 """, Long.class));
     }
 
-    record WriteScript(RedisScript<Long> script) {
+    record Command(RedisScript<Long> script) {
         long execute(RedisTemplate<String, ?> redis, List<String> keys, Object... args) {
             Long result = redis.execute(script, keys, args);
             if (result == null) {
