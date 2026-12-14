@@ -51,7 +51,7 @@ spec v3 NOTICE_DETAIL은 inside resize로 원본 비율을 유지하고 metadata
 - 대상은 회원이 아니라 기기다. 로그인 여부와 관계없이 전체 알림을 켠 기기에 보내고, `advertising`이 true면 그중 광고성 정보 수신에 동의한 기기에만 보낸다.
 - 푸시 data는 `type=SERVICE_NOTICE`, `targetId={공지 ID}`다. 소식 알림과 달리 알림함에 저장하지 않아 `notificationId`는 없다. 앱은 `targetId`의 공지 상세로 이동하고, 로그인 회원의 읽음 처리는 상세 조회가 한다.
 - 발송은 notification 모듈이 한다. 푸시가 꺼진 환경(`hashi.notification.push.enabled=false`)에서는 요청이 202로 끝나지만 실제로는 발송되지 않는다.
-- 요청 뒤 10분 안에 보내지 못한 푸시는 보내지 않는다. 일부 기기에 전달한 뒤 실패한 묶음은 다시 보내지 않는다(ADR 0006).
+- 요청 뒤 10분 안에 발송을 시작하지 못한 푸시는 보내지 않는다. 시작한 발송은 10분을 넘겨도 남은 기기까지 보낸다. 일부 기기에 전달한 뒤 실패한 묶음은 다시 보내지 않는다(ADR 0006).
 
 ## Migration 적용 순서
 현재 develop의 V32(회원 탈퇴) 이후 공지 V36 → V36.1, 약관 V37 순서로 적용한다.
