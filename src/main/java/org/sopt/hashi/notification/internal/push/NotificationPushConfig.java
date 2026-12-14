@@ -10,6 +10,7 @@ import java.io.UncheckedIOException;
 import java.time.Clock;
 import java.util.Base64;
 import lombok.extern.slf4j.Slf4j;
+import org.sopt.hashi.notification.domain.NoticePushDispatchRepository;
 import org.sopt.hashi.notification.domain.NotificationDeviceRepository;
 import org.sopt.hashi.notification.domain.NotificationRepository;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -59,6 +60,19 @@ class NotificationPushConfig {
     @Bean
     NotificationPushListener notificationPushListener(NotificationPushDelivery delivery) {
         return new NotificationPushListener(delivery);
+    }
+
+    @Bean
+    NoticePushDelivery noticePushDelivery(NoticePushDispatchRepository dispatchRepository,
+                                          NotificationDeviceRepository deviceRepository,
+                                          PushSender pushSender,
+                                          @Qualifier("japanClock") Clock clock) {
+        return new NoticePushDelivery(dispatchRepository, deviceRepository, pushSender, clock);
+    }
+
+    @Bean
+    NoticePushListener noticePushListener(NoticePushDelivery delivery) {
+        return new NoticePushListener(delivery);
     }
 
     @Bean
