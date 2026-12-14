@@ -92,10 +92,13 @@ public class UserAuthService {
         }
         if (claims.sid() == null) {
             refreshTokenStore.revoke(AuthRoles.USER, claims.subjectId());
-        } else {
-            sessionTokenStore.revoke(claims.subjectId(), claims.sid(), "web", presentedRefreshToken);
+            logoutEventPublisher.publish(claims.subjectId(), installationId);
+            return;
         }
-        logoutEventPublisher.publish(claims.subjectId(), installationId);
+        String appSessionId = LogoutEventPublisher.identifiesDevice(installationId)
+                ? sessionTokenStore.webSessionParent(claims.subjectId(), claims.sid()) : null;
+        sessionTokenStore.revoke(claims.subjectId(), claims.sid(), "web", presentedRefreshToken);
+        logoutEventPublisher.publish(claims.subjectId(), installationId, appSessionId);
     }
 
     /**

@@ -10,17 +10,26 @@ import java.util.List;
 import org.sopt.hashi.auth.code.AuthErrorCode;
 import org.sopt.hashi.auth.internal.jwt.JwtProperties;
 import org.sopt.hashi.shared.error.BusinessException;
-import org.springframework.core.io.ClassPathResource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
+import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.stereotype.Component;
 
 /** 세션 회전·앱 그룹 폐기·코드 교환을 Redis 안에서 원자적으로 처리한다. */
 @Component
 public class SessionTokenStore {
     private static final DefaultRedisScript<Long> SCRIPT = new DefaultRedisScript<>();
+    private static final RedisScript<Long> ACTIVE_APP = RedisScript.of("""
+            if redis.call('EXISTS', KEYS[2]) == 1 then return 0 end
+            local encoded = redis.call('HGET', KEYS[1], ARGV[1])
+            if not encoded then return 0 end
+            local session = cjson.decode(encoded)
+            if session.client == 'app' and session.expires > tonumber(redis.call('TIME')[1]) then return 1 end
+            return 0
+            """, Long.class);
     static {
         SCRIPT.setLocation(new ClassPathResource("auth/session.lua"));
         SCRIPT.setResultType(Long.class);
@@ -28,7 +37,8 @@ public class SessionTokenStore {
     private final StringRedisTemplate redis;
     private final RedisTemplate<String, Object> legacyRedis;
     private final JwtProperties properties;
-    private final AuthRedisWrites.WriteScript sessionScript;
+    private final AuthRedisWrites.Command sessionScript;
+    private final AuthRedisWrites.Command activeApp;
     private final ObjectMapper mapper;
 
     public SessionTokenStore(StringRedisTemplate redis, RedisTemplate<String, Object> legacyRedis,
@@ -43,6 +53,7 @@ public class SessionTokenStore {
         this.legacyRedis = legacyRedis;
         this.properties = properties;
         this.sessionScript = writes.script(SCRIPT);
+        this.activeApp = writes.untrackedScript(ACTIVE_APP);
         this.mapper = mapper;
     }
 
@@ -64,6 +75,28 @@ public class SessionTokenStore {
 
     public void revoke(Long userId, String sid, String client, String presented) {
         execute(userId, "unused", "revoke", sid, client, digest(presented), "");
+    }
+
+    public String webSessionParent(Long userId, String sid) {
+        String encoded = redis.<String, String>opsForHash().get(sessionKey(userId), sid);
+        if (encoded == null) {
+            return null;
+        }
+        try {
+            var session = mapper.readTree(encoded);
+            String parent = session.path("parent").asText("");
+            return "web".equals(session.path("client").asText()) && !parent.isEmpty() ? parent : null;
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("웹 세션 역직렬화 실패", e);
+        }
+    }
+
+    public void revokeAppForDevice(Long userId, String sid, String presented, boolean expired) {
+        execute(userId, "unused", "revokeAppForDevice", sid, "app", digest(presented), "", Boolean.toString(expired));
+    }
+
+    public boolean isActiveApp(Long userId, String sid) {
+        return activeApp.execute(redis, sessionKeys(userId, "unused"), sid) == 1;
     }
 
     public void revokeAll(Long userId) {
@@ -110,9 +143,7 @@ public class SessionTokenStore {
         var arguments = new java.util.ArrayList<String>(List.of(operation, sid, client, token, replacement,
                 Long.toString(properties.refreshTokenTtl().toSeconds())));
         arguments.addAll(List.of(extra));
-        long result = sessionScript.execute(redis,
-                List.of("auth:sessions:ROLE_USER:" + userId, "auth:blacklist:user:" + userId, thirdKey),
-                arguments.toArray());
+        long result = sessionScript.execute(redis, sessionKeys(userId, thirdKey), arguments.toArray());
         if (result == 1) {
             return;
         }
@@ -125,7 +156,21 @@ public class SessionTokenStore {
         if (result == 0) {
             throw new BusinessException(AuthErrorCode.REFRESH_TOKEN_NOT_FOUND);
         }
+        if (result == -4) {
+            throw new BusinessException(AuthErrorCode.INVALID_TOKEN);
+        }
+        if (result == -5) {
+            throw new BusinessException(AuthErrorCode.EXPIRED_TOKEN);
+        }
         throw new IllegalStateException("Unexpected session operation result");
+    }
+
+    private static List<String> sessionKeys(Long userId, String thirdKey) {
+        return List.of(sessionKey(userId), "auth:blacklist:user:" + userId, thirdKey);
+    }
+
+    private static String sessionKey(Long userId) {
+        return "auth:sessions:ROLE_USER:" + userId;
     }
 
     public static String digest(String value) {

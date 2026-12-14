@@ -61,4 +61,24 @@ class NotificationDeviceTest {
 
         assertThat(device.getMarketingConsentChangedAt()).isEqualTo(FIRST);
     }
+
+    @Test
+    void 세션이_기록된_연결은_회원과_세션이_모두_일치해야_한다() {
+        NotificationDevice device = new NotificationDevice();
+        device.linkUser(7L, "current-sid");
+
+        assertThat(device.isLinkedTo(8L, "current-sid")).isFalse();
+        assertThat(device.isLinkedTo(7L, "previous-sid")).isFalse();
+        assertThat(device.isLinkedTo(7L, null)).isFalse();
+        assertThat(device.isLinkedTo(7L, "current-sid")).isTrue();
+    }
+
+    @Test
+    void 기존_기기_연결은_회원이_일치하면_해제할_수_있다() {
+        NotificationDevice device = new NotificationDevice();
+        device.linkUser(7L, null);
+
+        assertThat(device.isLinkedTo(8L, "current-sid")).isFalse();
+        assertThat(device.isLinkedTo(7L, "current-sid")).isTrue();
+    }
 }

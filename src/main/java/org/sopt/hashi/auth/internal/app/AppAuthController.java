@@ -1,5 +1,6 @@
 package org.sopt.hashi.auth.internal.app;
 
+import io.swagger.v3.oas.annotations.Operation;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -56,17 +57,17 @@ public class AppAuthController {
         return SuccessResponse.of(AuthSuccessCode.TOKEN_REISSUED, service.reissue(request.refreshToken()));
     }
 
-    /**
-     * 이 앱 세션과 연결된 WebView 세션을 폐기한다. 별도 브라우저 및 다른 앱 세션은 유지한다.
-     * {@code X-Installation-Id} 헤더를 보내면 그 기기로 가던 이 회원의 알림 연결도 끊는다.
-     */
-    @ApiException(value = AuthErrorCode.class, codes = {"INVALID_TOKEN", "EXPIRED_TOKEN", "REFRESH_TOKEN_NOT_FOUND", "TOKEN_REUSE_DETECTED"})
+    @Operation(operationId = "logout_1", summary = "앱과 연결된 WebView 세션 폐기",
+            description = "설치 ID를 보내면 세션이 종료된 뒤에도 해당 기기의 회원 연결을 해제합니다.")
+    @ApiException(value = AuthErrorCode.class, codes = {
+        "INVALID_TOKEN", "EXPIRED_TOKEN", "REFRESH_TOKEN_NOT_FOUND", "TOKEN_REUSE_DETECTED", "SESSION_WRITE_FENCED"
+    })
     @ApiSuccess(value = AuthSuccessCode.class, codes = {"LOGOUT_SUCCESS"})
     @PostMapping(value = "/app/logout", consumes = MediaType.APPLICATION_JSON_VALUE)
     public SuccessResponse<Void> logout(
             @RequestHeader(value = LogoutEventPublisher.INSTALLATION_ID_HEADER, required = false) String installationId,
             @Valid @RequestBody AppRefreshRequest request) {
-        service.logout(request.refreshToken(), installationId);
+        service.logout(request.refreshToken(), LogoutEventPublisher.parseInstallationId(installationId));
         return SuccessResponse.of(AuthSuccessCode.LOGOUT_SUCCESS);
     }
 

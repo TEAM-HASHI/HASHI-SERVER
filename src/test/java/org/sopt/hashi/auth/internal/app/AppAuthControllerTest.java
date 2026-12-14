@@ -4,6 +4,7 @@ import org.sopt.hashi.auth.AppTokenResponse;
 import static org.hamcrest.Matchers.allOf;
 import static org.hamcrest.Matchers.containsString;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -11,6 +12,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -59,26 +61,35 @@ class AppAuthControllerTest {
     @MockitoBean TokenBlacklist blacklist;
 
     @Test
-    void 앱_재발급과_로그아웃은_본문을_받고_웹_쿠키를_변경하지_않는다() throws Exception {
+    void 앱_재발급은_본문을_받고_웹_쿠키를_변경하지_않는다() throws Exception {
         when(service.reissue("refresh")).thenReturn(new AppTokenResponse("a", "r", 1800, 1209600));
         mvc.perform(post("/api/v1/auth/app/reissue").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"refreshToken\":\"refresh\"}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.accessToken").value("a"))
                 .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE));
-        mvc.perform(post("/api/v1/auth/app/logout").contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"refreshToken\":\"refresh\"}"))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.code").value("AUTH-205"))
-                .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE));
-        org.mockito.Mockito.verify(service).logout("refresh", null);
     }
 
-    @Test
-    void 앱_로그아웃_요청의_설치_ID_헤더를_서비스로_넘긴다() throws Exception {
-        mvc.perform(post("/api/v1/auth/app/logout").contentType(MediaType.APPLICATION_JSON)
-                        .header("X-Installation-Id", "11111111-1111-4111-8111-111111111111")
-                        .content("{\"refreshToken\":\"refresh\"}"))
-                .andExpect(status().isOk());
-        org.mockito.Mockito.verify(service).logout("refresh", "11111111-1111-4111-8111-111111111111");
+    @ParameterizedTest
+    @CsvSource({
+        "11111111-1111-4111-8111-111111111111, 11111111-1111-4111-8111-111111111111",
+        "11111111-1111-1111-8111-111111111111,",
+        "invalid,",
+        ","
+    })
+    void 앱_로그아웃은_기존_본문과_성공_응답을_사용한다(String installationId, UUID expected) throws Exception {
+        var request = post("/api/v1/auth/app/logout").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"refreshToken\":\"refresh\"}");
+        if (installationId != null) {
+            request.header("X-Installation-Id", installationId);
+        }
+        mvc.perform(request)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.code").value("AUTH-205"))
+                .andExpect(jsonPath("$.data").isEmpty())
+                .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE))
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"));
+        verify(service).logout("refresh", expected);
     }
 
     @Test
@@ -172,7 +183,7 @@ class AppAuthControllerTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"reissue, refreshToken", "apple/login, authorizationCode"})
+    @CsvSource({"reissue, refreshToken", "logout, refreshToken", "apple/login, authorizationCode"})
     void 검증에_실패한_인증값은_응답에_노출되지_않는다(String path, String field) throws Exception {
         mvc.perform(post("/api/v1/auth/app/" + path).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"" + field + "\":\"" + "secret".repeat(700) + "\"}"))

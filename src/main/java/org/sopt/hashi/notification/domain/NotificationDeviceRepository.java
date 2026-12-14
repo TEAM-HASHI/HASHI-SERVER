@@ -1,11 +1,13 @@
 package org.sopt.hashi.notification.domain;
 
+import jakarta.persistence.LockModeType;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.domain.Limit;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -19,6 +21,13 @@ import org.springframework.transaction.annotation.Transactional;
 public interface NotificationDeviceRepository extends JpaRepository<NotificationDevice, Long> {
 
     Optional<NotificationDevice> findByInstallationId(UUID installationId);
+
+    @Query("SELECT d.id FROM NotificationDevice d WHERE d.installationId = :installationId")
+    Optional<Long> findIdByInstallationId(@Param("installationId") UUID installationId);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT d FROM NotificationDevice d WHERE d.id = :id")
+    Optional<NotificationDevice> findByIdForUpdate(@Param("id") Long id);
 
     boolean existsByInstallationId(UUID installationId);
 
@@ -43,19 +52,36 @@ public interface NotificationDeviceRepository extends JpaRepository<Notification
                        @Param("marketingConsent") boolean marketingConsent,
                        @Param("now") LocalDateTime now);
 
-    /** 같은 푸시 토큰을 가진 다른 기기들 — 재설치로 설치 ID가 바뀌면 옛 행에 같은 토큰이 남는다. */
-    @Query("""
-            SELECT d.id FROM NotificationDevice d
-            WHERE d.pushToken = :pushToken AND d.installationId <> :installationId
-            ORDER BY d.id
-            """)
-    List<Long> findOtherDeviceIdsByPushToken(@Param("pushToken") String pushToken,
-                                             @Param("installationId") UUID installationId);
+    @Query(value = "SELECT UTC_TIMESTAMP(6)", nativeQuery = true)
+    LocalDateTime currentDatabaseTime();
 
-    /** 그 기기가 아직 이 토큰을 갖고 있을 때만 지운다 — ID를 읽은 뒤 기기가 새 토큰을 등록했으면 건드리지 않는다. */
+    @Query("""
+            SELECT d.id AS id, d.pushTokenRegisteredAt AS registeredAt FROM NotificationDevice d
+            WHERE d.pushToken = :pushToken
+            ORDER BY d.pushTokenRegisteredAt DESC, d.id DESC
+            """)
+    List<PushTokenOwner> findPushTokenOwners(@Param("pushToken") String pushToken);
+
+    interface PushTokenOwner {
+        Long getId();
+        LocalDateTime getRegisteredAt();
+    }
+
     @Transactional
     @Modifying(flushAutomatically = true, clearAutomatically = true)
-    @Query("UPDATE NotificationDevice d SET d.pushToken = NULL WHERE d.id = :id AND d.pushToken = :pushToken")
+    @Query("""
+            UPDATE NotificationDevice d SET d.pushToken = NULL, d.pushTokenRegisteredAt = NULL
+            WHERE d.id = :id AND d.pushToken = :pushToken
+              AND (d.pushTokenRegisteredAt IS NULL OR d.pushTokenRegisteredAt < :registeredAt
+                   OR (d.pushTokenRegisteredAt = :registeredAt AND d.id < :registrantId))
+            """)
+    int clearOlderPushToken(@Param("id") Long id, @Param("pushToken") String pushToken,
+                            @Param("registeredAt") LocalDateTime registeredAt, @Param("registrantId") Long registrantId);
+
+    /** 그 기기가 아직 이 토큰을 갖고 있을 때만 지운다. */
+    @Transactional
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("UPDATE NotificationDevice d SET d.pushToken = NULL, d.pushTokenRegisteredAt = NULL WHERE d.id = :id AND d.pushToken = :pushToken")
     int clearPushToken(@Param("id") Long id, @Param("pushToken") String pushToken);
 
     /**
@@ -70,7 +96,14 @@ public interface NotificationDeviceRepository extends JpaRepository<Notification
             WHERE d.userId = :userId AND d.pushEnabled = true AND d.pushToken IS NOT NULL
               AND NOT EXISTS (
                   SELECT 1 FROM NotificationDevice newer
-                  WHERE newer.pushToken = d.pushToken AND newer.updatedAt > d.updatedAt)
+                  WHERE newer.pushToken = d.pushToken
+                    AND ((newer.pushTokenRegisteredAt IS NOT NULL
+                          AND (d.pushTokenRegisteredAt IS NULL
+                               OR newer.pushTokenRegisteredAt > d.pushTokenRegisteredAt
+                               OR (newer.pushTokenRegisteredAt = d.pushTokenRegisteredAt AND newer.id > d.id)))
+                         OR (newer.pushTokenRegisteredAt IS NULL AND d.pushTokenRegisteredAt IS NULL
+                             AND (newer.updatedAt > d.updatedAt
+                                  OR (newer.updatedAt = d.updatedAt AND newer.id > d.id)))))
             """)
     List<String> findPushTargetTokensByUserId(@Param("userId") Long userId);
 
@@ -106,6 +139,6 @@ public interface NotificationDeviceRepository extends JpaRepository<Notification
     /** 그 기기가 아직 이 사용자에 연결돼 있을 때만 끊는다 — 그 사이 다른 사용자가 로그인했으면 건드리지 않는다. */
     @Transactional
     @Modifying(flushAutomatically = true, clearAutomatically = true)
-    @Query("UPDATE NotificationDevice d SET d.userId = NULL WHERE d.id = :id AND d.userId = :userId")
+    @Query("UPDATE NotificationDevice d SET d.userId = NULL, d.appSessionId = NULL WHERE d.id = :id AND d.userId = :userId")
     int unlinkUser(@Param("id") Long id, @Param("userId") Long userId);
 }

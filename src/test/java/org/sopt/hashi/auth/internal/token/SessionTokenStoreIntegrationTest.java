@@ -71,6 +71,23 @@ class SessionTokenStoreIntegrationTest {
     }
 
     @Test
+    void 기기_해제용_로그아웃은_이미_종료된_세션을_받고_만료된_이전_토큰으로_활성_세션을_폐기하지_않는다() {
+        var bridge = prepareCode();
+        store.exchange(bridge, "code", VERIFIER, "child", "child-refresh");
+        store.rotate(7L, "app", "app", "refresh", "current");
+
+        assertThatThrownBy(() -> store.revokeAppForDevice(7L, "app", "refresh", true))
+                .hasFieldOrPropertyWithValue("errorCode", AuthErrorCode.EXPIRED_TOKEN);
+        assertThat(store.isActiveApp(7L, "app")).isTrue();
+
+        store.revokeAppForDevice(7L, "app", "current", true);
+        store.revokeAppForDevice(7L, "app", "current", false);
+        store.revokeAppForDevice(7L, "app", "refresh", true);
+        assertThat(store.isActiveApp(7L, "app")).isFalse();
+        assertThat(redis.opsForHash().keys(KEY)).isEmpty();
+    }
+
+    @Test
     void 코드_동시_교환은_한_요청만_성공한다() throws Exception {
         var first = prepareCode();
         store.exchange(first, "code", VERIFIER, "previous-child", "previous-refresh");
@@ -328,9 +345,13 @@ class SessionTokenStoreIntegrationTest {
             var dirty = redis.opsForHash().entries("dw3:dirty");
             assertThat(revision).isEqualTo(tracking ? "5" : null);
             assertThat(dirty).doesNotContainKey("dw3:gate");
+            assertThat(sessions.isActiveApp(7L, "app")).isTrue();
+            assertThat(values.get("dw3:sequence")).isEqualTo(revision);
 
             values.set("dw3:gate", "closed:7:" + owner);
             assertFenced(() -> sessions.rotate(7L, "app", "app", "parent", "next"));
+            assertFenced(() -> sessions.isActiveApp(7L, "app"));
+            assertFenced(() -> sessions.revokeAppForDevice(7L, "app", "parent", false));
             assertFenced(() -> sessions.exchange(bridge, "code", VERIFIER, "child", "child-refresh"));
             assertFenced(() -> sessions.revokeAll(7L));
             assertFenced(() -> refresh.rotate("ROLE_ADMIN", 1L, "admin", "new"));

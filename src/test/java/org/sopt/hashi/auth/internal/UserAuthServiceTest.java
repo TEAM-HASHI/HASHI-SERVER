@@ -148,6 +148,22 @@ class UserAuthServiceTest {
     }
 
     @Test
+    void 웹뷰_로그아웃_이벤트에는_부모_앱_세션을_담는다() {
+        String installationId = "11111111-1111-4111-8111-111111111111";
+        String webSid = "22222222-2222-4222-8222-222222222222";
+        String appSid = "33333333-3333-4333-8333-333333333333";
+        Mockito.when(jwtProvider.parse("webRefresh")).thenReturn(
+                new JwtProvider.JwtClaims(7L, AuthRoles.USER, JwtProvider.TYPE_REFRESH, webSid, "web"));
+        Mockito.when(sessions.webSessionParent(7L, webSid)).thenReturn(appSid);
+
+        service.logout("webRefresh", installationId);
+
+        var order = Mockito.inOrder(sessions, logoutEvents);
+        order.verify(sessions).revoke(7L, webSid, "web", "webRefresh");
+        order.verify(logoutEvents).publish(7L, installationId, appSid);
+    }
+
+    @Test
     @DisplayName("거부된 로그아웃은 이벤트를 발행하지 않는다")
     void 거부된_로그아웃_이벤트_미발행() {
         given(jwtProvider.parse("adminRefresh"))

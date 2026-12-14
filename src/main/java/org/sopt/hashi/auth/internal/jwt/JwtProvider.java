@@ -67,36 +67,53 @@ public class JwtProvider {
 
     /** 서명·만료 검증 후 클레임을 파싱한다. 만료는 EXPIRED_TOKEN, 그 외 위변조·형식 오류는 INVALID_TOKEN. */
     public JwtClaims parse(String token) {
+        return parse(token, false).claims();
+    }
+
+    public LogoutClaims parseForAppLogout(String token) {
+        return parse(token, true);
+    }
+
+    private LogoutClaims parse(String token, boolean allowExpired) {
         try {
-            Claims claims = Jwts.parser()
-                    .verifyWith(secretKey)
-                    .build()
-                    .parseSignedClaims(token)
-                    .getPayload();
-            String role = claims.get(CLAIM_ROLE, String.class);
-            String type = claims.get(CLAIM_TYPE, String.class);
-            if (role == null || type == null) {
-                // 서명은 유효하나 우리 발급 구조가 아닌 토큰 — 필터의 권한 매핑에서 500이 나지 않도록 여기서 차단
-                throw new BusinessException(AuthErrorCode.INVALID_TOKEN);
+            try {
+                Claims claims = Jwts.parser().verifyWith(secretKey).build().parseSignedClaims(token).getPayload();
+                return new LogoutClaims(readClaims(claims), false);
+            } catch (ExpiredJwtException e) {
+                if (!allowExpired) {
+                    throw new BusinessException(AuthErrorCode.EXPIRED_TOKEN, e);
+                }
+                Claims claims = e.getClaims();
+                Date notBefore = claims.getNotBefore();
+                if (notBefore != null && notBefore.after(new Date())) {
+                    throw new BusinessException(AuthErrorCode.INVALID_TOKEN);
+                }
+                return new LogoutClaims(readClaims(claims), true);
             }
-            String sid = claims.get("sid", String.class);
-            String client = claims.get("client", String.class);
-            if ((sid != null && !sid.matches("[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}"))
-                    || (client != null && !"app".equals(client) && !"web".equals(client))
-                    || ("app".equals(client) && sid == null && !TYPE_ONBOARDING.equals(type))) {
-                throw new BusinessException(AuthErrorCode.INVALID_TOKEN);
-            }
-            long subject = Long.parseLong(claims.getSubject());
-            if (TYPE_ONBOARDING.equals(type) && (!AuthRoles.ONBOARDING.equals(role) || subject == 0
-                    || (subject < 0 && !"app".equals(client)))) {
-                throw new BusinessException(AuthErrorCode.INVALID_TOKEN);
-            }
-            return new JwtClaims(subject, role, type, sid, client, claims.getId());
-        } catch (ExpiredJwtException e) {
-            throw new BusinessException(AuthErrorCode.EXPIRED_TOKEN, e);
         } catch (JwtException | IllegalArgumentException e) {
             throw new BusinessException(AuthErrorCode.INVALID_TOKEN, e);
         }
+    }
+
+    private JwtClaims readClaims(Claims claims) {
+        String role = claims.get(CLAIM_ROLE, String.class);
+        String type = claims.get(CLAIM_TYPE, String.class);
+        if (role == null || type == null) {
+            throw new BusinessException(AuthErrorCode.INVALID_TOKEN);
+        }
+        String sid = claims.get("sid", String.class);
+        String client = claims.get("client", String.class);
+        if ((sid != null && !sid.matches("[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}"))
+                || (client != null && !"app".equals(client) && !"web".equals(client))
+                || ("app".equals(client) && sid == null && !TYPE_ONBOARDING.equals(type))) {
+            throw new BusinessException(AuthErrorCode.INVALID_TOKEN);
+        }
+        long subject = Long.parseLong(claims.getSubject());
+        if (TYPE_ONBOARDING.equals(type) && (!AuthRoles.ONBOARDING.equals(role) || subject == 0
+                || (subject < 0 && !"app".equals(client)))) {
+            throw new BusinessException(AuthErrorCode.INVALID_TOKEN);
+        }
+        return new JwtClaims(subject, role, type, sid, client, claims.getId());
     }
 
     private String createToken(Long userId, String role, String type, Duration ttl) {
@@ -147,4 +164,6 @@ public class JwtProvider {
             return TYPE_ONBOARDING.equals(type);
         }
     }
+
+    public record LogoutClaims(JwtClaims claims, boolean expired) { }
 }

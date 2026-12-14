@@ -34,7 +34,7 @@ WebView의 URL과 메시지 출처는 RN에서 허용 목록으로 확인한다.
 | 경로 | 인증 입력 | 결과 |
 | --- | --- | --- |
 | `/api/v1/auth/app/reissue` | 본문 `{"refreshToken":"APP_REFRESH_TOKEN"}` | 새 앱 access/refresh 토큰과 만료 시간 |
-| `/api/v1/auth/app/logout` | 위와 같은 본문 | 해당 앱과 연결된 WebView의 리프레시 세션 폐기 |
+| `/api/v1/auth/app/logout` | 같은 본문과 선택 헤더 `X-Installation-Id` | 해당 앱과 연결된 WebView의 리프레시 세션 폐기. 유효한 설치 ID를 보내면 이 세션의 알림 기기 연결 해제 |
 | 기존 `/api/v1/auth/reissue` | 웹 refresh 쿠키 | 기존 Authorization 헤더와 새 refresh 쿠키 |
 | 기존 `/api/v1/auth/logout` | 웹 refresh 쿠키 | 해당 웹 세션만 폐기 |
 
@@ -45,6 +45,10 @@ WebView의 URL과 메시지 출처는 RN에서 허용 목록으로 확인한다.
 앱 세션 하나에는 활성 WebView refresh 세션을 하나만 둔다. 코드와 verifier 검증에 성공한 교환은 같은 부모 앱의 이전 WebView 세션을 새 세션으로 원자적으로 교체한다. 잘못되거나 재사용한 코드의 교환은 현재 WebView 세션을 폐기하지 않는다. 다른 앱에 연결된 WebView와 별도 브라우저 세션은 유지한다. 앱이 여러 WebView를 동시에 사용한다면 가장 최근에 연결한 WebView만 refresh를 재발급할 수 있으므로 하나의 인증용 WebView/쿠키 저장소를 공유해야 한다. 기존 access 토큰의 만료 정책은 아래 로그아웃 정책과 같다.
 
 로그아웃은 기존 정책대로 **refresh를 폐기**한다. 이미 발급한 access는 최대 30분간 유효하므로 앱/WebView에서 보관한 access도 지우고 보호된 화면을 닫아야 한다. 다만 로그아웃한 앱 access로 새 WebView 코드를 발급하는 것은 서버가 거절한다. 회원 탈퇴는 기존 사용자 차단 목록과 모든 세션 폐기로 access와 refresh를 모두 차단한다.
+
+앱에서 알림 기기를 등록할 때 앱 access 토큰과 `X-Installation-Id`를 보낸다. 서버는 그 앱 세션이 활성일 때 회원 연결에 세션 ID를 기록한다. 서명이 유효한 앱 access 토큰의 세션이 Redis에서 종료됐으면 등록 요청은 기기를 갱신하지 않는다. 이미 회원에 연결된 기기의 푸시 토큰을 바꾸려면 로그인 상태로 등록해야 한다. 로그아웃할 때 같은 설치 ID와 앱 refresh 토큰을 보내면 세션이 만료되거나 이미 폐기됐어도 연결을 끊을 수 있다. 서명과 토큰 유형을 검증한 뒤 기기의 회원과 세션을 대조한다. 이미 끊어진 기기는 같은 요청에 `200 / AUTH-205`와 `data: null`을 받는다.
+
+로그아웃 응답을 받기 전에 요청이 실패하면 같은 설치 ID와 refresh 토큰으로 재시도할 수 있다. 이전에 회전한 refresh가 만료됐고 그 세션이 아직 활성이라면 현재 refresh를 사용한다.
 
 ## 서버 설정과 저장
 

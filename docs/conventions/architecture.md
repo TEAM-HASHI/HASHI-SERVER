@@ -161,6 +161,7 @@
 ## 6. 이벤트
 
 - **MUST**: 일반적인 모듈 이벤트 구독은 `@ApplicationModuleListener`로 처리한다.
+- 앱 로그아웃의 `AppDeviceLoggedOutEvent`는 알림 기기 연결 해제 커밋을 성공 응답에 포함하는 동기 이벤트다. 알림 모듈이 연결을 해제하고 실패를 요청에 전달한다. [ADR 0006](../adr/0006-notification-push-delivery.md)을 따른다.
 - 식당 상세 GET의 `RestaurantViewedEvent`는 조회가 끝난 뒤 요청 스레드에서 `@EventListener`로 처리한다. 바로 다음 최근 목록에 반영하기 위해 로그인 회원의 이력만 별도 트랜잭션에 저장하며, 저장 실패 시 상세 응답은 반환한다. 이 조회 신호는 영속 발행·재시도 대상에서 제외한다.
 - **MUST**: 외부 broker publisher처럼 DB commit 뒤 listener transaction 밖에서 network I/O를
   수행해야 하는 adapter는 관련 ADR에 근거를 남긴 경우에만 예외로 고정 ID의 `@Async`
@@ -202,7 +203,8 @@
 
 - **MUST**: `auth`는 `@Modulithic(sharedModules = "auth")`로 등록한다(횡단 관심사).
 - **MUST**: 인증 **강제**는 Spring Security 필터 체인이 담당한다. 도메인 모듈은 `auth.internal`을 import하지 않고, `auth`가 공개한 `CurrentUserProvider`로 현재 사용자를 읽는다(`SecurityContextHolder` 직접 접근 금지). 미디어 소유권 확인이나 온보딩 계정별 연락처 인증 한도처럼 인증 주체가 필요한 기능은 `CurrentActorProvider`를 사용한다.
-- **MUST**: 의존 방향은 **도메인 → auth**다. 현재 공개 지점은 `CurrentUserProvider`, `CurrentActorProvider`, `AuthAccountPort`, `AdminAccountPort`다. **`auth`는 어떤 도메인 모듈도 되참조하지 않는다**(순환 방지). auth가 도메인을 관찰해야 하면 **이벤트**로 붙이되, 회원 삭제와 인증 계정 정리처럼 **함께 커밋돼야 하는** 처리는 도메인이 `AuthAccountPort`를 호출한다(탈퇴 — `auth.md` §3). 상세는 `auth.md` §1 참조.
+- **MUST**: 의존 방향은 **도메인 → auth**다. 현재 공개 지점은 `CurrentUserProvider`, `CurrentActorProvider`, `AuthAccountPort`, `AdminAccountPort`, `AppSessionPort`다. **`auth`는 어떤 도메인 모듈도 되참조하지 않는다**(순환 방지). auth가 도메인을 관찰해야 하면 **이벤트**로 붙이되, 회원 삭제와 인증 계정 정리처럼 **함께 커밋돼야 하는** 처리는 도메인이 `AuthAccountPort`를 호출한다(탈퇴 — `auth.md` §3). 상세는 `auth.md` §1 참조.
+- **MUST**: `AppSessionPort`는 알림 모듈의 기기 등록에서 현재 앱 세션을 조회하고 유효성을 확인하는 읽기 전용 계약이다. 세션의 발급과 폐기는 auth가 담당한다.
 - **MUST**: `AdminAccountPort`는 관리자 화면의 확인자 표시에만 사용하는 읽기 전용 capability다. `admin` 진입점이 저장된 관리자 ID 목록으로 현재 로그인 ID를 일괄 조회하며, 포트도 ADMIN 인증을 확인한다. 계정 엔티티·비밀번호는 공개하지 않고 없는 계정은 제외한다. 회원 계정 연결·탈퇴를 담당하는 `AuthAccountPort`와 구분한다.
 - **MUST NOT**: 도메인 모듈이 인증 로직을 직접 구현하지 않는다.
 - **MUST**: `admin`은 진입점 모듈로, **도메인 로직을 두지 않는다.** 각 컨텍스트의 `Port`로 위임만 한다.
@@ -247,7 +249,7 @@ media → auth, shared                  (actor 조회와 인프라 공통 계약
 모든 도메인 → shared (OPEN)
 point → user                         (UserWithdrawnEvent 구독 — 포인트 소멸, FriendInviteReward 구현 — 가입 보상)
 notification → user                  (UserPort.lockActiveUser로 기기 연결·소식 알림 생성 시 활성 회원 확인, UserWithdrawnEvent 구독 — 탈퇴 회원의 기기 연결 해제와 소식 알림 삭제. 어떤 모듈도 notification을 의존하지 않는다)
-notification → auth                  (CurrentUserProvider로 로그인 사용자 확인, UserLoggedOutEvent 구독 — 로그아웃한 기기의 연결 해제와 미완료 publication 재제출; auth는 발행만 하고 notification을 알지 못한다)
+notification → auth                  (CurrentUserProvider와 AppSessionPort로 기기 등록 주체 확인. AppDeviceLoggedOutEvent로 앱 기기 연결 동기 해제, UserLoggedOutEvent로 웹 기기 연결 비동기 해제)
 notification → reservation           (ReservationProgressEvent 구독 — 예약 진행 소식 알림 생성, ReservationPort로 입금 기한 임박·방문 전날·리뷰 작성 안내의 대상 예약 조회; reservation은 발행만 하고 notification을 알지 못한다)
 notification → review                (ReviewRewardedEvent 구독 — 포인트 지급 소식 알림 생성, ReviewPort로 리뷰 작성 여부 확인; review는 발행만 하고 notification을 알지 못한다)
 notification → support               (NoticePushRequestedEvent 구독 — 운영자가 발송을 선택한 공지의 푸시 발송; support는 발행만 하고 notification을 알지 못한다)
