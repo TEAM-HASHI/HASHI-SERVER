@@ -22,6 +22,7 @@ public enum AdminSuccessCode implements SuccessCode {
     NOTICE_UPDATED(HttpStatus.OK, "ADMIN-208", "공지사항 수정 완료"),
     NOTICE_PUBLISHED(HttpStatus.OK, "ADMIN-209", "공지사항 게시 완료"),
     NOTICE_DELETED(HttpStatus.OK, "ADMIN-210", "공지사항 삭제 완료"),
+    NOTICE_PUSH_REQUESTED(HttpStatus.ACCEPTED, "ADMIN-222", "공지사항 푸시 발송 요청 완료"),
     TERMS_CREATED(HttpStatus.CREATED, "ADMIN-211", "이용약관 초안 저장 완료"),
     TERMS_UPDATED(HttpStatus.OK, "ADMIN-212", "이용약관 초안 수정 완료"),
     TERMS_PUBLISHED(HttpStatus.OK, "ADMIN-213", "이용약관 게시 완료"),
