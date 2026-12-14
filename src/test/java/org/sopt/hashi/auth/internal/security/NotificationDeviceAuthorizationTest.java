@@ -4,19 +4,27 @@ import static org.hamcrest.Matchers.hasItem;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.sopt.hashi.auth.internal.jwt.JwtProvider;
 import org.sopt.hashi.auth.internal.onboarding.OnboardingJwtIssuer;
 import org.sopt.hashi.auth.internal.token.OnboardingTokenStore;
 import org.sopt.hashi.auth.internal.token.TokenBlacklist;
 import org.sopt.hashi.notification.dto.NotificationSettingsResponse;
 import org.sopt.hashi.notification.service.NotificationDeviceService;
+import org.sopt.hashi.notification.web.AppLogoutController;
 import org.sopt.hashi.notification.web.NotificationDeviceController;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
@@ -29,7 +37,7 @@ import org.springframework.test.web.servlet.MockMvc;
 
 /** 기기별 알림 설정 API가 비로그인에도 열려 있고, 설치 ID 헤더와 요청 검증이 계약대로 동작하는지 확인한다. */
 @WebMvcTest(
-        controllers = NotificationDeviceController.class,
+        controllers = {NotificationDeviceController.class, AppLogoutController.class},
         excludeFilters = @Filter(type = FilterType.ASSIGNABLE_TYPE, classes = OnboardingJwtIssuer.class))
 @Import({SecurityConfig.class, JwtAuthenticationFilter.class, JwtProvider.class,
         CookieUtil.class, OriginValidator.class,
@@ -63,6 +71,27 @@ class NotificationDeviceAuthorizationTest {
     OnboardingTokenStore onboardingTokenStore;
     @MockitoBean
     TokenBlacklist tokenBlacklist;
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = INSTALLATION_ID)
+    void 앱_로그아웃은_기존_본문과_성공_응답을_사용한다(String installationId) throws Exception {
+        for (int attempt = 0; attempt < 2; attempt++) {
+            var request = post("/api/v1/auth/app/logout").contentType("application/json")
+                    .content("{\"refreshToken\":\"refresh\"}");
+            if (installationId != null) {
+                request.header(HEADER, installationId);
+            }
+            mvc.perform(request)
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.success").value(true))
+                    .andExpect(jsonPath("$.code").value("AUTH-205"))
+                    .andExpect(jsonPath("$.data").isEmpty())
+                    .andExpect(header().doesNotExist("Set-Cookie"))
+                    .andExpect(header().string("Cache-Control", "no-store"));
+        }
+        verify(deviceService, times(2)).logoutApp("refresh", installationId);
+    }
 
     @Test
     void 비로그인_기기도_등록하고_설정을_조회하고_바꿀_수_있다() throws Exception {

@@ -54,6 +54,9 @@ public class NotificationDevice extends BaseTimeEntity {
     @Column(name = "user_id")
     private Long userId;
 
+    @Column(name = "app_session_id", length = 36)
+    private String appSessionId;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "platform", length = 20, nullable = false)
     private NotificationPlatform platform;
@@ -82,8 +85,13 @@ public class NotificationDevice extends BaseTimeEntity {
         this.pushToken = pushToken;
     }
 
-    public void linkUser(Long userId) {
+    public void linkUser(Long userId, String appSessionId) {
         this.userId = userId;
+        this.appSessionId = appSessionId;
+    }
+
+    public boolean isLinkedTo(Long userId, String appSessionId) {
+        return userId.equals(this.userId) && (this.appSessionId == null || this.appSessionId.equals(appSessionId));
     }
 
     public void changePushEnabled(boolean pushEnabled) {

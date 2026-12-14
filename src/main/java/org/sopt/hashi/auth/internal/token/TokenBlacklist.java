@@ -53,9 +53,9 @@ public class TokenBlacklist {
     private final RedisTemplate<String, Object> redisTemplate;
     private final JwtProperties properties;
     private final AuthRedisWrites writes;
-    private final AuthRedisWrites.WriteScript begin;
-    private final AuthRedisWrites.WriteScript commit;
-    private final AuthRedisWrites.WriteScript unblock;
+    private final AuthRedisWrites.Command begin;
+    private final AuthRedisWrites.Command commit;
+    private final AuthRedisWrites.Command unblock;
 
     public TokenBlacklist(RedisTemplate<String, Object> redisTemplate, JwtProperties properties,
             boolean trackMigration) {

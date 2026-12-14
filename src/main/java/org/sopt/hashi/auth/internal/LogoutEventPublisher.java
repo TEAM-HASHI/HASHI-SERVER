@@ -36,15 +36,21 @@ public class LogoutEventPublisher {
         this.transactionTemplate = new TransactionTemplate(transactionManager);
     }
 
+    static boolean identifiesDevice(String installationId) {
+        return installationId != null && INSTALLATION_ID_PATTERN.matcher(installationId).matches();
+    }
+
     public void publish(Long userId, String installationId) {
-        boolean identifiesDevice = installationId != null
-                && INSTALLATION_ID_PATTERN.matcher(installationId).matches();
-        if (!identifiesDevice) {
+        publish(userId, installationId, null);
+    }
+
+    public void publish(Long userId, String installationId, String appSessionId) {
+        if (!identifiesDevice(installationId)) {
             return;
         }
         try {
             transactionTemplate.executeWithoutResult(status ->
-                    eventPublisher.publishEvent(new UserLoggedOutEvent(userId, installationId)));
+                    eventPublisher.publishEvent(new UserLoggedOutEvent(userId, installationId, appSessionId)));
         } catch (RuntimeException e) {
             log.warn("로그아웃 이벤트 발행 실패 — 로그아웃은 완료됐고 알림 기기 연결만 남는다. userId={}, errorType={}",
                     userId, e.getClass().getSimpleName());

@@ -22,7 +22,10 @@ for id, s in pairs(sessions) do
 end
 local op, sid, client, token, replacement, ttl = ARGV[1], ARGV[2], ARGV[3], ARGV[4], ARGV[5], tonumber(ARGV[6])
 if op == 'revokeAll' then redis.call('DEL', KEYS[1]); return 1 end
-if redis.call('EXISTS', KEYS[2]) == 1 then return 0 end
+if redis.call('EXISTS', KEYS[2]) == 1 then
+    if op == 'revokeAppForDevice' then return -4 end
+    return 0
+end
 local function save(id, kind, hash, parent)
     if redis.call('HLEN', KEYS[1]) >= 128 and sessions[id] == nil then return -2 end
     local expires = now + ttl
@@ -42,6 +45,12 @@ if op == 'migrate' then
     return result
 end
 local current = sessions[sid]
+if op == 'revokeAppForDevice' then
+    if current == nil then return 1 end
+    if current.client ~= 'app' then return -4 end
+    if ARGV[7] == 'true' and current.token ~= token then return -5 end
+    op = 'revoke'
+end
 if current == nil or current.client ~= client then return 0 end
 if op == 'rotate' or op == 'revoke' then
     if current.token ~= token then removeGroup(sid); return -1 end

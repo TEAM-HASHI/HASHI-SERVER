@@ -1,11 +1,10 @@
 package org.sopt.hashi.auth.internal.app;
 
-import org.sopt.hashi.auth.internal.LogoutEventPublisher;
-import org.sopt.hashi.auth.internal.token.OnboardingTokenStore;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -16,12 +15,15 @@ import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.sopt.hashi.auth.AppSessionPort.AppSession;
+import org.sopt.hashi.auth.code.AuthErrorCode;
 import org.sopt.hashi.auth.internal.account.AuthAccountService;
 import org.sopt.hashi.auth.internal.account.AuthProvider;
 import org.sopt.hashi.auth.internal.jwt.AuthRoles;
 import org.sopt.hashi.auth.internal.jwt.JwtProperties;
 import org.sopt.hashi.auth.internal.jwt.JwtProvider;
 import org.sopt.hashi.auth.internal.kakao.KakaoAppClient;
+import org.sopt.hashi.auth.internal.token.OnboardingTokenStore;
 import org.sopt.hashi.auth.internal.token.SessionTokenStore;
 import org.sopt.hashi.auth.internal.token.TokenBlacklist;
 import org.sopt.hashi.shared.error.BusinessException;
@@ -34,9 +36,8 @@ class AppAuthServiceTest {
     private final JwtProvider jwt = new JwtProvider(properties);
     private final SessionTokenStore sessions = mock(SessionTokenStore.class);
     private final TokenBlacklist blacklist = mock(TokenBlacklist.class);
-    private final LogoutEventPublisher logoutEvents = mock(LogoutEventPublisher.class);
     private final OnboardingTokenStore onboarding = mock(OnboardingTokenStore.class);
-    private final AppAuthService service = new AppAuthService(kakao, accounts, jwt, properties, sessions, blacklist, logoutEvents, onboarding);
+    private final AppAuthService service = new AppAuthService(kakao, accounts, jwt, properties, sessions, blacklist, onboarding);
     private static final String SID = "01234567-1234-1234-1234-012345678901";
 
     @Test
@@ -110,19 +111,62 @@ class AppAuthServiceTest {
         assertThat(jwt.parse(result.refreshToken()).sid()).isEqualTo(SID);
         assertThat(result.refreshToken()).isNotEqualTo(refresh);
         verify(sessions).rotate(7L, SID, "app", refresh, result.refreshToken());
-        service.logout(result.refreshToken(), null);
+        service.logout(result.refreshToken(), false);
         verify(sessions).revoke(7L, SID, "app", result.refreshToken());
     }
 
     @Test
-    void 앱_로그아웃은_세션을_폐기한_뒤_로그아웃한_회원과_기기를_이벤트_발행기로_넘긴다() {
+    void 기기_해제용_앱_로그아웃은_폐기한_세션의_회원과_sid를_반환한다() {
         String refresh = jwt.createSessionRefreshToken(7L, SID, "app");
 
-        service.logout(refresh, "11111111-1111-4111-8111-111111111111");
+        assertThat(service.logout(refresh, true)).isEqualTo(new AppSession(7L, SID));
 
-        var order = org.mockito.Mockito.inOrder(sessions, logoutEvents);
-        order.verify(sessions).revoke(7L, SID, "app", refresh);
-        order.verify(logoutEvents).publish(7L, "11111111-1111-4111-8111-111111111111");
+        verify(sessions).revokeAppForDevice(7L, SID, refresh, false);
+    }
+
+    @Test
+    void 서명이_유효한_만료_리프레시는_기기_해제용_로그아웃에만_쓸_수_있다() {
+        var issuer = new JwtProvider(new JwtProperties(properties.secret(), properties.accessTokenTtl(),
+                Duration.ofSeconds(-10), properties.onboardingTokenTtl()));
+        String refresh = issuer.createSessionRefreshToken(7L, SID, "app");
+
+        assertThat(service.logout(refresh, true)).isEqualTo(new AppSession(7L, SID));
+        assertThatThrownBy(() -> service.logout(refresh, false))
+                .hasFieldOrPropertyWithValue("errorCode", AuthErrorCode.EXPIRED_TOKEN);
+        assertThatThrownBy(() -> service.reissue(refresh))
+                .hasFieldOrPropertyWithValue("errorCode", AuthErrorCode.EXPIRED_TOKEN);
+        verify(sessions).revokeAppForDevice(7L, SID, refresh, true);
+    }
+
+    @Test
+    void 다른_키로_서명된_만료_리프레시는_기기_해제용_로그아웃에서도_거부한다() {
+        var otherIssuer = new JwtProvider(new JwtProperties("different-test-secret-at-least-32-bytes",
+                properties.accessTokenTtl(), Duration.ofSeconds(-10), properties.onboardingTokenTtl()));
+        String refresh = otherIssuer.createSessionRefreshToken(7L, SID, "app");
+
+        assertThatThrownBy(() -> service.logout(refresh, true))
+                .hasFieldOrPropertyWithValue("errorCode", AuthErrorCode.INVALID_TOKEN);
+        verifyNoInteractions(sessions);
+    }
+
+    @Test
+    void 저장소가_폐기를_확인하지_못하면_기기_해제용_로그아웃은_실패한다() {
+        String refresh = jwt.createSessionRefreshToken(7L, SID, "app");
+        doThrow(new BusinessException(AuthErrorCode.SESSION_WRITE_FENCED))
+                .when(sessions).revokeAppForDevice(7L, SID, refresh, false);
+
+        assertThatThrownBy(() -> service.logout(refresh, true))
+                .hasFieldOrPropertyWithValue("errorCode", AuthErrorCode.SESSION_WRITE_FENCED);
+    }
+
+    @Test
+    void 탈퇴_계정은_기기_해제용_로그아웃도_거절한다() {
+        String refresh = jwt.createSessionRefreshToken(7L, SID, "app");
+        when(blacklist.isUserBlocked(7L)).thenReturn(true);
+
+        assertThatThrownBy(() -> service.logout(refresh, true))
+                .hasFieldOrPropertyWithValue("errorCode", AuthErrorCode.INVALID_TOKEN);
+        verifyNoInteractions(sessions);
     }
 
     @ParameterizedTest
@@ -137,7 +181,8 @@ class AppAuthServiceTest {
             default -> jwt.createOnboardingToken(7L);
         };
         assertThatThrownBy(() -> service.reissue(token)).isInstanceOf(BusinessException.class);
-        assertThatThrownBy(() -> service.logout(token, null)).isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> service.logout(token, false)).isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> service.logout(token, true)).isInstanceOf(BusinessException.class);
         verifyNoInteractions(sessions);
     }
 

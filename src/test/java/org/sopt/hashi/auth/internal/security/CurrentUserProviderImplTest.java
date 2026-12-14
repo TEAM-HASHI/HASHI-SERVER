@@ -11,6 +11,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.sopt.hashi.auth.AppSessionPort.AppSession;
 import org.sopt.hashi.shared.error.BusinessException;
 import org.sopt.hashi.shared.error.CommonErrorCode;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -46,6 +47,14 @@ class CurrentUserProviderImplTest {
 
         assertThat(provider.isAuthenticatedUser()).isTrue();
         assertThat(provider.currentUserId()).isEqualTo(7L);
+        assertThat(provider.currentAppSession()).isEmpty();
+    }
+
+    @Test
+    void 앱_회원의_세션_ID를_현재_앱_세션으로_반환한다() {
+        authenticateWith(new MemberPrincipal(7L, "sid"), AuthRoles.USER);
+
+        assertThat(provider.currentAppSession()).contains(new AppSession(7L, "sid"));
     }
 
     @Test

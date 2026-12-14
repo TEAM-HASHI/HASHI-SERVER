@@ -3,9 +3,11 @@ package org.sopt.hashi.notification.service;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.regex.Pattern;
 import lombok.extern.slf4j.Slf4j;
+import org.sopt.hashi.auth.AppSessionPort;
 import org.sopt.hashi.auth.CurrentUserProvider;
 import org.sopt.hashi.notification.code.NotificationErrorCode;
 import org.sopt.hashi.notification.domain.NotificationDevice;
@@ -46,17 +48,20 @@ public class NotificationDeviceService {
 
     private final NotificationDeviceRepository deviceRepository;
     private final CurrentUserProvider currentUserProvider;
+    private final AppSessionPort appSessions;
     private final UserPort userPort;
     private final Clock clock;
     private final TransactionTemplate transaction;
 
     public NotificationDeviceService(NotificationDeviceRepository deviceRepository,
                                      CurrentUserProvider currentUserProvider,
+                                     AppSessionPort appSessions,
                                      UserPort userPort,
                                      @Qualifier("japanClock") Clock clock,
                                      PlatformTransactionManager transactionManager) {
         this.deviceRepository = deviceRepository;
         this.currentUserProvider = currentUserProvider;
+        this.appSessions = appSessions;
         this.userPort = userPort;
         this.clock = clock;
         this.transaction = new TransactionTemplate(transactionManager);
@@ -67,10 +72,10 @@ public class NotificationDeviceService {
      *
      * <p>로그인 상태로 호출하면 기기를 그 사용자에 연결한다. 비로그인 호출은 기존 연결을 건드리지 않는다 —
      * 만료된 액세스 토큰도 이 공개 경로에서는 비로그인으로 보이므로, 그때마다 연결을 끊으면 로그인한 기기가
-     * 예약 알림을 놓친다. 연결 해제는 로그아웃·탈퇴 이벤트로만 한다.
+     * 예약 알림을 놓친다. 연결은 로그아웃이나 탈퇴로 해제한다.
      *
      * <p>행 생성, 다른 기기의 같은 토큰 정리, 이 기기 갱신을 각각 따로 커밋한다. 한 트랜잭션이 여러 행의 락을
-     * 쥐면 같은 기기·같은 토큰의 요청이 겹칠 때 서로를 기다리다 데드락이 나는데, 단계마다 한 행만 잠그고 바로
+     * 쥐면 같은 기기·같은 토큰의 요청이 겹칠 때 서로를 기다리다 데드락이 나는데, 단계마다 기기 행 하나만 잠그고 바로
      * 풀면 기다릴 뿐 교착되지 않는다. 중간에 실패해도 초기값 행이 남거나 옛 기기의 토큰만 지워진 상태라,
      * 다음 등록 요청이 그대로 이어서 처리한다. 바깥 트랜잭션에 합류하면 단계별 커밋이 깨지므로 항상 트랜잭션
      * 밖에서 실행한다.
@@ -120,7 +125,14 @@ public class NotificationDeviceService {
     private NotificationSettingsResponse applyRegistration(UUID installationId,
                                                            RegisterNotificationDeviceRequest request,
                                                            LocalDateTime now, boolean created) {
-        NotificationDevice device = findDevice(installationId);
+        var appSession = appSessions.currentAppSession().orElse(null);
+        Long userId = appSession != null ? appSession.userId()
+                : currentUserProvider.isAuthenticatedUser() ? currentUserProvider.currentUserId() : null;
+        // 회원 행을 먼저 잠근 뒤 기기 행을 잠근다. 기기 락 안에서 앱 세션을 확인해야 로그아웃과 순서가 맞는다.
+        boolean activeUser = userId != null && userPort.lockActiveUser(userId);
+        NotificationDevice device = (activeUser ? findDeviceForUpdate(installationId)
+                : deviceRepository.findByInstallationId(installationId))
+                .orElseThrow(() -> new BusinessException(NotificationErrorCode.DEVICE_NOT_FOUND));
         device.changePlatform(request.platform());
         if (request.pushToken() != null) {
             device.registerPushToken(request.pushToken());
@@ -128,26 +140,19 @@ public class NotificationDeviceService {
         if (request.marketingConsent() != null) {
             device.changeMarketingConsent(request.marketingConsent(), now);
         }
-        if (currentUserProvider.isAuthenticatedUser()) {
-            linkActiveUser(device, currentUserProvider.currentUserId());
+        if (activeUser) {
+            if (appSession != null) {
+                if (appSessions.isActive(appSession)) {
+                    device.linkUser(userId, appSession.sid());
+                }
+            } else if (!userId.equals(device.getUserId())) {
+                device.linkUser(userId, null);
+            }
         }
         if (created) {
             log.info("알림 기기 등록. deviceId={}, platform={}", device.getId(), device.getPlatform());
         }
         return NotificationSettingsResponse.from(device);
-    }
-
-    /**
-     * 연결이 바뀔 때만 회원 행을 잠그고 활성 회원인지 확인한다(architecture.md §8). 탈퇴 직전에 인증을 통과한
-     * 요청이 탈퇴 정리 뒤에 연결을 남기면, 탈퇴한 회원은 로그아웃할 수 없어 그 연결을 끊을 기회가 없다.
-     */
-    private void linkActiveUser(NotificationDevice device, Long userId) {
-        if (userId.equals(device.getUserId())) {
-            return;
-        }
-        if (userPort.lockActiveUser(userId)) {
-            device.linkUser(userId);
-        }
     }
 
     @Transactional(readOnly = true)
@@ -171,25 +176,30 @@ public class NotificationDeviceService {
         return NotificationSettingsResponse.from(device);
     }
 
-    /**
-     * 로그아웃한 기기와 사용자의 연결을 끊는다 — 끊지 않으면 이전 사용자의 예약 알림이 이 기기로 계속 간다.
-     * 설정 값은 기기에 속하므로 유지한다.
-     *
-     * <p>설치 ID는 로그아웃 요청이 보낸 검증되지 않은 값이다. 그 기기가 로그아웃한 회원에 연결돼 있을 때만 끊어,
-     * 남의 설치 ID를 보내도 다른 회원의 연결은 건드리지 못하게 한다. 형식이 틀렸거나 등록되지 않은 기기면
-     * 끊을 연결이 없으므로 그대로 끝낸다(다시 실행해도 결과가 같다).
-     */
-    @Transactional
-    public void unlinkLoggedOutUser(Long userId, String rawInstallationId) {
-        boolean isValid = rawInstallationId != null
-                && INSTALLATION_ID_PATTERN.matcher(rawInstallationId).matches();
-        if (!isValid) {
-            return;
+    public void logoutApp(String refreshToken, String rawInstallationId) {
+        UUID installationId = installationIdOrNull(rawInstallationId);
+        var session = appSessions.logout(refreshToken, installationId != null);
+        if (installationId != null) {
+            transaction.executeWithoutResult(status -> unlinkDevice(installationId, session.userId(), session.sid()));
         }
-        // 조건부 UPDATE로 끊는다 — 읽은 뒤 다른 회원이 이 기기에 로그인했으면 그 연결을 지우지 않는다
-        deviceRepository.findByInstallationId(UUID.fromString(rawInstallationId))
-                .filter(device -> userId.equals(device.getUserId()))
+    }
+
+    @Transactional
+    public void unlinkLoggedOutUser(Long userId, String rawInstallationId, String appSessionId) {
+        UUID installationId = installationIdOrNull(rawInstallationId);
+        if (installationId != null) {
+            unlinkDevice(installationId, userId, appSessionId);
+        }
+    }
+
+    private void unlinkDevice(UUID installationId, Long userId, String appSessionId) {
+        findDeviceForUpdate(installationId)
+                .filter(device -> device.isLinkedTo(userId, appSessionId))
                 .ifPresent(device -> deviceRepository.unlinkUser(device.getId(), userId));
+    }
+
+    private Optional<NotificationDevice> findDeviceForUpdate(UUID installationId) {
+        return deviceRepository.findIdByInstallationId(installationId).flatMap(deviceRepository::findByIdForUpdate);
     }
 
     /** 탈퇴한 회원의 모든 기기에서 연결을 끊는다. 다시 실행해도 결과가 같다(멱등). */
@@ -215,11 +225,15 @@ public class NotificationDeviceService {
     }
 
     private UUID parseInstallationId(String rawInstallationId) {
-        boolean isValid = rawInstallationId != null
-                && INSTALLATION_ID_PATTERN.matcher(rawInstallationId).matches();
-        if (!isValid) {
+        UUID installationId = installationIdOrNull(rawInstallationId);
+        if (installationId == null) {
             throw new BusinessException(NotificationErrorCode.INVALID_INSTALLATION_ID);
         }
-        return UUID.fromString(rawInstallationId);
+        return installationId;
+    }
+
+    private UUID installationIdOrNull(String rawInstallationId) {
+        return rawInstallationId != null && INSTALLATION_ID_PATTERN.matcher(rawInstallationId).matches()
+                ? UUID.fromString(rawInstallationId) : null;
     }
 }

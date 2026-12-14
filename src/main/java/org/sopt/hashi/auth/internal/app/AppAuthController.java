@@ -8,7 +8,6 @@ import jakarta.validation.constraints.Size;
 import org.sopt.hashi.auth.AppTokenResponse;
 import org.sopt.hashi.auth.code.AuthErrorCode;
 import org.sopt.hashi.auth.code.AuthSuccessCode;
-import org.sopt.hashi.auth.internal.LogoutEventPublisher;
 import org.sopt.hashi.auth.internal.security.CookieUtil;
 import org.sopt.hashi.auth.internal.security.OriginValidator;
 import org.sopt.hashi.shared.error.BusinessException;
@@ -54,20 +53,6 @@ public class AppAuthController {
     @PostMapping(value = "/app/reissue", consumes = MediaType.APPLICATION_JSON_VALUE)
     public SuccessResponse<AppTokenResponse> reissue(@Valid @RequestBody AppRefreshRequest request) {
         return SuccessResponse.of(AuthSuccessCode.TOKEN_REISSUED, service.reissue(request.refreshToken()));
-    }
-
-    /**
-     * 이 앱 세션과 연결된 WebView 세션을 폐기한다. 별도 브라우저 및 다른 앱 세션은 유지한다.
-     * {@code X-Installation-Id} 헤더를 보내면 그 기기로 가던 이 회원의 알림 연결도 끊는다.
-     */
-    @ApiException(value = AuthErrorCode.class, codes = {"INVALID_TOKEN", "EXPIRED_TOKEN", "REFRESH_TOKEN_NOT_FOUND", "TOKEN_REUSE_DETECTED"})
-    @ApiSuccess(value = AuthSuccessCode.class, codes = {"LOGOUT_SUCCESS"})
-    @PostMapping(value = "/app/logout", consumes = MediaType.APPLICATION_JSON_VALUE)
-    public SuccessResponse<Void> logout(
-            @RequestHeader(value = LogoutEventPublisher.INSTALLATION_ID_HEADER, required = false) String installationId,
-            @Valid @RequestBody AppRefreshRequest request) {
-        service.logout(request.refreshToken(), installationId);
-        return SuccessResponse.of(AuthSuccessCode.LOGOUT_SUCCESS);
     }
 
     /** 앱 access 토큰으로 60초 일회용 코드를 발급한다. codeChallenge는 verifier의 SHA-256 Base64url 값이다. */

@@ -1,10 +1,12 @@
 package org.sopt.hashi.notification.domain;
 
+import jakarta.persistence.LockModeType;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -18,6 +20,13 @@ import org.springframework.transaction.annotation.Transactional;
 public interface NotificationDeviceRepository extends JpaRepository<NotificationDevice, Long> {
 
     Optional<NotificationDevice> findByInstallationId(UUID installationId);
+
+    @Query("SELECT d.id FROM NotificationDevice d WHERE d.installationId = :installationId")
+    Optional<Long> findIdByInstallationId(@Param("installationId") UUID installationId);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT d FROM NotificationDevice d WHERE d.id = :id")
+    Optional<NotificationDevice> findByIdForUpdate(@Param("id") Long id);
 
     boolean existsByInstallationId(UUID installationId);
 
@@ -82,6 +91,6 @@ public interface NotificationDeviceRepository extends JpaRepository<Notification
     /** 그 기기가 아직 이 사용자에 연결돼 있을 때만 끊는다 — 그 사이 다른 사용자가 로그인했으면 건드리지 않는다. */
     @Transactional
     @Modifying(flushAutomatically = true, clearAutomatically = true)
-    @Query("UPDATE NotificationDevice d SET d.userId = NULL WHERE d.id = :id AND d.userId = :userId")
+    @Query("UPDATE NotificationDevice d SET d.userId = NULL, d.appSessionId = NULL WHERE d.id = :id AND d.userId = :userId")
     int unlinkUser(@Param("id") Long id, @Param("userId") Long userId);
 }

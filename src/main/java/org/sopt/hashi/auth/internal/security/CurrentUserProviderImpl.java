@@ -1,8 +1,10 @@
 package org.sopt.hashi.auth.internal.security;
+
+import java.util.Optional;
+import org.sopt.hashi.auth.AppSessionPort.AppSession;
+import org.sopt.hashi.auth.CurrentUserProvider;
 import org.sopt.hashi.auth.internal.jwt.AuthRoles;
 import org.sopt.hashi.auth.internal.jwt.MemberPrincipal;
-
-import org.sopt.hashi.auth.CurrentUserProvider;
 import org.sopt.hashi.shared.error.BusinessException;
 import org.sopt.hashi.shared.error.CommonErrorCode;
 import org.springframework.security.core.Authentication;
@@ -17,22 +19,32 @@ class CurrentUserProviderImpl implements CurrentUserProvider {
 
     @Override
     public Long currentUserId() {
-        if (!isAuthenticatedUser()) {
-            throw new BusinessException(CommonErrorCode.UNAUTHORIZED);
-        }
-        return ((MemberPrincipal) SecurityContextHolder.getContext().getAuthentication().getPrincipal()).userId();
+        return currentMember().orElseThrow(() -> new BusinessException(CommonErrorCode.UNAUTHORIZED)).userId();
     }
 
     @Override
     public boolean isAuthenticatedUser() {
+        return currentMember().isPresent();
+    }
+
+    Optional<AppSession> currentAppSession() {
+        return currentMember()
+                .filter(member -> member.appSessionId() != null)
+                .map(member -> new AppSession(member.userId(), member.appSessionId()));
+    }
+
+    private Optional<MemberPrincipal> currentMember() {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
         // 정식 로그인 회원만 인정한다 — 익명(anonymousUser)·온보딩(OnboardingPrincipal)은 principal 타입으로,
         // 어드민은 권한(ROLE_ADMIN)으로 걸러진다. 어드민 토큰도 MemberPrincipal을 쓰므로 타입만 보면 adminId가
         // userId로 오인되어 회원 전용 조회(좋아요 여부 등)가 남의 데이터를 볼 수 있다.
-        return authentication != null
+        if (authentication != null
                 && authentication.isAuthenticated()
-                && authentication.getPrincipal() instanceof MemberPrincipal
-                && hasUserRole(authentication);
+                && authentication.getPrincipal() instanceof MemberPrincipal member
+                && hasUserRole(authentication)) {
+            return Optional.of(member);
+        }
+        return Optional.empty();
     }
 
     private boolean hasUserRole(Authentication authentication) {
