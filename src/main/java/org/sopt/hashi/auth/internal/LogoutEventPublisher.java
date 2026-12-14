@@ -1,5 +1,6 @@
 package org.sopt.hashi.auth.internal;
 
+import java.util.UUID;
 import java.util.regex.Pattern;
 import lombok.extern.slf4j.Slf4j;
 import org.sopt.hashi.auth.UserLoggedOutEvent;
@@ -9,7 +10,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * 로그아웃 이벤트 발행. 로그아웃 자체는 Redis 세션만 다뤄 DB 트랜잭션이 없는데, 모듈 이벤트 리스너는 커밋 이후에
+ * 웹 로그아웃 이벤트 발행. 로그아웃 자체는 Redis 세션만 다뤄 DB 트랜잭션이 없는데, 모듈 이벤트 리스너는 커밋 이후에
  * 실행되고 Event Publication Registry도 발행 트랜잭션에 기록되므로 발행만 트랜잭션으로 감싼다.
  *
  * <p>발행은 로그아웃의 부가 처리다. 기기를 밝히지 않은 로그아웃은 DB에 닿지 않고 끝내고, 발행이 실패해도 예외를
@@ -38,6 +39,10 @@ public class LogoutEventPublisher {
 
     static boolean identifiesDevice(String installationId) {
         return installationId != null && INSTALLATION_ID_PATTERN.matcher(installationId).matches();
+    }
+
+    public static UUID parseInstallationId(String installationId) {
+        return identifiesDevice(installationId) ? UUID.fromString(installationId) : null;
     }
 
     public void publish(Long userId, String installationId) {

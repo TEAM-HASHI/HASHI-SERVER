@@ -12,10 +12,11 @@ import static org.mockito.Mockito.when;
 
 import java.time.Duration;
 import java.util.Optional;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.sopt.hashi.auth.AppSessionPort.AppSession;
+import org.sopt.hashi.auth.AppDeviceLoggedOutEvent;
 import org.sopt.hashi.auth.code.AuthErrorCode;
 import org.sopt.hashi.auth.internal.account.AuthAccountService;
 import org.sopt.hashi.auth.internal.account.AuthProvider;
@@ -27,6 +28,7 @@ import org.sopt.hashi.auth.internal.token.OnboardingTokenStore;
 import org.sopt.hashi.auth.internal.token.SessionTokenStore;
 import org.sopt.hashi.auth.internal.token.TokenBlacklist;
 import org.sopt.hashi.shared.error.BusinessException;
+import org.springframework.context.ApplicationEventPublisher;
 
 class AppAuthServiceTest {
     private final KakaoAppClient kakao = mock(KakaoAppClient.class);
@@ -37,8 +39,11 @@ class AppAuthServiceTest {
     private final SessionTokenStore sessions = mock(SessionTokenStore.class);
     private final TokenBlacklist blacklist = mock(TokenBlacklist.class);
     private final OnboardingTokenStore onboarding = mock(OnboardingTokenStore.class);
-    private final AppAuthService service = new AppAuthService(kakao, accounts, jwt, properties, sessions, blacklist, onboarding);
+    private final ApplicationEventPublisher events = mock(ApplicationEventPublisher.class);
+    private final AppAuthService service = new AppAuthService(
+            kakao, accounts, jwt, properties, sessions, blacklist, onboarding, events);
     private static final String SID = "01234567-1234-1234-1234-012345678901";
+    private static final UUID INSTALLATION_ID = UUID.fromString("11111111-1111-4111-8111-111111111111");
 
     @Test
     void 회원_로그인은_앱_sid_토큰을_발급한다() {
@@ -111,15 +116,18 @@ class AppAuthServiceTest {
         assertThat(jwt.parse(result.refreshToken()).sid()).isEqualTo(SID);
         assertThat(result.refreshToken()).isNotEqualTo(refresh);
         verify(sessions).rotate(7L, SID, "app", refresh, result.refreshToken());
-        service.logout(result.refreshToken(), false);
+        service.logout(result.refreshToken(), null);
         verify(sessions).revoke(7L, SID, "app", result.refreshToken());
+        verifyNoInteractions(events);
     }
 
     @Test
-    void 기기_해제용_앱_로그아웃은_폐기한_세션의_회원과_sid를_반환한다() {
+    void 기기_해제용_앱_로그아웃은_폐기한_세션의_회원과_sid를_발행한다() {
         String refresh = jwt.createSessionRefreshToken(7L, SID, "app");
 
-        assertThat(service.logout(refresh, true)).isEqualTo(new AppSession(7L, SID));
+        service.logout(refresh, INSTALLATION_ID);
+
+        verify(events).publishEvent(new AppDeviceLoggedOutEvent(7L, INSTALLATION_ID, SID));
 
         verify(sessions).revokeAppForDevice(7L, SID, refresh, false);
     }
@@ -130,8 +138,10 @@ class AppAuthServiceTest {
                 Duration.ofSeconds(-10), properties.onboardingTokenTtl()));
         String refresh = issuer.createSessionRefreshToken(7L, SID, "app");
 
-        assertThat(service.logout(refresh, true)).isEqualTo(new AppSession(7L, SID));
-        assertThatThrownBy(() -> service.logout(refresh, false))
+        service.logout(refresh, INSTALLATION_ID);
+
+        verify(events).publishEvent(new AppDeviceLoggedOutEvent(7L, INSTALLATION_ID, SID));
+        assertThatThrownBy(() -> service.logout(refresh, null))
                 .hasFieldOrPropertyWithValue("errorCode", AuthErrorCode.EXPIRED_TOKEN);
         assertThatThrownBy(() -> service.reissue(refresh))
                 .hasFieldOrPropertyWithValue("errorCode", AuthErrorCode.EXPIRED_TOKEN);
@@ -144,7 +154,7 @@ class AppAuthServiceTest {
                 properties.accessTokenTtl(), Duration.ofSeconds(-10), properties.onboardingTokenTtl()));
         String refresh = otherIssuer.createSessionRefreshToken(7L, SID, "app");
 
-        assertThatThrownBy(() -> service.logout(refresh, true))
+        assertThatThrownBy(() -> service.logout(refresh, INSTALLATION_ID))
                 .hasFieldOrPropertyWithValue("errorCode", AuthErrorCode.INVALID_TOKEN);
         verifyNoInteractions(sessions);
     }
@@ -155,8 +165,19 @@ class AppAuthServiceTest {
         doThrow(new BusinessException(AuthErrorCode.SESSION_WRITE_FENCED))
                 .when(sessions).revokeAppForDevice(7L, SID, refresh, false);
 
-        assertThatThrownBy(() -> service.logout(refresh, true))
+        assertThatThrownBy(() -> service.logout(refresh, INSTALLATION_ID))
                 .hasFieldOrPropertyWithValue("errorCode", AuthErrorCode.SESSION_WRITE_FENCED);
+        verifyNoInteractions(events);
+    }
+
+    @Test
+    void 알림_기기_해제에_실패하면_로그아웃_호출자에게_실패를_전달한다() {
+        String refresh = jwt.createSessionRefreshToken(7L, SID, "app");
+        var failure = new IllegalStateException("기기 연결 해제 실패");
+        doThrow(failure).when(events).publishEvent(new AppDeviceLoggedOutEvent(7L, INSTALLATION_ID, SID));
+
+        assertThatThrownBy(() -> service.logout(refresh, INSTALLATION_ID)).isSameAs(failure);
+        verify(sessions).revokeAppForDevice(7L, SID, refresh, false);
     }
 
     @Test
@@ -164,7 +185,7 @@ class AppAuthServiceTest {
         String refresh = jwt.createSessionRefreshToken(7L, SID, "app");
         when(blacklist.isUserBlocked(7L)).thenReturn(true);
 
-        assertThatThrownBy(() -> service.logout(refresh, true))
+        assertThatThrownBy(() -> service.logout(refresh, INSTALLATION_ID))
                 .hasFieldOrPropertyWithValue("errorCode", AuthErrorCode.INVALID_TOKEN);
         verifyNoInteractions(sessions);
     }
@@ -181,8 +202,8 @@ class AppAuthServiceTest {
             default -> jwt.createOnboardingToken(7L);
         };
         assertThatThrownBy(() -> service.reissue(token)).isInstanceOf(BusinessException.class);
-        assertThatThrownBy(() -> service.logout(token, false)).isInstanceOf(BusinessException.class);
-        assertThatThrownBy(() -> service.logout(token, true)).isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> service.logout(token, null)).isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> service.logout(token, INSTALLATION_ID)).isInstanceOf(BusinessException.class);
         verifyNoInteractions(sessions);
     }
 

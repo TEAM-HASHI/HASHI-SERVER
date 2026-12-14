@@ -27,6 +27,7 @@ import org.awaitility.Awaitility;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
+import org.sopt.hashi.auth.AppDeviceLoggedOutEvent;
 import org.sopt.hashi.auth.AppSessionPort;
 import org.sopt.hashi.auth.AppSessionPort.AppSession;
 import org.sopt.hashi.auth.CurrentUserProvider;
@@ -47,6 +48,7 @@ import org.sopt.hashi.user.UserWithdrawnEvent;
 import org.sopt.testsupport.MySqlLockWaits;
 import org.sopt.testsupport.SharedMySql;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.data.redis.core.RedisTemplate;
@@ -92,6 +94,9 @@ class NotificationDeviceModuleTest {
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
+
+    @Autowired
+    private ApplicationEventPublisher events;
 
     @Autowired
     private LogoutEventPublisher logoutEventPublisher;
@@ -236,9 +241,10 @@ class NotificationDeviceModuleTest {
         deviceService.register(PHONE, registration("token-a", null));
 
         asAnonymous();
-        deviceService.register(PHONE, registration("token-a", null));
+        deviceService.register(PHONE, registration("token-b", null));
 
         assertThat(device(PHONE).getUserId()).isEqualTo(USER_ID);
+        assertThat(device(PHONE).getPushToken()).isEqualTo("token-a");
     }
 
     @Test
@@ -274,19 +280,19 @@ class NotificationDeviceModuleTest {
     }
 
     @Test
-    void 앱_로그아웃은_기기_연결을_즉시_해제하고_재시도해도_새_로그인_연결을_유지한다() {
+    void 앱_로그아웃_이벤트는_기기_연결을_즉시_해제하고_반복돼도_새_로그인_연결을_유지한다() {
         AppSession first = new AppSession(USER_ID, "c4440402-e5bf-4d5a-b620-4fbf7bb92ec9");
         AppSession second = new AppSession(USER_ID, "9baf6861-429f-4246-a5d5-f76b3433504f");
         asUser(USER_ID);
         given(appSessions.currentAppSession()).willReturn(Optional.of(first));
         given(appSessions.isActive(first)).willReturn(true);
-        given(appSessions.logout("first-refresh", true)).willReturn(first);
+        var logout = new AppDeviceLoggedOutEvent(USER_ID, UUID.fromString(PHONE), first.sid());
         deviceService.register(PHONE, registration("token-a", true));
         assertThat(device(PHONE).getAppSessionId()).isEqualTo(first.sid());
         var registeredAt = device(PHONE).getUpdatedAt();
 
-        deviceService.logoutApp("first-refresh", PHONE);
-        deviceService.logoutApp("first-refresh", PHONE);
+        events.publishEvent(logout);
+        events.publishEvent(logout);
 
         assertThat(device(PHONE).getUserId()).isNull();
         assertThat(device(PHONE).getAppSessionId()).isNull();
@@ -297,15 +303,20 @@ class NotificationDeviceModuleTest {
         given(appSessions.currentAppSession()).willReturn(Optional.of(second));
         given(appSessions.isActive(second)).willReturn(true);
         deviceService.register(PHONE, registration("token-a", null));
-        deviceService.logoutApp("first-refresh", PHONE);
+        events.publishEvent(logout);
 
         assertThat(device(PHONE).getUserId()).isEqualTo(USER_ID);
         assertThat(device(PHONE).getAppSessionId()).isEqualTo(second.sid());
     }
 
     @Test
-    void 같은_기기의_행_잠금을_기다리는_동안_종료된_앱_세션은_회원_연결을_만들지_않는다() throws Exception {
+    void 기기_행을_기다리는_동안_종료된_앱_세션은_회원_연결과_푸시_토큰을_바꾸지_않는다() throws Exception {
+        AppSession current = new AppSession(8L, "9baf6861-429f-4246-a5d5-f76b3433504f");
+        asUser(8L);
+        given(appSessions.currentAppSession()).willReturn(Optional.of(current));
+        given(appSessions.isActive(current)).willReturn(true);
         deviceService.register(PHONE, registration("token-a", null));
+        deviceService.register(TABLET, registration("token-b", null));
         long deviceId = device(PHONE).getId();
         AppSession session = new AppSession(USER_ID, "c4440402-e5bf-4d5a-b620-4fbf7bb92ec9");
         asUser(USER_ID);
@@ -333,9 +344,10 @@ class NotificationDeviceModuleTest {
             registering.get(20, TimeUnit.SECONDS);
         }
 
-        assertThat(device(PHONE).getUserId()).isNull();
-        assertThat(device(PHONE).getAppSessionId()).isNull();
-        assertThat(device(PHONE).getPushToken()).isEqualTo("token-b");
+        assertThat(device(PHONE).getUserId()).isEqualTo(current.userId());
+        assertThat(device(PHONE).getAppSessionId()).isEqualTo(current.sid());
+        assertThat(device(PHONE).getPushToken()).isEqualTo("token-a");
+        assertThat(device(TABLET).getPushToken()).isEqualTo("token-b");
     }
 
     // 락 경합은 타이밍에 따라 드러나 한 번으로는 놓친다
@@ -385,6 +397,7 @@ class NotificationDeviceModuleTest {
                 deviceService.register(index % 2 == 0 ? PHONE : TABLET, registration("token-shared", null)));
 
         assertThat(failures).isEmpty();
+        assertThat(deviceRepository.findIdsByPushToken("token-shared")).hasSize(1);
     }
 
     @RepeatedTest(20)
@@ -439,7 +452,7 @@ class NotificationDeviceModuleTest {
             NotificationDevice stale = device(PHONE);
             runInNewTransaction(() -> jdbcTemplate.update(
                     "UPDATE notification_device SET push_enabled = FALSE WHERE installation_id = ?", PHONE));
-            stale.registerPushToken("token-b");
+            stale.registerPushToken("token-b", deviceRepository.currentDatabaseTime());
         });
 
         assertThat(device(PHONE).getPushToken()).isEqualTo("token-b");

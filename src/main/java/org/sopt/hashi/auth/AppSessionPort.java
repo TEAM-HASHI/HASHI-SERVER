@@ -2,9 +2,8 @@ package org.sopt.hashi.auth;
 
 import java.util.Optional;
 
+/** 알림 기기 등록이 사용하는 현재 앱 세션 조회 계약. */
 public interface AppSessionPort {
-
-    AppSession logout(String refreshToken, boolean allowInactive);
 
     Optional<AppSession> currentAppSession();
 

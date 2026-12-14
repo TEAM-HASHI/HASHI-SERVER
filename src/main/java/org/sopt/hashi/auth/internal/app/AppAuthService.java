@@ -4,7 +4,7 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import java.security.SecureRandom;
 import java.util.Base64;
 import java.util.UUID;
-import org.sopt.hashi.auth.AppSessionPort.AppSession;
+import org.sopt.hashi.auth.AppDeviceLoggedOutEvent;
 import org.sopt.hashi.auth.AppTokenResponse;
 import org.sopt.hashi.auth.code.AuthErrorCode;
 import org.sopt.hashi.auth.internal.UserAuthService.TokenPair;
@@ -18,6 +18,7 @@ import org.sopt.hashi.auth.internal.token.OnboardingTokenStore;
 import org.sopt.hashi.auth.internal.token.SessionTokenStore;
 import org.sopt.hashi.auth.internal.token.TokenBlacklist;
 import org.sopt.hashi.shared.error.BusinessException;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -30,10 +31,11 @@ public class AppAuthService {
     private final JwtProperties properties;
     private final SessionTokenStore sessions;
     private final TokenBlacklist blacklist;
+    private final ApplicationEventPublisher events;
 
     public AppAuthService(KakaoAppClient kakao, AuthAccountService accounts, JwtProvider jwt,
                           JwtProperties properties, SessionTokenStore sessions, TokenBlacklist blacklist,
-                          OnboardingTokenStore onboardingTokens) {
+                          OnboardingTokenStore onboardingTokens, ApplicationEventPublisher events) {
         this.onboardingTokens = onboardingTokens;
         this.kakao = kakao;
         this.accounts = accounts;
@@ -41,6 +43,7 @@ public class AppAuthService {
         this.properties = properties;
         this.sessions = sessions;
         this.blacklist = blacklist;
+        this.events = events;
     }
 
     public AppLoginResponse login(String kakaoAccessToken) {
@@ -84,17 +87,17 @@ public class AppAuthService {
         return response(tokens);
     }
 
-    public AppSession logout(String refreshToken, boolean allowInactive) {
-        JwtProvider.JwtClaims claims;
-        if (allowInactive) {
-            var parsed = jwt.parseForAppLogout(refreshToken);
-            claims = requireAppClaims(parsed.claims(), false);
-            sessions.revokeAppForDevice(claims.subjectId(), claims.sid(), refreshToken, parsed.expired());
-        } else {
-            claims = appClaims(refreshToken, false);
+    public void logout(String refreshToken, UUID installationId) {
+        if (installationId == null) {
+            var claims = appClaims(refreshToken, false);
             sessions.revoke(claims.subjectId(), claims.sid(), "app", refreshToken);
+            return;
         }
-        return new AppSession(claims.subjectId(), claims.sid());
+
+        var parsed = jwt.parseForAppLogout(refreshToken);
+        var claims = requireAppClaims(parsed.claims(), false);
+        sessions.revokeAppForDevice(claims.subjectId(), claims.sid(), refreshToken, parsed.expired());
+        events.publishEvent(new AppDeviceLoggedOutEvent(claims.subjectId(), installationId, claims.sid()));
     }
 
     public WebviewCodeResponse issueCode(String accessToken, String challenge) {

@@ -64,6 +64,9 @@ public class NotificationDevice extends BaseTimeEntity {
     @Column(name = "push_token", length = 512)
     private String pushToken;
 
+    @Column(name = "push_token_registered_at")
+    private LocalDateTime pushTokenRegisteredAt;
+
     /** 앱 내 전체 알림 — OFF면 예약·공지·광고성 푸시를 모두 보내지 않는다. 휴대폰 OS 알림 권한과는 별개다. */
     @Column(name = "push_enabled", nullable = false)
     private boolean pushEnabled = DEFAULT_PUSH_ENABLED;
@@ -81,8 +84,9 @@ public class NotificationDevice extends BaseTimeEntity {
         this.platform = platform;
     }
 
-    public void registerPushToken(String pushToken) {
+    public void registerPushToken(String pushToken, LocalDateTime registeredAt) {
         this.pushToken = pushToken;
+        this.pushTokenRegisteredAt = registeredAt;
     }
 
     public void linkUser(Long userId, String appSessionId) {

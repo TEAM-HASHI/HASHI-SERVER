@@ -7,7 +7,6 @@ import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.sopt.hashi.auth.AppSessionPort.AppSession;
-import org.sopt.hashi.auth.internal.app.AppAuthService;
 import org.sopt.hashi.auth.internal.jwt.AuthRoles;
 import org.sopt.hashi.auth.internal.jwt.MemberPrincipal;
 import org.sopt.hashi.auth.internal.token.SessionTokenStore;
@@ -17,8 +16,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 
 class AppSessionPortImplTest {
 
-    private final AppSessionPortImpl sessions = new AppSessionPortImpl(
-            mock(AppAuthService.class), mock(SessionTokenStore.class));
+    private final AppSessionPortImpl sessions = new AppSessionPortImpl(mock(SessionTokenStore.class));
 
     @AfterEach
     void clear() {

@@ -74,11 +74,8 @@ public class NotificationDeviceService {
      * 만료된 액세스 토큰도 이 공개 경로에서는 비로그인으로 보이므로, 그때마다 연결을 끊으면 로그인한 기기가
      * 예약 알림을 놓친다. 연결은 로그아웃이나 탈퇴로 해제한다.
      *
-     * <p>행 생성, 다른 기기의 같은 토큰 정리, 이 기기 갱신을 각각 따로 커밋한다. 한 트랜잭션이 여러 행의 락을
-     * 쥐면 같은 기기·같은 토큰의 요청이 겹칠 때 서로를 기다리다 데드락이 나는데, 단계마다 기기 행 하나만 잠그고 바로
-     * 풀면 기다릴 뿐 교착되지 않는다. 중간에 실패해도 초기값 행이 남거나 옛 기기의 토큰만 지워진 상태라,
-     * 다음 등록 요청이 그대로 이어서 처리한다. 바깥 트랜잭션에 합류하면 단계별 커밋이 깨지므로 항상 트랜잭션
-     * 밖에서 실행한다.
+     * <p>행 생성과 기기 갱신을 따로 커밋한다. 토큰이 실제로 등록된 뒤에만 다른 기기의 이전 토큰을 정리한다.
+     * 정리 중 더 최근에 등록한 기기는 보존하며, 각 트랜잭션은 기기 행 하나만 잠근다.
      */
     public NotificationSettingsResponse register(String rawInstallationId,
                                                  RegisterNotificationDeviceRequest request) {
@@ -88,14 +85,28 @@ public class NotificationDeviceService {
         UUID installationId = parseInstallationId(rawInstallationId);
         LocalDateTime now = now();
         boolean created = createIfAbsent(installationId, request, now);
-        if (request.pushToken() != null) {
-            // 한 푸시 토큰은 한 기기에만 둔다 — 옛 행에 같은 토큰이 남으면 푸시가 중복 발송된다
-            for (Long otherDeviceId : deviceRepository.findOtherDeviceIdsByPushToken(
-                    request.pushToken(), installationId)) {
-                deviceRepository.clearPushToken(otherDeviceId, request.pushToken());
+        Registration registration = transaction.execute(status -> applyRegistration(installationId, request, now, created));
+        if (registration.token() != null) {
+            clearOlderPushTokens(registration.token());
+        }
+        return registration.settings();
+    }
+
+    private void clearOlderPushTokens(PushTokenRegistration registration) {
+        var owners = deviceRepository.findPushTokenOwners(registration.token());
+        if (owners.isEmpty()) {
+            return;
+        }
+        var newest = owners.getFirst();
+        PushTokenRegistration cutoff = registration;
+        if (newest.getRegisteredAt() != null && registration.precedes(newest.getRegisteredAt(), newest.getId())) {
+            cutoff = new PushTokenRegistration(newest.getId(), registration.token(), newest.getRegisteredAt());
+        }
+        for (var owner : owners) {
+            if (!owner.getId().equals(cutoff.deviceId())) {
+                deviceRepository.clearOlderPushToken(owner.getId(), cutoff.token(), cutoff.registeredAt(), cutoff.deviceId());
             }
         }
-        return transaction.execute(status -> applyRegistration(installationId, request, now, created));
     }
 
     /**
@@ -122,37 +133,47 @@ public class NotificationDeviceService {
         }
     }
 
-    private NotificationSettingsResponse applyRegistration(UUID installationId,
-                                                           RegisterNotificationDeviceRequest request,
-                                                           LocalDateTime now, boolean created) {
+    private Registration applyRegistration(UUID installationId, RegisterNotificationDeviceRequest request,
+                                           LocalDateTime now, boolean created) {
         var appSession = appSessions.currentAppSession().orElse(null);
         Long userId = appSession != null ? appSession.userId()
                 : currentUserProvider.isAuthenticatedUser() ? currentUserProvider.currentUserId() : null;
-        // 회원 행을 먼저 잠근 뒤 기기 행을 잠근다. 기기 락 안에서 앱 세션을 확인해야 로그아웃과 순서가 맞는다.
+        // 회원 행 다음에 기기 행을 잠근다. 앱 세션 확인은 로그아웃과 같은 기기 락으로 순서를 맞춘다.
         boolean activeUser = userId != null && userPort.lockActiveUser(userId);
-        NotificationDevice device = (activeUser ? findDeviceForUpdate(installationId)
-                : deviceRepository.findByInstallationId(installationId))
+        NotificationDevice device = findDeviceForUpdate(installationId)
                 .orElseThrow(() -> new BusinessException(NotificationErrorCode.DEVICE_NOT_FOUND));
-        device.changePlatform(request.platform());
-        if (request.pushToken() != null) {
-            device.registerPushToken(request.pushToken());
+        if (appSession != null && (!activeUser || !appSessions.isActive(appSession))) {
+            return new Registration(NotificationSettingsResponse.from(device), null);
         }
+
+        device.changePlatform(request.platform());
         if (request.marketingConsent() != null) {
             device.changeMarketingConsent(request.marketingConsent(), now);
         }
-        if (activeUser) {
-            if (appSession != null) {
-                if (appSessions.isActive(appSession)) {
-                    device.linkUser(userId, appSession.sid());
-                }
-            } else if (!userId.equals(device.getUserId())) {
-                device.linkUser(userId, null);
-            }
+        if (activeUser && (appSession != null || !userId.equals(device.getUserId()))) {
+            device.linkUser(userId, appSession == null ? null : appSession.sid());
+        }
+
+        String token = activeUser || device.getUserId() == null ? request.pushToken() : null;
+        PushTokenRegistration pushToken = null;
+        if (token != null) {
+            LocalDateTime registeredAt = deviceRepository.currentDatabaseTime();
+            device.registerPushToken(token, registeredAt);
+            pushToken = new PushTokenRegistration(device.getId(), token, registeredAt);
         }
         if (created) {
             log.info("알림 기기 등록. deviceId={}, platform={}", device.getId(), device.getPlatform());
         }
-        return NotificationSettingsResponse.from(device);
+        return new Registration(NotificationSettingsResponse.from(device), pushToken);
+    }
+
+    private record Registration(NotificationSettingsResponse settings, PushTokenRegistration token) { }
+
+    private record PushTokenRegistration(Long deviceId, String token, LocalDateTime registeredAt) {
+        private boolean precedes(LocalDateTime otherTime, Long otherDeviceId) {
+            int order = registeredAt.compareTo(otherTime);
+            return order < 0 || (order == 0 && deviceId < otherDeviceId);
+        }
     }
 
     @Transactional(readOnly = true)
@@ -176,12 +197,9 @@ public class NotificationDeviceService {
         return NotificationSettingsResponse.from(device);
     }
 
-    public void logoutApp(String refreshToken, String rawInstallationId) {
-        UUID installationId = installationIdOrNull(rawInstallationId);
-        var session = appSessions.logout(refreshToken, installationId != null);
-        if (installationId != null) {
-            transaction.executeWithoutResult(status -> unlinkDevice(installationId, session.userId(), session.sid()));
-        }
+    @Transactional
+    public void unlinkLoggedOutApp(Long userId, UUID installationId, String appSessionId) {
+        unlinkDevice(installationId, userId, appSessionId);
     }
 
     @Transactional
