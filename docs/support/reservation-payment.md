@@ -29,3 +29,12 @@ WHERE reservation_status = 'VISITED'
 ```
 
 해당 건은 새 어드민에서 확정으로 정정할 수 없다. 실제 입금 내역과 예약 이력을 대조한 뒤 운영 담당자가 처리 방법을 결정한다. 방문 완료 상태에서 관리자 취소를 하면 사용 포인트가 자동 복원되지 않으므로 일괄 취소하지 않는다.
+
+## 입금 계좌 안내 (#378)
+기획: RESERVATION_PAYMENT_INFO §3, §4.1. API 계약은 명세의 미결 항목(§7)이라 서버에서 정했다.
+- 예약 상세(`GET /api/v1/reservations/{reservationId}`)의 `depositAccount`에 `bankName`(은행명), `accountNumber`(계좌번호), `accountHolder`(예금주)를 내려준다.
+- 입금 대기(`AWAITING_PAYMENT`) 상태인 예약에만 내려주고 그 밖의 상태는 null이다. 예약 상세는 본인 예약만 조회되므로 다른 회원의 예약으로는 볼 수 없다.
+- 입금 금액은 기존 `amount`, 입금 기한은 기존 `paymentDeadline`을 쓴다.
+- 계좌는 서비스 전체에 하나이고 값은 저장소에 두지 않는다. 서버 환경 변수 `HASHI_RESERVATION_DEPOSIT_BANK_NAME`, `HASHI_RESERVATION_DEPOSIT_ACCOUNT_NUMBER`, `HASHI_RESERVATION_DEPOSIT_ACCOUNT_HOLDER`로 넣는다. 계좌를 바꾸려면 값을 바꾸고 서버를 재시작한다.
+- 세 값 중 하나라도 비어 있으면 서버는 뜨지만 `depositAccount`는 null이고, 기동할 때 경고 로그를 남긴다. 배포 전에 세 값을 모두 넣어야 한다.
+- `accountNumber`는 설정한 표기 그대로 내려준다(구분 기호 포함 여부는 설정값이 정한다).
