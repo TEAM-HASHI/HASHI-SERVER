@@ -61,7 +61,7 @@ import org.springframework.transaction.annotation.Transactional;
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @TestPropertySource(properties = "spring.jpa.hibernate.ddl-auto=validate")
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
-@Import({ReservationService.class, ReservationAlternativesMySqlTest.TestConfig.class})
+@Import({ReservationService.class, DepositAccountConfig.class, ReservationAlternativesMySqlTest.TestConfig.class})
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @SharedMySql
 class ReservationAlternativesMySqlTest {

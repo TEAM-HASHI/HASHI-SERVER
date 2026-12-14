@@ -40,7 +40,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 /** 입금 안내 성공 시각으로 확정하는 입금 기한이 동시 요청과 롤백에서도 한 값으로 남는지 실제 MySQL 잠금으로 확인한다. */
 @DataJpaTest
-@Import({ReservationService.class, TimeConfig.class})
+@Import({ReservationService.class, DepositAccountConfig.class, TimeConfig.class})
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @TestPropertySource(properties = "spring.jpa.hibernate.ddl-auto=validate")
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
