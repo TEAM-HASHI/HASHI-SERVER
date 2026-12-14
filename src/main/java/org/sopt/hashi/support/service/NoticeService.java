@@ -1,12 +1,14 @@
 package org.sopt.hashi.support.service;
 
 import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import lombok.extern.slf4j.Slf4j;
 import org.sopt.hashi.auth.CurrentUserProvider;
 import org.sopt.hashi.media.MediaAssetPurpose;
 import org.sopt.hashi.media.MediaAssetUse;
@@ -17,34 +19,45 @@ import org.sopt.hashi.media.MediaPort;
 import org.sopt.hashi.shared.error.BusinessException;
 import org.sopt.hashi.support.NoticeCommand;
 import org.sopt.hashi.support.NoticeInfo;
+import org.sopt.hashi.support.NoticePushCommand;
+import org.sopt.hashi.support.NoticePushRequestedEvent;
 import org.sopt.hashi.support.NoticeSummaryInfo;
 import org.sopt.hashi.support.code.SupportErrorCode;
 import org.sopt.hashi.support.domain.Notice;
 import org.sopt.hashi.support.domain.NoticeCursor;
 import org.sopt.hashi.support.domain.NoticeRepository;
 import org.sopt.hashi.support.dto.NoticeListResponse;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Limit;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+@Slf4j
 @Service
 @Transactional(readOnly = true)
 public class NoticeService {
+
+    /** 푸시 본문 길이 한도. */
+    static final int PUSH_BODY_MAX_LENGTH = 200;
+
     private final NoticeRepository repository;
     private final NoticeContentCodec codec;
     private final MediaPort mediaPort;
     private final CurrentUserProvider currentUserProvider;
     private final Clock clock;
+    private final ApplicationEventPublisher eventPublisher;
 
     public NoticeService(NoticeRepository repository, NoticeContentCodec codec, MediaPort mediaPort,
-                         CurrentUserProvider currentUserProvider, Clock clock) {
+                         CurrentUserProvider currentUserProvider, Clock clock,
+                         ApplicationEventPublisher eventPublisher) {
         this.repository = repository;
         this.codec = codec;
         this.mediaPort = mediaPort;
         this.currentUserProvider = currentUserProvider;
         this.clock = clock;
+        this.eventPublisher = eventPublisher;
     }
 
     public NoticeListResponse list(String cursorValue) {
@@ -124,6 +137,28 @@ public class NoticeService {
         notice.publish(now());
         repository.flush();
         return info(notice);
+    }
+
+    /**
+     * 게시된 공지의 푸시 발송을 요청한다(NOTIFICATION_NOTICE §4.3). 게시·수정만으로는 보내지 않고, 운영자가 이 요청을
+     * 할 때마다 한 번 보낸다. 제목은 요청 시점의 공지 제목이고 본문은 운영자가 입력한다. 실제 발송은 요청이 커밋된 뒤
+     * 알림 모듈이 한다.
+     */
+    @Transactional
+    public void requestPush(Long id, NoticePushCommand command) {
+        Notice notice = repository.findByIdAndDeletedFalse(id).orElseThrow(this::notFound);
+        if (notice.getPublishedAt() == null) {
+            throw new BusinessException(SupportErrorCode.NOTICE_NOT_PUBLISHED);
+        }
+        String body = command.body() == null ? "" : command.body().strip();
+        if (body.isEmpty() || body.length() > PUSH_BODY_MAX_LENGTH) {
+            throw new BusinessException(SupportErrorCode.INVALID_NOTICE);
+        }
+        UUID requestId = UUID.randomUUID();
+        eventPublisher.publishEvent(new NoticePushRequestedEvent(requestId, notice.getId(), notice.getTitle(), body,
+                command.advertising(), Instant.now(clock)));
+        log.info("공지 푸시 발송 요청. noticeId={}, requestId={}, advertising={}", notice.getId(), requestId,
+                command.advertising());
     }
 
     @Transactional

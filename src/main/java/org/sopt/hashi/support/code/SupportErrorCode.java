@@ -19,7 +19,8 @@ public enum SupportErrorCode implements ErrorCode {
     INVALID_EVENT_BANNER(HttpStatus.BAD_REQUEST, "SUPPORT-009", "이벤트 배너 입력값이 올바르지 않습니다"),
     EVENT_BANNER_ACTIVE_LIMIT(HttpStatus.CONFLICT, "SUPPORT-010", "활성 배너는 최대 5개입니다. 다른 배너를 비활성화한 뒤 다시 시도해주세요"),
     LAST_ACTIVE_EVENT_BANNER(HttpStatus.CONFLICT, "SUPPORT-011", "마지막 활성 배너는 비활성화할 수 없습니다. 다른 배너를 먼저 활성화해주세요"),
-    EVENT_BANNER_ORDER_MISMATCH(HttpStatus.CONFLICT, "SUPPORT-012", "순서 목록이 현재 활성 배너와 일치하지 않습니다. 목록을 다시 조회해주세요");
+    EVENT_BANNER_ORDER_MISMATCH(HttpStatus.CONFLICT, "SUPPORT-012", "순서 목록이 현재 활성 배너와 일치하지 않습니다. 목록을 다시 조회해주세요"),
+    NOTICE_NOT_PUBLISHED(HttpStatus.CONFLICT, "SUPPORT-013", "게시된 공지만 푸시를 보낼 수 있습니다");
     private final HttpStatus status;
     private final String code;
     private final String message;

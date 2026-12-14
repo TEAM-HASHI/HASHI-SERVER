@@ -6,6 +6,7 @@ import org.sopt.hashi.support.EventBannerCommand;
 import org.sopt.hashi.support.EventBannerInfo;
 import org.sopt.hashi.support.NoticeCommand;
 import org.sopt.hashi.support.NoticeInfo;
+import org.sopt.hashi.support.NoticePushCommand;
 import org.sopt.hashi.support.NoticeSummaryInfo;
 import org.sopt.hashi.support.SupportPort;
 import org.sopt.hashi.support.TermsCommand;
@@ -48,6 +49,8 @@ class SupportPortImpl implements SupportPort {
     public NoticeInfo updateNotice(Long id, NoticeCommand command) { return notices.update(id, command); }
     @Override
     public NoticeInfo publishNotice(Long id) { return notices.publish(id); }
+    @Override
+    public void requestNoticePush(Long id, NoticePushCommand command) { notices.requestPush(id, command); }
     @Override
     public void deleteNotice(Long id) { notices.delete(id); }
     @Override

@@ -16,6 +16,8 @@ public interface SupportPort {
     NoticeInfo createNotice(NoticeCommand command);
     NoticeInfo updateNotice(Long id, NoticeCommand command);
     NoticeInfo publishNotice(Long id);
+    /** 게시된 공지의 푸시 발송을 요청한다. 부를 때마다 한 번 보낸다. 게시 전이면 SUPPORT-013. */
+    void requestNoticePush(Long id, NoticePushCommand command);
     void deleteNotice(Long id);
     NoticeInfo findNoticeByAdmin(Long id);
     Page<NoticeSummaryInfo> findNoticesByAdmin(int page, int size);
