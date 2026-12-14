@@ -72,7 +72,7 @@ class NoticePushRequestTest {
                 .isInstanceOf(BusinessException.class)
                 .extracting(e -> ((BusinessException) e).getErrorCode())
                 .isEqualTo(SupportErrorCode.NOTICE_NOT_PUBLISHED);
-        verify(eventPublisher, never()).publishEvent(any());
+        verify(eventPublisher, never()).publishEvent(any(NoticePushRequestedEvent.class));
     }
 
     @Test
@@ -83,7 +83,7 @@ class NoticePushRequestTest {
                 .isInstanceOf(BusinessException.class)
                 .extracting(e -> ((BusinessException) e).getErrorCode())
                 .isEqualTo(SupportErrorCode.NOTICE_NOT_FOUND);
-        verify(eventPublisher, never()).publishEvent(any());
+        verify(eventPublisher, never()).publishEvent(any(NoticePushRequestedEvent.class));
     }
 
     @Test
@@ -96,7 +96,7 @@ class NoticePushRequestTest {
                     .extracting(e -> ((BusinessException) e).getErrorCode())
                     .isEqualTo(SupportErrorCode.INVALID_NOTICE);
         }
-        verify(eventPublisher, never()).publishEvent(any());
+        verify(eventPublisher, never()).publishEvent(any(NoticePushRequestedEvent.class));
     }
 
     private NoticePushRequestedEvent published() {
