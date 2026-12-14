@@ -92,6 +92,7 @@ public class ReservationService {
     private final CurrentActorProvider currentActorProvider;
     private final ApplicationEventPublisher eventPublisher;
     private final Clock clock;
+    private final DepositAccountProperties depositAccount;
 
     public ReservationService(ReservationRepository reservationRepository,
                               ReservationRebookEntryRepository rebookEntryRepository,
@@ -102,7 +103,8 @@ public class ReservationService {
                               CurrentUserProvider currentUserProvider,
                               CurrentActorProvider currentActorProvider,
                               ApplicationEventPublisher eventPublisher,
-                              @Qualifier("japanClock") Clock clock) {
+                              @Qualifier("japanClock") Clock clock,
+                              DepositAccountProperties depositAccount) {
         this.reservationRepository = reservationRepository;
         this.rebookEntryRepository = rebookEntryRepository;
         this.restaurantPort = restaurantPort;
@@ -113,6 +115,7 @@ public class ReservationService {
         this.currentActorProvider = currentActorProvider;
         this.eventPublisher = eventPublisher;
         this.clock = clock;
+        this.depositAccount = depositAccount;
     }
 
     /** 등록 식당 예약을 생성한다. 식당이 존재하지 않으면 거부하고, 사용 포인트는 같은 트랜잭션에서 차감한다(§8). */
@@ -360,8 +363,14 @@ public class ReservationService {
     /**
      * 유형별로 식당 표시 정보를 해석해 상세 응답을 만든다. ANYWHERE는 저장된 식당명·주소를 쓰고 일본어명·지역·음식 카테고리·이미지는 없다.
      * STANDARD는 RestaurantPort.findDetailById로 enrich하며, 식당이 없으면 이름만 fallback한다.
+     * 입금을 기다리는 예약에는 입금 계좌를 함께 내려준다.
      */
     private ReservationDetailResponse toDetailResponse(Reservation reservation) {
+        return restaurantDetailResponse(reservation)
+                .withDepositAccount(depositAccount.visibleFor(reservation.getReservationStatus()));
+    }
+
+    private ReservationDetailResponse restaurantDetailResponse(Reservation reservation) {
         if (reservation.getReservationType() == ReservationType.ANYWHERE) {
             return ReservationDetailResponse.of(reservation,
                     reservation.getRestaurantName(), null, reservation.getRestaurantAddress(), null);

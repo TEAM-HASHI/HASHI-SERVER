@@ -9,6 +9,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
 import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
@@ -37,6 +38,7 @@ import org.sopt.hashi.reservation.AdminReservationInfo;
 import org.sopt.hashi.reservation.PaymentStatus;
 import org.sopt.hashi.reservation.ReservationStatus;
 import org.sopt.hashi.reservation.code.ReservationErrorCode;
+import org.sopt.hashi.reservation.dto.DepositAccountResponse;
 import org.sopt.hashi.reservation.domain.Reservation;
 import org.sopt.hashi.reservation.domain.ReservationRebookEntryRepository;
 import org.sopt.hashi.reservation.domain.ReservationRepository;
@@ -339,6 +341,43 @@ class ReservationServiceTest {
         verifyNoInteractions(reservationRepository, pointPort);
     }
 
+    @Test
+    void 입금_대기_중인_본인_예약_상세에는_입금_계좌를_내려준다() {
+        ReservationService service = createService();
+        Reservation reservation = standardReservation(101L, 10L);
+        reservation.changeStatusByAdmin(ReservationStatus.AWAITING_PAYMENT, Instant.parse("2026-12-14T03:00:00Z"));
+        given(currentUserProvider.currentUserId()).willReturn(7L);
+        given(reservationRepository.findById(101L)).willReturn(Optional.of(reservation));
+
+        ReservationDetailResponse response = service.getMyReservation(101L);
+
+        assertThat(response.reservationStatus()).isEqualTo(ReservationStatus.AWAITING_PAYMENT);
+        assertThat(response.depositAccount())
+                .isEqualTo(new DepositAccountResponse("테스트은행", "000-0000-0000-00", "테스트예금주"));
+    }
+
+    @Test
+    void 입금_대기가_아닌_예약_상세에는_입금_계좌가_없다() {
+        ReservationService service = createService();
+        given(currentUserProvider.currentUserId()).willReturn(7L);
+        given(reservationRepository.findById(101L)).willReturn(Optional.of(standardReservation(101L, 10L)));
+
+        assertThat(service.getMyReservation(101L).depositAccount()).isNull();
+    }
+
+    @Test
+    void 다른_회원의_예약_상세는_입금_대기_중이어도_찾을_수_없다() {
+        ReservationService service = createService();
+        Reservation reservation = standardReservation(101L, 10L);
+        reservation.changeStatusByAdmin(ReservationStatus.AWAITING_PAYMENT, Instant.parse("2026-12-14T03:00:00Z"));
+        given(currentUserProvider.currentUserId()).willReturn(8L);
+        given(reservationRepository.findById(101L)).willReturn(Optional.of(reservation));
+
+        assertThatThrownBy(() -> service.getMyReservation(101L))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.NOT_FOUND);
+    }
+
     private ReservationService createService() {
         return new ReservationService(
                 reservationRepository,
@@ -349,7 +388,8 @@ class ReservationServiceTest {
                 userPort,
                 currentUserProvider,
                 currentActorProvider,
-                eventPublisher, Clock.systemUTC());
+                eventPublisher, Clock.systemUTC(),
+                new DepositAccountProperties("테스트은행", "000-0000-0000-00", "테스트예금주"));
     }
 
     private Reservation standardReservation(Long id, Long restaurantId) {

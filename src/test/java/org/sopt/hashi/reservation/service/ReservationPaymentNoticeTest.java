@@ -63,7 +63,8 @@ class ReservationPaymentNoticeTest {
                 mock(RestaurantPort.class), mock(MediaPort.class),
                 mock(PointPort.class), mock(UserPort.class), mock(CurrentUserProvider.class),
                 mock(CurrentActorProvider.class), mock(ApplicationEventPublisher.class),
-                Clock.fixed(now, ZoneId.of("Asia/Tokyo")));
+                Clock.fixed(now, ZoneId.of("Asia/Tokyo")),
+                new DepositAccountProperties(null, null, null));
     }
 
     private static Reservation awaitingPayment() {

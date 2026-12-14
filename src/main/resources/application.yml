@@ -185,6 +185,11 @@ hashi:
       enabled: ${HASHI_RESERVATION_NOTIFICATIONS_ENABLED:false}
       slack-webhook-url: ${HASHI_RESERVATION_NOTIFICATIONS_SLACK_WEBHOOK_URL:}
       discord-webhook-url: ${HASHI_RESERVATION_NOTIFICATIONS_DISCORD_WEBHOOK_URL:}
+    # 예약 수수료 입금 계좌. 세 값을 모두 넣어야 입금 대기 예약의 상세 응답에 내려준다. 값은 저장소에 커밋하지 않는다.
+    deposit-account:
+      bank-name: ${HASHI_RESERVATION_DEPOSIT_BANK_NAME:}
+      account-number: ${HASHI_RESERVATION_DEPOSIT_ACCOUNT_NUMBER:}
+      account-holder: ${HASHI_RESERVATION_DEPOSIT_ACCOUNT_HOLDER:}
   restaurant:
     media-backfill:
       # 승인된 one-shot 실행에서만 켠다. PREPARE/ATTACH는 재시작 가능한 고유 run-id가 필수다.

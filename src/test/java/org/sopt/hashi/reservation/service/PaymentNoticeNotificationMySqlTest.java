@@ -42,7 +42,7 @@ import org.springframework.transaction.annotation.Transactional;
  * 예약 쪽 포트 구현이 패키지 전용이라 이 패키지에 둔다.
  */
 @DataJpaTest
-@Import({ReservationService.class, ReservationPortImpl.class, NotificationService.class, TimeConfig.class})
+@Import({ReservationService.class, DepositAccountConfig.class, ReservationPortImpl.class, NotificationService.class, TimeConfig.class})
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @TestPropertySource(properties = "spring.jpa.hibernate.ddl-auto=validate")
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
