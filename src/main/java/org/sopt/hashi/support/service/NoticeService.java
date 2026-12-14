@@ -1,6 +1,7 @@
 package org.sopt.hashi.support.service;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
@@ -41,6 +42,9 @@ public class NoticeService {
 
     /** 푸시 본문 길이 한도. */
     static final int PUSH_BODY_MAX_LENGTH = 200;
+
+    /** 같은 공지의 푸시를 다시 보낼 수 있는 최소 간격. 연속 클릭이나 동시 요청으로 같은 푸시가 두 번 나가는 것을 막는다. */
+    static final Duration PUSH_RESEND_INTERVAL = Duration.ofMinutes(1);
 
     private final NoticeRepository repository;
     private final NoticeContentCodec codec;
@@ -143,16 +147,24 @@ public class NoticeService {
      * 게시된 공지의 푸시 발송을 요청한다(NOTIFICATION_NOTICE §4.3). 게시·수정만으로는 보내지 않고, 운영자가 이 요청을
      * 할 때마다 한 번 보낸다. 제목은 요청 시점의 공지 제목이고 본문은 운영자가 입력한다. 실제 발송은 요청이 커밋된 뒤
      * 알림 모듈이 한다.
+     *
+     * <p>같은 공지는 마지막 요청 뒤 {@link #PUSH_RESEND_INTERVAL}이 지나야 다시 요청할 수 있다. 전체 기기에 나간 푸시는
+     * 되돌릴 수 없어, 버튼을 두 번 누르거나 운영자 두 명이 동시에 요청해도 한 번만 받아들인다.
      */
     @Transactional
     public void requestPush(Long id, NoticePushCommand command) {
-        Notice notice = repository.findByIdAndDeletedFalse(id).orElseThrow(this::notFound);
+        // 공지 행을 잠가, 확인한 뒤 기록하기 전에 다른 요청이 공지를 지우지 못하게 한다.
+        Notice notice = locked(id);
         if (notice.getPublishedAt() == null) {
             throw new BusinessException(SupportErrorCode.NOTICE_NOT_PUBLISHED);
         }
         String body = command.body() == null ? "" : command.body().strip();
         if (body.isEmpty() || body.length() > PUSH_BODY_MAX_LENGTH) {
             throw new BusinessException(SupportErrorCode.INVALID_NOTICE);
+        }
+        LocalDateTime now = now();
+        if (repository.markPushRequested(notice.getId(), now, now.minus(PUSH_RESEND_INTERVAL)) == 0) {
+            throw new BusinessException(SupportErrorCode.NOTICE_PUSH_RECENTLY_REQUESTED);
         }
         UUID requestId = UUID.randomUUID();
         eventPublisher.publishEvent(new NoticePushRequestedEvent(requestId, notice.getId(), notice.getTitle(), body,

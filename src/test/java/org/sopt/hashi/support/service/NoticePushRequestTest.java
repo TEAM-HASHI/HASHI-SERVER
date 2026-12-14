@@ -3,6 +3,7 @@ package org.sopt.hashi.support.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -77,7 +78,7 @@ class NoticePushRequestTest {
 
     @Test
     void 없거나_삭제된_공지는_푸시를_보낼_수_없다() {
-        given(repository.findByIdAndDeletedFalse(NOTICE_ID)).willReturn(Optional.empty());
+        given(repository.findForUpdate(NOTICE_ID)).willReturn(Optional.empty());
 
         assertThatThrownBy(() -> service.requestPush(NOTICE_ID, new NoticePushCommand("지금 확인해 보세요", false)))
                 .isInstanceOf(BusinessException.class)
@@ -99,6 +100,40 @@ class NoticePushRequestTest {
         verify(eventPublisher, never()).publishEvent(any(NoticePushRequestedEvent.class));
     }
 
+    @Test
+    void 같은_공지를_방금_요청했으면_다시_요청할_수_없고_발송을_요청하지_않는다() {
+        givenNotice(LocalDateTime.now());
+        given(repository.markPushRequested(eq(NOTICE_ID), any(), any())).willReturn(0);
+
+        assertThatThrownBy(() -> service.requestPush(NOTICE_ID, new NoticePushCommand("지금 확인해 보세요", false)))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(SupportErrorCode.NOTICE_PUSH_RECENTLY_REQUESTED);
+        verify(eventPublisher, never()).publishEvent(any(NoticePushRequestedEvent.class));
+    }
+
+    @Test
+    void 재발송_간격은_요청_시각에서_1분_전까지의_요청을_기준으로_확인한다() {
+        givenNotice(LocalDateTime.now());
+
+        service.requestPush(NOTICE_ID, new NoticePushCommand("지금 확인해 보세요", false));
+
+        LocalDateTime now = LocalDateTime.ofInstant(NOW, ZoneOffset.UTC);
+        verify(repository).markPushRequested(NOTICE_ID, now, now.minusMinutes(1));
+    }
+
+    @Test
+    void 게시_전이거나_본문이_잘못된_요청은_재발송_간격에_기록하지_않는다() {
+        givenNotice(null);
+        assertThatThrownBy(() -> service.requestPush(NOTICE_ID, new NoticePushCommand("지금 확인해 보세요", false)))
+                .isInstanceOf(BusinessException.class);
+        givenNotice(LocalDateTime.now());
+        assertThatThrownBy(() -> service.requestPush(NOTICE_ID, new NoticePushCommand("   ", false)))
+                .isInstanceOf(BusinessException.class);
+
+        verify(repository, never()).markPushRequested(any(), any(), any());
+    }
+
     private NoticePushRequestedEvent published() {
         ArgumentCaptor<NoticePushRequestedEvent> event = ArgumentCaptor.forClass(NoticePushRequestedEvent.class);
         verify(eventPublisher).publishEvent(event.capture());
@@ -110,6 +145,7 @@ class NoticePushRequestTest {
         given(notice.getId()).willReturn(NOTICE_ID);
         given(notice.getTitle()).willReturn("연말 이벤트");
         given(notice.getPublishedAt()).willReturn(publishedAt);
-        given(repository.findByIdAndDeletedFalse(NOTICE_ID)).willReturn(Optional.of(notice));
+        given(repository.findForUpdate(NOTICE_ID)).willReturn(Optional.of(notice));
+        given(repository.markPushRequested(eq(NOTICE_ID), any(), any())).willReturn(1);
     }
 }

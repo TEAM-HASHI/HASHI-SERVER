@@ -53,6 +53,13 @@ public class Notice extends BaseTimeEntity {
     @Column(name = "modified_after_publication_at")
     private LocalDateTime modifiedAfterPublicationAt;
 
+    /**
+     * 마지막 푸시 발송 요청 시각. 같은 공지의 재발송 간격을 지키는 데만 쓴다. 공지 내용이 아니라서 저장소의 조건부 갱신으로만
+     * 바꾸고, 엔티티 저장으로는 쓰지 않는다(공지 수정 시각을 건드리지 않고 다른 수정이 이 값을 되돌리지 않게 한다).
+     */
+    @Column(name = "last_push_requested_at", insertable = false, updatable = false)
+    private LocalDateTime lastPushRequestedAt;
+
     @org.hibernate.annotations.BatchSize(size = 50)
     @ElementCollection
     @CollectionTable(name = "support_notice_image", joinColumns = @JoinColumn(name = "notice_id"))

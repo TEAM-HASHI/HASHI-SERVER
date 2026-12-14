@@ -55,6 +55,8 @@ class NoticeMySqlTest {
     @MockitoBean MediaPort mediaPort;
     @MockitoBean CurrentUserProvider currentUser;
     private static final java.util.List<String> SQL = new java.util.concurrent.CopyOnWriteArrayList<>();
+    private static final java.util.concurrent.atomic.AtomicBoolean FAIL_PUSH_EVENT =
+            new java.util.concurrent.atomic.AtomicBoolean();
 
     @org.springframework.boot.test.context.TestConfiguration(proxyBeanMethods = false)
     static class QueryCapture {
@@ -65,6 +67,21 @@ class NoticeMySqlTest {
                         SQL.add(statement);
                         return statement;
                     });
+        }
+
+        /** 발송 요청 이벤트 발행이 요청 트랜잭션 안에서 실패하는 상황을 만든다. */
+        @org.springframework.context.annotation.Bean
+        FailingPushEventListener failingPushEventListener() {
+            return new FailingPushEventListener();
+        }
+    }
+
+    static class FailingPushEventListener {
+        @org.springframework.context.event.EventListener
+        void on(org.sopt.hashi.support.NoticePushRequestedEvent event) {
+            if (FAIL_PUSH_EVENT.get()) {
+                throw new IllegalStateException("발송 요청 이벤트 발행 실패");
+            }
         }
     }
 
@@ -388,5 +405,119 @@ class NoticeMySqlTest {
         assertThatThrownBy(() -> service.detail(deleted)).isInstanceOf(BusinessException.class);
 
         assertThat(readRows()).isZero();
+    }
+
+    private Long publishedNotice() {
+        return service.publish(service.create(command("공지", List.of())).noticeId()).noticeId();
+    }
+
+    private void requestPush(Long id) {
+        service.requestPush(id, new org.sopt.hashi.support.NoticePushCommand("지금 확인해 보세요", false));
+    }
+
+    private void assertPushRecentlyRequested(Long id) {
+        assertThatThrownBy(() -> requestPush(id)).isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(org.sopt.hashi.support.code.SupportErrorCode.NOTICE_PUSH_RECENTLY_REQUESTED);
+    }
+
+    @Test
+    void 같은_공지의_푸시는_1분_안에_다시_요청할_수_없고_1분이_지나면_다시_요청할_수_있다() {
+        Long id = publishedNotice();
+        Long other = publishedNotice();
+
+        requestPush(id);
+        assertPushRecentlyRequested(id);
+        // 다른 공지의 요청은 막지 않는다.
+        requestPush(other);
+
+        jdbc.update("UPDATE support_notice SET last_push_requested_at = "
+                + "DATE_SUB(last_push_requested_at, INTERVAL 30 SECOND) WHERE id = ?", id);
+        assertPushRecentlyRequested(id);
+        jdbc.update("UPDATE support_notice SET last_push_requested_at = "
+                + "DATE_SUB(last_push_requested_at, INTERVAL 31 SECOND) WHERE id = ?", id);
+        requestPush(id);
+        assertPushRecentlyRequested(id);
+    }
+
+    @Test
+    void 같은_공지의_푸시를_동시에_요청해도_한_번만_받아들인다() throws Exception {
+        Long id = publishedNotice();
+
+        java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
+        int accepted = 0;
+        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(8)) {
+            List<java.util.concurrent.Future<Boolean>> calls = new java.util.ArrayList<>();
+            for (int i = 0; i < 8; i++) {
+                calls.add(pool.submit(() -> {
+                    start.await();
+                    try {
+                        requestPush(id);
+                        return true;
+                    } catch (BusinessException e) {
+                        assertThat(e.getErrorCode()).isEqualTo(
+                                org.sopt.hashi.support.code.SupportErrorCode.NOTICE_PUSH_RECENTLY_REQUESTED);
+                        return false;
+                    }
+                }));
+            }
+            start.countDown();
+            for (var call : calls) {
+                accepted += call.get() ? 1 : 0;
+            }
+        }
+
+        assertThat(accepted).isEqualTo(1);
+    }
+
+    @Test
+    void 푸시_요청은_공지_수정_시각을_바꾸지_않고_공지_수정은_푸시_요청_시각을_되돌리지_않는다() {
+        Long id = publishedNotice();
+        java.sql.Timestamp updatedAt = jdbc.queryForObject(
+                "SELECT updated_at FROM support_notice WHERE id = ?", java.sql.Timestamp.class, id);
+
+        requestPush(id);
+
+        assertThat(jdbc.queryForObject("SELECT updated_at FROM support_notice WHERE id = ?",
+                java.sql.Timestamp.class, id)).isEqualTo(updatedAt);
+        java.sql.Timestamp requestedAt = jdbc.queryForObject(
+                "SELECT last_push_requested_at FROM support_notice WHERE id = ?", java.sql.Timestamp.class, id);
+        assertThat(requestedAt).isNotNull();
+
+        SQL.clear();
+        service.update(id, command("수정한 공지", List.of()));
+
+        // 공지 저장 문장은 푸시 요청 시각 컬럼을 쓰지 않는다.
+        assertThat(SQL).anySatisfy(statement -> assertThat(statement).startsWith("update support_notice"));
+        assertThat(SQL).filteredOn(statement -> statement.startsWith("update support_notice"))
+                .noneSatisfy(statement -> assertThat(statement).contains("last_push_requested_at"));
+
+        assertThat(jdbc.queryForObject("SELECT last_push_requested_at FROM support_notice WHERE id = ?",
+                java.sql.Timestamp.class, id)).isEqualTo(requestedAt);
+        assertPushRecentlyRequested(id);
+    }
+
+    @Test
+    void 받아들이지_않은_푸시_요청은_재발송_간격에_남지_않는다() {
+        Long draft = service.create(command("초안", List.of())).noticeId();
+
+        assertThatThrownBy(() -> requestPush(draft)).isInstanceOf(BusinessException.class);
+
+        assertThat(jdbc.queryForObject("SELECT last_push_requested_at FROM support_notice WHERE id = ?",
+                java.sql.Timestamp.class, draft)).isNull();
+    }
+    @Test
+    void 푸시_요청이_기록된_뒤_실패하면_재발송_간격에_남지_않아_바로_다시_요청할_수_있다() {
+        Long id = publishedNotice();
+        FAIL_PUSH_EVENT.set(true);
+        try {
+            assertThatThrownBy(() -> requestPush(id)).isInstanceOf(IllegalStateException.class);
+        } finally {
+            FAIL_PUSH_EVENT.set(false);
+        }
+
+        assertThat(jdbc.queryForObject("SELECT last_push_requested_at FROM support_notice WHERE id = ?",
+                java.sql.Timestamp.class, id)).isNull();
+        requestPush(id);
     }
 }
