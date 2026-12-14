@@ -9,12 +9,10 @@ import org.springframework.stereotype.Component;
 @Component
 class AppSessionPortImpl implements AppSessionPort {
     private final AppAuthService appAuth;
-    private final CurrentUserProviderImpl currentUser;
     private final SessionTokenStore sessions;
 
-    AppSessionPortImpl(AppAuthService appAuth, CurrentUserProviderImpl currentUser, SessionTokenStore sessions) {
+    AppSessionPortImpl(AppAuthService appAuth, SessionTokenStore sessions) {
         this.appAuth = appAuth;
-        this.currentUser = currentUser;
         this.sessions = sessions;
     }
 
@@ -25,7 +23,9 @@ class AppSessionPortImpl implements AppSessionPort {
 
     @Override
     public Optional<AppSession> currentAppSession() {
-        return currentUser.currentAppSession();
+        return CurrentMember.find()
+                .filter(member -> member.appSessionId() != null)
+                .map(member -> new AppSession(member.userId(), member.appSessionId()));
     }
 
     @Override
