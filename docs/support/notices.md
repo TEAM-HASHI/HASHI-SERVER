@@ -48,6 +48,8 @@ spec v3 NOTICE_DETAIL은 inside resize로 원본 비율을 유지하고 metadata
 - 게시·수정만으로는 푸시가 나가지 않는다. 운영자가 `POST /api/v1/admin/notices/{noticeId}/push`를 호출할 때마다 한 번 발송한다.
 - 요청 본문은 `body`(푸시 본문, 필수, 200자 이하)와 `advertising`(광고성 정보 여부, 필수)이다. 푸시 제목은 요청 시점의 공지 제목을 그대로 쓴다.
 - 게시된 공지만 보낼 수 있다. 초안은 409 `SUPPORT-013`, 없거나 삭제된 공지는 404 `SUPPORT-001`이다. 성공은 202 `ADMIN-222`이며 발송은 요청 뒤 비동기로 진행된다.
+- 같은 공지는 마지막 요청 뒤 1분이 지나야 다시 보낼 수 있다. 그 전의 요청은 409 `SUPPORT-014`로 거절한다. 전체 기기에 나간 푸시는 되돌릴 수 없어, 버튼을 두 번 누르거나 운영자 두 명이 동시에 요청해도 한 번만 받아들이기 위한 서버 판단이다(기획 명세에는 없다). 다른 공지의 요청은 막지 않는다. 푸시가 꺼져 있거나 발송에 실패한 요청도 간격에 포함한다.
+- V69: `support_notice.last_push_requested_at`(마지막 요청 시각, 요청한 적 없으면 NULL). 간격 확인과 기록을 한 UPDATE로 처리해 동시 요청 중 하나만 통과한다. 공지 수정 시각(`updatedAt`)은 바꾸지 않는다.
 - 대상은 회원이 아니라 기기다. 로그인 여부와 관계없이 전체 알림을 켠 기기에 보내고, `advertising`이 true면 그중 광고성 정보 수신에 동의한 기기에만 보낸다.
 - 푸시 data는 `type=SERVICE_NOTICE`, `targetId={공지 ID}`다. 소식 알림과 달리 알림함에 저장하지 않아 `notificationId`는 없다. 앱은 `targetId`의 공지 상세로 이동하고, 로그인 회원의 읽음 처리는 상세 조회가 한다.
 - 발송은 notification 모듈이 한다. 푸시가 꺼진 환경(`hashi.notification.push.enabled=false`)에서는 요청이 202로 끝나지만 실제로는 발송되지 않는다.
