@@ -1,13 +1,8 @@
 package org.sopt.hashi.auth;
 
-/** 심사 전용 회원. 자동 증가 회원 번호와 겹치지 않으며 요청이나 설정에서 ID를 받지 않는다. */
+/** 심사 신원 연결과 같은 트랜잭션에서 회원을 준비하기 위해 user가 구현하는 계약. */
 public interface StoreReviewAccount {
-    long USER_ID = -9_000_001L;
 
-    /** 첫 로그인에 가입·전화 인증과 예시 데이터를 준비하고 식별자가 다른 회원과 충돌하면 false를 반환한다. */
-    default boolean prepare() { return false; }
-
-    default long prepare(Long linkedUserId) {
-        return prepare() ? USER_ID : 0;
-    }
+    /** 연결이 없으면 새 회원을 만든다. 기존 연결의 회원 정보가 일치하지 않으면 0을 반환한다. */
+    long prepare(Long linkedUserId);
 }

@@ -12,8 +12,8 @@ import java.util.UUID;
 import javax.crypto.SecretKey;
 import org.sopt.hashi.auth.code.AuthErrorCode;
 import org.sopt.hashi.shared.error.BusinessException;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.sopt.hashi.auth.internal.StoreReviewProperties;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /**

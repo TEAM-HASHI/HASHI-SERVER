@@ -13,6 +13,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @ConditionalOnProperty(name = "hashi.auth.review.enabled", havingValue = "true")
 class StoreReviewProvisioner {
+    private static final long MAX_SAFE_INTEGER = 9_007_199_254_740_991L;
     private static final String SUBJECT = "primary";
     private final AuthAccountService identities;
     private final StoreReviewAccount members;
@@ -29,7 +30,7 @@ class StoreReviewProvisioner {
             throw new BusinessException(AuthErrorCode.APP_AUTH_UNAVAILABLE);
         }
         long id = members.prepare(linked);
-        if (id <= 0 || id > 9_007_199_254_740_991L || (linked != null && linked != id)) {
+        if (id <= 0 || id > MAX_SAFE_INTEGER || (linked != null && linked != id)) {
             throw new BusinessException(AuthErrorCode.APP_AUTH_UNAVAILABLE);
         }
         if (linked == null) {

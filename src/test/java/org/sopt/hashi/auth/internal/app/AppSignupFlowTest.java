@@ -199,7 +199,12 @@ class AppSignupFlowTest {
             assertThat(read("/users/me", access).path("phoneVerified").asBoolean()).isTrue();
             var reservation = read("/reservations/me?status=UPCOMING", access).at("/reservations/0");
             assertThat(read("/reservations/" + reservation.get("reservationId"), access).get("amount").asLong()).isZero();
-            var collection = read("/collections", access).at("/collections/0");
+            var collection = read("/collections?restaurantId=901", access).at("/collections/0");
+            assertThat(collection.path("saved").asBoolean()).isTrue();
+            assertThat(read("/collections/" + collection.get("collectionId"), access).path("savedCount").asInt()).isOne();
+            assertThat(read("/users/me/saved-restaurants/count", access).path("savedRestaurantCount").asInt()).isOne();
+            assertThat(read("/users/me/restaurant-saves?restaurantIds=901", access)
+                    .at("/restaurants/0/saved").asBoolean()).isTrue();
             assertThat(read("/collections/" + collection.get("collectionId") + "/restaurants", access)
                     .at("/content/0/restaurantId").asLong()).isEqualTo(901L);
             assertThat(read("/users/me/recent-restaurants", access).at("/content/0/restaurantId").asLong()).isEqualTo(901L);
