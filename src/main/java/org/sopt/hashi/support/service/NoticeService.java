@@ -11,6 +11,7 @@ import java.util.Set;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import org.sopt.hashi.auth.CurrentUserProvider;
+import org.sopt.hashi.auth.StoreReviewAccount;
 import org.sopt.hashi.media.MediaAssetPurpose;
 import org.sopt.hashi.media.MediaAssetUse;
 import org.sopt.hashi.media.MediaImage;
@@ -94,8 +95,9 @@ public class NoticeService {
     public NoticeInfo detail(Long id) {
         Notice notice = repository.findByIdAndDeletedFalseAndPublishedAtIsNotNull(id)
                 .orElseThrow(this::notFound);
-        if (currentUserProvider.isAuthenticatedUser()) {
-            repository.markRead(currentUserProvider.currentUserId(), notice.getId(), now());
+        Long userId = currentUserProvider.isAuthenticatedUser() ? currentUserProvider.currentUserId() : null;
+        if (userId != null && userId != StoreReviewAccount.USER_ID) {
+            repository.markRead(userId, notice.getId(), now());
         }
         return info(notice);
     }
