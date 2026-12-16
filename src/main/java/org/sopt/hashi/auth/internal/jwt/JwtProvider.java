@@ -10,8 +10,11 @@ import java.time.Duration;
 import java.util.Date;
 import java.util.UUID;
 import javax.crypto.SecretKey;
+import org.sopt.hashi.auth.StoreReviewAccount;
 import org.sopt.hashi.auth.code.AuthErrorCode;
 import org.sopt.hashi.shared.error.BusinessException;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 /**
@@ -31,7 +34,17 @@ public class JwtProvider {
     private final SecretKey secretKey;
     private final JwtProperties properties;
 
+    // 이전 서버가 심사 토큰을 일반 회원으로 인식하지 않도록 서명된 role도 구분한다.
+    private static final String REVIEW_ROLE = "ROLE_STORE_REVIEW";
+    private final boolean reviewEnabled;
+
     public JwtProvider(JwtProperties properties) {
+        this(properties, false);
+    }
+
+    @Autowired
+    public JwtProvider(JwtProperties properties, @Value("${hashi.auth.review.enabled:false}") boolean reviewEnabled) {
+        this.reviewEnabled = reviewEnabled;
         this.properties = properties;
         this.secretKey = Keys.hmacShaKeyFor(properties.secret().getBytes(StandardCharsets.UTF_8));
     }
@@ -113,6 +126,14 @@ public class JwtProvider {
                 || (subject < 0 && !"app".equals(client)))) {
             throw new BusinessException(AuthErrorCode.INVALID_TOKEN);
         }
+        if (REVIEW_ROLE.equals(role)) {
+            if (!reviewEnabled || subject != StoreReviewAccount.USER_ID || sid == null || client == null) {
+                throw new BusinessException(AuthErrorCode.INVALID_TOKEN);
+            }
+            role = AuthRoles.USER;
+        } else if (AuthRoles.USER.equals(role) && subject == StoreReviewAccount.USER_ID) {
+            throw new BusinessException(AuthErrorCode.INVALID_TOKEN);
+        }
         return new JwtClaims(subject, role, type, sid, client, claims.getId());
     }
 
@@ -121,6 +142,12 @@ public class JwtProvider {
     }
 
     private String createToken(Long userId, String role, String type, Duration ttl, String sid, String client) {
+        if (AuthRoles.USER.equals(role) && userId == StoreReviewAccount.USER_ID) {
+            if (!reviewEnabled || sid == null || client == null) {
+                throw new BusinessException(AuthErrorCode.INVALID_TOKEN);
+            }
+            role = REVIEW_ROLE;
+        }
         Date now = new Date();
         return Jwts.builder()
                 // 만료(exp)가 초 단위라 같은 초에 발급된 토큰이 동일 문자열이 될 수 있다 —

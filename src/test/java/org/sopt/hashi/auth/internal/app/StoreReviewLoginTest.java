@@ -1,0 +1,86 @@
+package org.sopt.hashi.auth.internal.app;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.*;
+
+import java.time.Duration;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import org.sopt.hashi.auth.AppTokenResponse;
+import org.sopt.hashi.auth.StoreReviewAccount;
+import org.sopt.hashi.auth.code.AuthErrorCode;
+import org.sopt.hashi.auth.internal.jwt.AuthRoles;
+import org.sopt.hashi.auth.internal.jwt.JwtProperties;
+import org.sopt.hashi.auth.internal.jwt.JwtProvider;
+import org.sopt.hashi.shared.error.BusinessException;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+
+class StoreReviewLoginTest {
+    private static final String PASSWORD = "test-only-random-pass";
+    private static final BCryptPasswordEncoder ENCODER = new BCryptPasswordEncoder(10);
+    private static final String HASH = ENCODER.encode(PASSWORD);
+    private static final JwtProperties JWT = new JwtProperties("test-secret-key-must-be-at-least-32-bytes-long",
+            Duration.ofMinutes(30), Duration.ofDays(14), Duration.ofMinutes(5));
+    private final StoreReviewAccount account = mock(StoreReviewAccount.class);
+    private final AppAuthService sessions = mock(AppAuthService.class);
+    private final StoreReviewLogin login = new StoreReviewLogin("demo", HASH, ENCODER, account, sessions);
+
+    @Test
+    void 인증된_심사자에게만_정해진_회원의_앱_세션을_발급한다() {
+        when(account.prepare()).thenReturn(true);
+        var tokens = new AppTokenResponse("access", "refresh", 1800, 1209600);
+        when(sessions.startSession(StoreReviewAccount.USER_ID)).thenReturn(tokens);
+        var result = login.login("demo", PASSWORD);
+        assertThat(result.registered()).isTrue();
+        assertThat(result.tokens()).isEqualTo(tokens);
+        assertThat(result.onboardingToken()).isNull();
+        verify(account).prepare();
+    }
+
+    @Test
+    void 아이디와_비밀번호_오류를_구분하지_않고_계정과_세션을_만들지_않는다() {
+        for (String id : new String[]{"demo", "wrong"}) {
+            assertThatThrownBy(() -> login.login(id, id.equals("demo") ? "wrong" : PASSWORD))
+                    .isInstanceOfSatisfying(BusinessException.class,
+                            ex -> assertThat(ex.getErrorCode()).isEqualTo(AuthErrorCode.INVALID_CREDENTIALS));
+        }
+        verifyNoInteractions(account, sessions);
+    }
+
+    @Test
+    void 평문이나_빈_설정으로는_활성화할_수_없다() {
+        assertThatThrownBy(() -> new StoreReviewLogin("demo", PASSWORD, ENCODER, account, sessions))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new StoreReviewLogin(" ", HASH, ENCODER, account, sessions))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void 회원_준비가_실패하면_세션을_발급하지_않는다() {
+        when(account.prepare()).thenReturn(false);
+        assertThatThrownBy(() -> login.login("demo", PASSWORD)).isInstanceOf(BusinessException.class);
+        verifyNoInteractions(sessions);
+    }
+
+    @Test
+    void 심사를_끄면_이미_발급한_앱과_웹_토큰도_거절하고_일반_회원은_유지한다() {
+        var enabled = new JwtProvider(JWT, true);
+        var disabled = new JwtProvider(JWT);
+        var sid = UUID.randomUUID().toString();
+        for (String client : new String[]{"app", "web"}) {
+            String access = enabled.createSessionAccessToken(StoreReviewAccount.USER_ID, sid, client);
+            String refresh = enabled.createSessionRefreshToken(StoreReviewAccount.USER_ID, sid, client);
+            assertThat(enabled.parse(access).role()).isEqualTo(AuthRoles.USER);
+            assertThatThrownBy(() -> disabled.parse(access)).isInstanceOf(BusinessException.class);
+            assertThatThrownBy(() -> disabled.parse(refresh)).isInstanceOf(BusinessException.class);
+            assertThat(disabled.parse(enabled.createSessionAccessToken(23L, sid, client)).subjectId()).isEqualTo(23L);
+        }
+    }
+
+    @Test
+    void 같은_음수라도_애플_온보딩은_심사_회원이_아니다() {
+        var jwt = new JwtProvider(JWT);
+        assertThat(jwt.parse(jwt.createAppOnboardingToken(StoreReviewAccount.USER_ID)).isOnboardingToken()).isTrue();
+    }
+}
