@@ -6,4 +6,8 @@ public interface StoreReviewAccount {
 
     /** 첫 로그인에 가입·전화 인증과 예시 데이터를 준비하고 식별자가 다른 회원과 충돌하면 false를 반환한다. */
     boolean prepare();
+
+    default long prepare(Long linkedUserId) {
+        return prepare() ? USER_ID : 0;
+    }
 }

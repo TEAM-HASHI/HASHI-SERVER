@@ -11,6 +11,7 @@ class StoreReviewAccessTest {
                 "reservations/1", "collections/123/restaurants", "restaurants/99/summary"}) {
             assertThat(StoreReviewAccess.allows("GET", "/api/v1/" + path)).as(path).isTrue();
         }
+        assertThat(StoreReviewAccess.allows("GET", "/api/v1/restaurants/99/future")).isFalse();
         assertThat(StoreReviewAccess.allows("GET", "/api/v1/users/me/invite")).isFalse();
         assertThat(StoreReviewAccess.allows("GET", "/api/v1/admin/users")).isFalse();
     }

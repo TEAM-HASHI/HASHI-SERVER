@@ -105,7 +105,7 @@ public class AppAuthService {
         byte[] bytes = new byte[32];
         RANDOM.nextBytes(bytes);
         String code = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
-        sessions.issueCode(claims.subjectId(), claims.sid(), code, challenge);
+        sessions.issueCode(claims.subjectId(), claims.sid(), code, challenge, claims.storeReview());
         return new WebviewCodeResponse(code, 60);
     }
 

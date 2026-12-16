@@ -6,5 +6,6 @@ package org.sopt.hashi.auth.internal.account;
  */
 public enum AuthProvider {
     KAKAO,
-    APPLE
+    APPLE,
+    STORE_REVIEW
 }
