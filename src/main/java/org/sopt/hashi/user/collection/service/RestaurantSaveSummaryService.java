@@ -17,6 +17,7 @@ import org.sopt.hashi.user.collection.dto.MyRestaurantSavesResponse.MyRestaurant
 import org.sopt.hashi.user.collection.dto.MySavedRestaurantCountResponse;
 import org.sopt.hashi.user.collection.dto.RestaurantSaveCountsResponse;
 import org.sopt.hashi.user.collection.dto.RestaurantSaveCountsResponse.RestaurantSaveCount;
+import org.sopt.hashi.user.service.StoreReviewRestaurants;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -52,8 +53,9 @@ public class RestaurantSaveSummaryService {
         }
         Long userId = currentUserProvider.currentUserId();
         List<Long> ids = activeIds(restaurantIds);
-        Set<Long> saved = ids.isEmpty() ? Set.of()
-                : new HashSet<>(savedRepository.findSavedRestaurantIds(userId, ids));
+        Set<Long> saved = currentUserProvider.isStoreReview()
+                ? Set.copyOf(StoreReviewRestaurants.ids(restaurantPort))
+                : ids.isEmpty() ? Set.of() : new HashSet<>(savedRepository.findSavedRestaurantIds(userId, ids));
         return new MyRestaurantSavesResponse(ids.stream()
                 .map(id -> new MyRestaurantSave(id, saved.contains(id))).toList());
     }
@@ -62,6 +64,9 @@ public class RestaurantSaveSummaryService {
     public MySavedRestaurantCountResponse getMySavedRestaurantCount() {
         if (!currentUserProvider.isAuthenticatedUser()) {
             throw new BusinessException(CommonErrorCode.FORBIDDEN);
+        }
+        if (currentUserProvider.isStoreReview()) {
+            return new MySavedRestaurantCountResponse(StoreReviewRestaurants.ids(restaurantPort).size());
         }
         List<Long> ids = savedRepository.findDistinctRestaurantIdsByUserId(currentUserProvider.currentUserId());
         // Port 실패는 그대로 실패한다. 삭제/미존재와 provider 장애를 0으로 혼동하지 않는다.

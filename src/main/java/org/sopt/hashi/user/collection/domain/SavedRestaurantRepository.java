@@ -16,9 +16,9 @@ public interface SavedRestaurantRepository extends JpaRepository<SavedRestaurant
     /** 컬렉션 상세의 저장 식당 — 최신 저장 순. */
     List<SavedRestaurant> findAllByCollection_IdOrderByIdDesc(Long collectionId);
 
-    /** 양수 회원 번호만 집계해 심사용 샘플을 제외하고 같은 소유자의 여러 저장은 한 번만 센다. */
+    /** 공개 범위와 무관하게 같은 소유자의 여러 저장은 한 번만 센다. */
     @Query("select s.restaurantId as restaurantId, count(distinct s.collection.userId) as saveCount "
-            + "from SavedRestaurant s where s.restaurantId in :ids and s.collection.userId > 0 group by s.restaurantId")
+            + "from SavedRestaurant s where s.restaurantId in :ids group by s.restaurantId")
     List<SaveCount> countOwnersByRestaurantIds(@Param("ids") Collection<Long> ids);
 
     @Query("select distinct s.restaurantId from SavedRestaurant s "
