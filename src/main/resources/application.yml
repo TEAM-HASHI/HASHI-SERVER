@@ -216,6 +216,9 @@ management:
     tags:
       application: ${spring.application.name}
     distribution:
-      percentiles-histogram:
-        # p95/p99 지연시간을 Grafana에서 histogram_quantile로 계산하기 위한 버킷 노출
-        "[http.server.requests]": true
+      slo:
+        # +Inf는 Prometheus가 추가한다. 1초와 5초 경계에서 초과 요청을 직접 집계한다.
+        "[http.server.requests]": >-
+          10ms,25ms,50ms,75ms,100ms,125ms,150ms,175ms,200ms,225ms,250ms,300ms,
+          400ms,500ms,650ms,800ms,900ms,1s,1100ms,1250ms,1500ms,2s,3s,4s,5s,
+          5500ms,6500ms,8s,10s,15s,30s
