@@ -161,7 +161,7 @@ class AppSignupFlowTest {
     }
 
     @Test
-    void 심사자는_앱과_웹에서_샘플만_보고_실제_예약과_기기등록을_할_수_없다() throws Exception {
+    void 심사자는_앱과_웹에서_테스트_예약만_공유하고_실제_예약과_기기등록을_할_수_없다() throws Exception {
         db.update("""
                 INSERT INTO restaurant (id, name, local_name, summary, description, address, area,
                     genre, food_category, place_type, price_currency, price_min, price_max,
@@ -210,8 +210,9 @@ class AppSignupFlowTest {
             assertThat(read("/users/me/recent-restaurants", access).at("/content/0/restaurantId").asLong()).isEqualTo(901L);
             assertThat(read("/restaurants/save-counts?restaurantIds=901", access)
                     .at("/restaurants/0/saveCount").asLong(-1)).isZero();
-            request("/api/v1/reservations", access, Map.of(), 403);
-            request("/api/v1/reservations/anywhere", access, Map.of(), 403);
+            request("/api/v1/reservations", access, Map.of(), 400);
+            request("/api/v1/reservations/anywhere", access, Map.of(), 400);
+            request("/api/v1/reservations/1/rebook", access, Map.of(), 403);
             request("/api/v1/users/me/phone/challenges", access, Map.of(), 403);
             assertThat(mvc.perform(put("/api/v1/notification-devices/me")
                     .header(HttpHeaders.AUTHORIZATION, "Bearer " + access)).andReturn().getResponse().getStatus()).isEqualTo(403);
@@ -219,7 +220,11 @@ class AppSignupFlowTest {
                     .header(HttpHeaders.AUTHORIZATION, "Bearer " + access)).andReturn().getResponse().getStatus()).isEqualTo(403);
         }
         var again = request(path, null, credentials, 200);
-        assertThat(jwt.parse(again.at("/data/tokens/accessToken").asText()).subjectId()).isEqualTo(memberId);
+        String other = again.at("/data/tokens/accessToken").asText();
+        assertThat(jwt.parse(other).subjectId()).isEqualTo(memberId);
+        verifyReviewReservations(app, web, other);
+        assertThat(db.queryForObject("SELECT COUNT(*) FROM notification WHERE user_id = ?", Integer.class, memberId)).isZero();
+        assertThat(db.queryForObject("SELECT COUNT(*) FROM point_account WHERE user_id = ?", Integer.class, memberId)).isZero();
         assertThat(db.queryForObject("SELECT COUNT(*) FROM recent_restaurant WHERE user_id = ?", Integer.class,
                 memberId)).isZero();
         assertThat(db.queryForObject("SELECT COUNT(*) FROM saved_restaurant s JOIN restaurant_collection c "
@@ -235,7 +240,48 @@ class AppSignupFlowTest {
         String refresh = login.at("/tokens/refreshToken").asText();
         var rotated = request("/api/v1/auth/app/reissue", null, Map.of("refreshToken", refresh), 200);
         assertThat(read("/auth/me", rotated.at("/data/accessToken").asText()).path("storeReview").asBoolean()).isTrue();
+        var restored = exchangeWebView(rotated.path("data"), memberId);
+        assertThat(read("/reservations/me?status=CANCELED", restored.access()).path("totalCount").asInt()).isEqualTo(2);
         request("/api/v1/auth/app/logout", null, Map.of("refreshToken", rotated.at("/data/refreshToken").asText()), 200);
+        for (var retired : List.of(app, restored.access())) {
+            assertThat(mvc.perform(get("/api/v1/reservations/me").header(HttpHeaders.AUTHORIZATION, "Bearer " + retired))
+                    .andReturn().getResponse().getStatus()).isEqualTo(401);
+        }
+    }
+
+    private void verifyReviewReservations(String app, String web, String other) throws Exception {
+        String path = "/api/v1/reservations";
+        String visit = java.time.LocalDate.now().plusDays(7) + "T18:30:00";
+        var standard = Map.of("reserverName", "Demo", "restaurantId", 901, "reservedAt", visit,
+                "adultCount", 2, "teenCount", 0, "childCount", 1, "requestNote", "창가", "usedPoint", 100, "amount", 3900);
+        var invalid = new java.util.HashMap<String, Object>(standard);
+        invalid.put("amount", 4000);
+        assertThat(request(path, web, invalid, 400).path("code").asText()).isEqualTo("RESERVATION-006");
+        var created = request(path, web, standard, 201).path("data");
+        assertThat(created.path("reservationStatus").asText()).isEqualTo("REQUESTED");
+        long id = created.path("reservationId").asLong();
+        var detail = read("/reservations/" + id, app);
+        assertThat(detail.path("restaurantId").asLong()).isEqualTo(901);
+        assertThat(detail.path("reserverName").asText()).isEqualTo("Demo");
+        assertThat(detail.path("requestNote").asText()).isEqualTo("창가");
+        assertThat(detail.path("amount").asInt()).isEqualTo(3900);
+        assertThat(detail.hasNonNull("depositAccount")).isFalse();
+        assertThat(detail.hasNonNull("paymentDeadline")).isFalse();
+
+        var anywhere = Map.of("reserverName", "Test", "restaurantName", "테스트 식당", "restaurantAddress", "도쿄",
+                "reservedAt", visit, "adultCount", 1, "teenCount", 0, "childCount", 0, "amount", 4000);
+        long second = request(path + "/anywhere", app, anywhere, 201).at("/data/reservationId").asLong();
+        assertThat(read("/reservations/" + second, web).path("restaurantAddress").asText()).isEqualTo("도쿄");
+        assertThat(read("/reservations/me?status=IN_PROGRESS", web).path("totalCount").asInt()).isEqualTo(2);
+        assertThat(read("/reservations/me?status=IN_PROGRESS", other).path("totalCount").asInt(-1)).isZero();
+        assertThat(mvc.perform(get(path + "/" + id).header(HttpHeaders.AUTHORIZATION, "Bearer " + other))
+                .andReturn().getResponse().getStatus()).isEqualTo(404);
+        request(path + "/" + id + "/cancel", other, Map.of(), 404);
+        request(path + "/" + id + "/cancel", app, Map.of(), 200);
+        request(path + "/" + id + "/cancel", web, Map.of(), 409);
+        request(path + "/" + second + "/cancel", web, Map.of(), 200);
+        assertThat(read("/reservations/" + id, web).path("reservationStatus").asText()).isEqualTo("CANCELED");
+        assertThat(read("/reservations/me?status=IN_PROGRESS", app).path("totalCount").asInt(-1)).isZero();
     }
 
     @Test
@@ -319,7 +365,7 @@ class AppSignupFlowTest {
                 installationId);
     }
 
-    private JsonNode request(String path, String token, Map<String, String> body, int status) throws Exception {
+    private JsonNode request(String path, String token, Map<String, ?> body, int status) throws Exception {
         var request = post(path).contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsBytes(body));
         if (token != null) request.header(HttpHeaders.AUTHORIZATION, "Bearer " + token);
         var response = mvc.perform(request).andReturn().getResponse();

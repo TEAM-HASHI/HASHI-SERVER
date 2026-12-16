@@ -2,6 +2,7 @@ package org.sopt.hashi.auth.internal.security;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 class StoreReviewAccessTest {
@@ -17,9 +18,18 @@ class StoreReviewAccessTest {
     }
 
     @Test
-    void 공개_경로와_새_경로도_세션_외_변경은_거부한다() {
+    void 예약은_테스트_신청과_취소만_허용한다() {
+        for (String route : List.of("", "/anywhere", "/1/cancel")) {
+            assertThat(StoreReviewAccess.allows("POST", "/api/v1/reservations" + route)).isTrue();
+        }
+        for (String route : List.of("/1/rebook", "/1/rebook/start", "/1/payment", "/1/cancel/extra")) {
+            assertThat(StoreReviewAccess.allows("POST", "/api/v1/reservations" + route)).isFalse();
+        }
+    }
+
+    @Test
+    void 기기등록과_결제_등_실제_변경은_거부한다() {
         assertThat(StoreReviewAccess.allows("PUT", "/api/v1/notification-devices/me")).isFalse();
-        assertThat(StoreReviewAccess.allows("POST", "/api/v1/reservations/1/cancel")).isFalse();
         assertThat(StoreReviewAccess.allows("PATCH", "/api/v1/users/me")).isFalse();
         assertThat(StoreReviewAccess.allows("POST", "/api/v1/payments")).isFalse();
         assertThat(StoreReviewAccess.allows("POST", "/api/v1/auth/app/other")).isFalse();
