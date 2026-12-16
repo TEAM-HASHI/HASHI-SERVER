@@ -54,7 +54,7 @@ public class PointService {
         }
         // 잔액 변동 3종(적립·차감·복원)은 문의 대응·이상 거래 추적의 기준 기록 — 대상 userId를 명시한다
         // (어드민 경유 등 요청 주체와 대상이 다를 수 있어 MDC userId에 의존하지 않는다)
-        log.info("포인트 적립. userId={}, amount={}, sourceType={}, sourceId={}", userId, amount, sourceType, sourceId);
+        log.atInfo().addKeyValue("event", "points_earned").log("포인트 적립. userId={}, amount={}, sourceType={}, sourceId={}", userId, amount, sourceType, sourceId);
     }
 
     /** 예약 단위 최초 리뷰에만 정액 보상을 적립한다. 삭제 후 재작성에는 0을 반환한다. */
@@ -125,7 +125,7 @@ public class PointService {
         PointAccount account = getOrCreateAccount(userId);
         account.use(amount);
         pointTransactionRepository.save(PointTransaction.use(account.getId(), amount, reason, sourceType, sourceId));
-        log.info("포인트 차감. userId={}, amount={}, sourceType={}, sourceId={}", userId, amount, sourceType, sourceId);
+        log.atInfo().addKeyValue("event", "points_spent").log("포인트 차감. userId={}, amount={}, sourceType={}, sourceId={}", userId, amount, sourceType, sourceId);
     }
 
     /**
@@ -152,7 +152,7 @@ public class PointService {
             // exists 체크와 save 사이에 동시 복원이 먼저 커밋된 경우 — uk_point_tx_type_source가 막아준 것이므로 중복 복원으로 응답한다
             throw new BusinessException(PointErrorCode.ALREADY_RESTORED, e);
         }
-        log.info("포인트 복원. userId={}, amount={}, sourceType={}, sourceId={}",
+        log.atInfo().addKeyValue("event", "points_restored").log("포인트 복원. userId={}, amount={}, sourceType={}, sourceId={}",
                 userId, useTransaction.getAmount(), sourceType, sourceId);
     }
 
@@ -181,7 +181,7 @@ public class PointService {
         }
         long forfeited = account.forfeit();
         pointTransactionRepository.save(PointTransaction.forfeit(account.getId(), forfeited, FORFEIT_REASON, userId));
-        log.info("포인트 소멸. userId={}, amount={}", userId, forfeited);
+        log.atInfo().addKeyValue("event", "points_forfeited").log("포인트 소멸. userId={}, amount={}", userId, forfeited);
     }
 
     /** 잔액 조회 — 계정이 없으면 0(아직 포인트 발생 이력이 없는 사용자). */

@@ -118,8 +118,7 @@ public class UserAuthService {
         String sid = UUID.randomUUID().toString();
         TokenPair tokens = createSessionTokens(userId, sid, "web");
         sessionTokenStore.save(userId, sid, "web", tokens.refreshToken());
-        // 로그인 요청은 토큰 없이 와서 MDC userId가 없다 — 로그인 주체는 이 로그가 유일한 기록이다
-        log.info("카카오 로그인 성공. userId={}", userId);
+        log.atInfo().addKeyValue("event", "auth_login").log("카카오 로그인 성공. userId={}", userId);
         return KakaoLoginResult.member(tokens);
     }
 

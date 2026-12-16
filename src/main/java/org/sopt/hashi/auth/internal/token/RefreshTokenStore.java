@@ -76,7 +76,7 @@ public class RefreshTokenStore {
         }
         if (result == REUSE_DETECTED) {
             // 탈취 가능성이 있는 보안 이벤트 — 토큰 값은 로그에 남기지 않는다.
-            log.warn("리프레시 토큰 재사용 감지, 세션 무효화. role={}, subjectId={}", role, subjectId);
+            log.atWarn().addKeyValue("event", "auth_token_reuse").log("리프레시 토큰 재사용 감지, 세션 무효화. role={}, subjectId={}", role, subjectId);
             throw new BusinessException(AuthErrorCode.TOKEN_REUSE_DETECTED);
         }
         if (result != 1) {

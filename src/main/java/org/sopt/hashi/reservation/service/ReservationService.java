@@ -197,7 +197,7 @@ public class ReservationService {
 
     /** 결제 흐름(수수료·포인트)의 시작점이라 금액 확인이 필요한 문의 대응의 기준 기록이 된다. */
     private void logCreated(Reservation reservation) {
-        log.info("예약 생성. reservationId={}, type={}, restaurantId={}, usedPoint={}, amount={}",
+        log.atInfo().addKeyValue("event", "reservation_created").log("예약 생성. reservationId={}, type={}, restaurantId={}, usedPoint={}, amount={}",
                 reservation.getId(), reservation.getReservationType(), reservation.getRestaurantId(),
                 reservation.getUsedPoint(), reservation.getAmount());
     }
@@ -215,7 +215,8 @@ public class ReservationService {
         boolean refundable = reservation.refundableOnCancel();   // 전이 전에 판정
         reservation.cancelByCustomer(clock.instant());   // 확정·입금 전 재요청이면 원 실패 예약의 재요청 자리를 비운다
         long returnedPoint = restoreUsedPointIfRefundable(reservation, refundable);
-        log.info("예약 취소. reservationId={}, refundable={}", reservationId, refundable);
+        log.atInfo().addKeyValue("event", "reservation_cancelled").log("예약 취소. reservationId={}, refundable={}", reservationId, refundable);
+        log.atInfo().addKeyValue("event", "payment_status_changed").log("예약 취소로 결제 상태 변경");
         ReservationResponse response = toResponse(reservation);
         publishProgress(reservation, Step.CANCELED_BY_USER, response.restaurantName(), returnedPoint);
         return response;
@@ -434,7 +435,7 @@ public class ReservationService {
         Instant now = clock.instant();
         long returnedPoint = applyAdminStatus(reservation, targetStatus, now);
         // 관리자 조작 추적용 감사 기록.
-        log.info("어드민 예약 상태 변경. adminId={}, reservationId={}, {} -> {}",
+        log.atInfo().addKeyValue("event", "reservation_status_changed").log("어드민 예약 상태 변경. adminId={}, reservationId={}, {} -> {}",
                 adminId, reservationId, fromStatus, targetStatus);
         AdminReservationInfo info = toAdminInfo(reservation, findSummaryFor(reservation));
         adminStep(fromStatus, fromPaymentStatus, reservation, now)
@@ -446,7 +447,11 @@ public class ReservationService {
     private long applyAdminStatus(Reservation reservation, ReservationStatus status, Instant now) {
         boolean refundable = (status == ReservationStatus.CANCELED || status == ReservationStatus.FAILED)
                 && reservation.refundableOnCancel();
+        PaymentStatus previous = reservation.getPaymentStatus();
         reservation.changeStatusByAdmin(status, now);
+        if (reservation.getPaymentStatus() != previous) {
+            log.atInfo().addKeyValue("event", "payment_status_changed").log("예약 처리로 결제 상태 변경");
+        }
         return restoreUsedPointIfRefundable(reservation, refundable);
     }
 
@@ -503,7 +508,7 @@ public class ReservationService {
                 .orElseThrow(() -> new BusinessException(ReservationErrorCode.NOT_FOUND));
         reservation.completeRefund(refundedAmount, clock.instant());
         // 관리자 조작 추적용 감사 기록.
-        log.info("어드민 환불 완료 처리. adminId={}, reservationId={}, refundedAmount={}",
+        log.atInfo().addKeyValue("event", "refund_completed").log("어드민 환불 완료 처리. adminId={}, reservationId={}, refundedAmount={}",
                 adminId, reservationId, refundedAmount);
         AdminReservationInfo info = toAdminInfo(reservation, findSummaryFor(reservation));
         eventPublisher.publishEvent(new ReservationProgressEvent(
@@ -529,7 +534,7 @@ public class ReservationService {
         if (!ids.isEmpty() && restaurantPort.countActiveByIds(ids) != ids.size()) {
             throw new BusinessException(ReservationErrorCode.INVALID_ALTERNATIVES);
         }
-        log.info("예약 실패 대안 등록. adminId={}, reservationId={}, restaurantCount={}", adminId, id, ids.size());
+        log.atInfo().addKeyValue("event", "reservation_alternatives_registered").log("예약 실패 대안 등록. adminId={}, reservationId={}, restaurantCount={}", adminId, id, ids.size());
         adminStep(fromStatus, fromPaymentStatus, original, now).ifPresent(step -> publishProgress(
                 original, step, restaurantNameOf(original, findSummaryFor(original)), returnedPoint));
         return alternatives(original);
@@ -595,12 +600,12 @@ public class ReservationService {
         }
         requireRebookableRestaurant(original);
         ReservationRebookEntry entry = rebookEntryRepository.findById(id).orElseGet(() -> {
-            log.info("예약 재요청 작성 시작. reservationId={}", id);
+            log.atInfo().addKeyValue("event", "reservation_retry_started").log("예약 재요청 작성 시작. reservationId={}", id);
             return rebookEntryRepository.save(ReservationRebookEntry.start(original, now));
         });
         if (entry.consumed()) {
             // 앞선 작성으로 만든 재요청을 고객이 취소해 자리가 비었다 — 새 작성으로 보고 새 증명을 준다(24시간은 늘지 않는다)
-            log.info("예약 재요청 다시 작성 시작. reservationId={}, releasedReservationId={}", id,
+            log.atInfo().addKeyValue("event", "reservation_retry_started").log("예약 재요청 다시 작성 시작. reservationId={}, releasedReservationId={}", id,
                     entry.getConsumedReservationId());
             entry.restart(now);
         }
@@ -692,7 +697,7 @@ public class ReservationService {
         requireRebookableRestaurant(child);
         Reservation saved = reservationRepository.save(child);
         entry.ifPresent(e -> e.consume(saved.getId()));   // 이 작성의 증명은 소진 — 이 요청 뒤에는 재전송으로만 쓰인다
-        log.info("예약 재요청 접수. originalReservationId={}, reservationId={}", id, saved.getId());
+        log.atInfo().addKeyValue("event", "reservation_retry_submitted").log("예약 재요청 접수. originalReservationId={}, reservationId={}", id, saved.getId());
         return completeCreation(userId, saved);
     }
 
@@ -885,17 +890,17 @@ public class ReservationService {
         // 호출자가 같은 트랜잭션에서 이 예약을 먼저 읽었어도 잠근 행의 최신 값으로 판단한다(다른 트랜잭션의 확정을 덮어쓰지 않게)
         Optional<Reservation> found = reservationRepository.findForUpdateRefreshed(reservationId);
         if (found.isEmpty()) {
-            log.warn("입금 안내 대상 예약이 없음. reservationId={}", reservationId);
+            log.atWarn().addKeyValue("event", "payment_notice_skipped").log("입금 안내 대상 예약이 없음. reservationId={}", reservationId);
             return Optional.empty();
         }
         Reservation reservation = found.get();
         boolean firstNotice = !reservation.paymentNoticeRecorded();
         Optional<Instant> deadline = reservation.recordPaymentNotice(clock.instant());
         if (deadline.isEmpty()) {
-            log.info("입금 대기가 아니라 입금 기한을 확정하지 않음. reservationId={}, status={}, paymentStatus={}",
+            log.atInfo().addKeyValue("event", "payment_notice_skipped").log("입금 대기가 아니라 입금 기한을 확정하지 않음. reservationId={}, status={}, paymentStatus={}",
                     reservationId, reservation.getReservationStatus(), reservation.getPaymentStatus());
         } else if (firstNotice && reservation.paymentNoticeRecorded()) {
-            log.info("입금 안내 기준 입금 기한 기록(호출자 커밋 전). reservationId={}, deadline={}", reservationId, deadline.get());
+            log.atInfo().addKeyValue("event", "payment_notice_recorded").log("입금 안내 기준 입금 기한 기록(호출자 커밋 전). reservationId={}, deadline={}", reservationId, deadline.get());
         }
         return deadline;
     }

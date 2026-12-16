@@ -151,11 +151,17 @@ public class GlobalExceptionHandler {
     }
 
     private void logError(ErrorCode code, Exception exception) {
-        log.atLevel(code.getStatus().is5xxServerError() ? Level.ERROR : Level.WARN)
+        var event = log.atLevel(code.getStatus().is5xxServerError() ? Level.ERROR : Level.WARN)
                 .addKeyValue("event", "http_error")
                 .addKeyValue("errorCode", code.getCode())
                 .addKeyValue("status", code.getStatus().value())
-                .addKeyValue("exceptionType", exception.getClass().getSimpleName())
-                .log("요청 처리 실패");
+                .addKeyValue("exceptionType", exception.getClass().getSimpleName());
+        for (var frame : exception.getStackTrace()) {
+            if (frame.getClassName().startsWith("org.sopt.hashi.")) {
+                event.addKeyValue("exceptionOrigin", frame.getClassName() + "." + frame.getMethodName());
+                break;
+            }
+        }
+        event.log("요청 처리 실패");
     }
 }
