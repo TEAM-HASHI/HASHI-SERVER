@@ -2,9 +2,11 @@
 
 on:
   pull_request:
+  push:
+    branches: [develop]
 
 concurrency:
-  group: ci-pr-${{ github.event.pull_request.number }}
+  group: ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -13,6 +15,7 @@ permissions:
 
 jobs:
   validate-convention:
+    if: github.event_name == 'pull_request'
     name: Validate PR Convention
     runs-on: ubuntu-latest
 
@@ -140,9 +143,31 @@ jobs:
           print("Flyway 마이그레이션 버전 중복 없음")
           PY
 
+  gradle-cache:
+    name: Prepare Gradle test dependencies
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: java
+        uses: actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c # v6.0.0
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+          cache-jdk: false
+          cache-path: |
+            ~/.gradle/caches/modules-2/files-*
+            ~/.gradle/caches/modules-2/metadata-*
+      - name: Resolve test compile and runtime dependencies
+        if: steps.java.outputs.cache-hit != 'true'
+        run: bash gradlew --no-daemon test --test-dry-run
+
   test:
     name: Test (${{ matrix.shard }})
-    needs: validate-convention
+    needs: [validate-convention, gradle-cache]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -155,11 +180,16 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c # v6.0.0
         with:
           distribution: temurin
           java-version: '21'
           cache: gradle
+          cache-jdk: false
+          cache-path: |
+            ~/.gradle/caches/modules-2/files-*
+            ~/.gradle/caches/modules-2/metadata-*
+          cache-read-only: true
 
       - name: Grant execute permission for Gradle
         run: chmod +x ./gradlew
@@ -201,7 +231,7 @@ jobs:
   build:
     name: Build and Test
     needs: test
-    if: ${{ !cancelled() }}
+    if: ${{ github.event_name == 'pull_request' && !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - name: Require both test shards
