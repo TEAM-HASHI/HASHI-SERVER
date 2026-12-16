@@ -15,7 +15,6 @@ import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.sopt.hashi.auth.CurrentActorProvider;
 import org.sopt.hashi.auth.CurrentUserProvider;
-import org.sopt.hashi.auth.StoreReviewAccount;
 import org.sopt.hashi.media.ImageReference;
 import org.sopt.hashi.media.MediaImage;
 import org.sopt.hashi.media.MediaImageRequest;
@@ -261,7 +260,7 @@ public class ReservationService {
     @Transactional(readOnly = true)
     public ReservationListResponse getMyReservations(Long cursor, Integer size, ReservationStatusFilter filter) {
         Long userId = currentUserProvider.currentUserId();
-        if (userId == StoreReviewAccount.USER_ID) {
+        if (currentUserProvider.isStoreReview()) {
             return new StoreReviewReservation(LocalDate.now(clock)).list(cursor, filter);
         }
         int pageSize = normalizeSize(size);
@@ -360,7 +359,7 @@ public class ReservationService {
     @Transactional(readOnly = true)
     public ReservationDetailResponse getMyReservation(Long reservationId) {
         Long userId = currentUserProvider.currentUserId();
-        if (userId == StoreReviewAccount.USER_ID) {
+        if (currentUserProvider.isStoreReview()) {
             return new StoreReviewReservation(LocalDate.now(clock)).detail(reservationId);
         }
         Reservation reservation = reservationRepository.findById(reservationId)
