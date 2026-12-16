@@ -13,6 +13,7 @@ import org.sopt.hashi.reservation.dto.ReservationAlternativesResponse;
 import org.sopt.hashi.reservation.dto.ReservationListResponse;
 import org.sopt.hashi.reservation.dto.ReservationResponse;
 import org.sopt.hashi.reservation.dto.ReservationStatusFilter;
+import org.sopt.hashi.reservation.service.MemberReservations;
 import org.sopt.hashi.reservation.service.ReservationService;
 import org.sopt.hashi.shared.error.CommonErrorCode;
 import org.sopt.hashi.shared.error.CommonSuccessCode;
@@ -35,9 +36,11 @@ import org.springframework.web.bind.annotation.RestController;
 public class ReservationController {
 
     private final ReservationService reservationService;
+    private final MemberReservations reservations;
 
-    public ReservationController(ReservationService reservationService) {
+    public ReservationController(ReservationService reservationService, MemberReservations reservations) {
         this.reservationService = reservationService;
+        this.reservations = reservations;
     }
 
     /** 일반 예약 생성 — amount는 기본 수수료(4,000) − usedPoint와 일치해야 한다. */
@@ -51,7 +54,7 @@ public class ReservationController {
     public SuccessResponse<ReservationResponse> create(
             @Valid @RequestBody CreateReservationRequest request) {
         return SuccessResponse.of(ReservationSuccessCode.RESERVATION_CREATED,
-                reservationService.create(request));
+                reservations.create(request));
     }
 
     /** 어디든 예약 생성 — 미등록 식당의 식당명·주소를 직접 입력. amount 규칙은 일반 예약과 동일. */
@@ -64,7 +67,7 @@ public class ReservationController {
     public SuccessResponse<ReservationResponse> createAnywhere(
             @Valid @RequestBody CreateAnywhereReservationRequest request) {
         return SuccessResponse.of(ReservationSuccessCode.RESERVATION_CREATED,
-                reservationService.createAnywhere(request));
+                reservations.createAnywhere(request));
     }
 
     /**
@@ -123,7 +126,7 @@ public class ReservationController {
     @PostMapping("/{reservationId}/cancel")
     public SuccessResponse<ReservationResponse> cancel(@PathVariable Long reservationId) {
         return SuccessResponse.of(ReservationSuccessCode.RESERVATION_CANCELED,
-                reservationService.cancel(reservationId));
+                reservations.cancel(reservationId));
     }
 
     /** 내 예약 목록(커서 페이지네이션) — status(IN_PROGRESS/UPCOMING/CANCELED) 생략 시 전체. */
@@ -135,7 +138,7 @@ public class ReservationController {
             @RequestParam(required = false) Long cursor,
             @RequestParam(required = false) Integer size) {
         return SuccessResponse.of(CommonSuccessCode.OK,
-                reservationService.getMyReservations(cursor, size, status));
+                reservations.getMyReservations(cursor, size, status));
     }
 
     /** 내 예약 상세 — 본인 소유가 아니면 404. */
@@ -144,6 +147,6 @@ public class ReservationController {
     @GetMapping("/{reservationId}")
     public SuccessResponse<ReservationDetailResponse> getMyReservation(
             @PathVariable Long reservationId) {
-        return SuccessResponse.of(CommonSuccessCode.OK, reservationService.getMyReservation(reservationId));
+        return SuccessResponse.of(CommonSuccessCode.OK, reservations.getMyReservation(reservationId));
     }
 }

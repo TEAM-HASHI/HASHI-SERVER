@@ -45,7 +45,6 @@ import org.sopt.hashi.reservation.dto.ReservationListResponse;
 import org.sopt.hashi.reservation.dto.ReservationResponse;
 import org.sopt.hashi.reservation.dto.ReservationStatusFilter;
 import org.sopt.hashi.reservation.event.ReservationRequestedEvent;
-import org.sopt.hashi.restaurant.RestaurantDetailInfo;
 import org.sopt.hashi.restaurant.RestaurantInfo;
 import org.sopt.hashi.restaurant.RestaurantPort;
 import org.sopt.hashi.shared.error.BusinessException;
@@ -72,12 +71,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
  */
 @Slf4j
 @Service
-public class ReservationService {
-
-    private static final int DEFAULT_PAGE_SIZE = 20;
-    private static final int MAX_PAGE_SIZE = 100;
-    /** 등록 식당이 삭제돼 이름을 얻지 못할 때의 표시 대체값(§5-2 존재하는 것만 반환 → 호출 측 fallback). */
-    private static final String UNKNOWN_RESTAURANT_NAME = "알 수 없는 식당";
+public class ReservationService implements MemberReservations {
 
     /** 포인트 차감 원장의 사유 표기. */
     private static final String POINT_USE_REASON = "예약 결제 수수료";
@@ -85,6 +79,7 @@ public class ReservationService {
     private final ReservationRepository reservationRepository;
     private final ReservationRebookEntryRepository rebookEntryRepository;
     private final RestaurantPort restaurantPort;
+    private final ReservationDrafts drafts;
     private final MediaPort mediaPort;
     private final PointPort pointPort;
     private final UserPort userPort;
@@ -93,7 +88,6 @@ public class ReservationService {
     private final ApplicationEventPublisher eventPublisher;
     private final Clock clock;
     private final DepositAccountProperties depositAccount;
-    private final Optional<StoreReviewReservations> reviewReservations;
 
     public ReservationService(ReservationRepository reservationRepository,
                               ReservationRebookEntryRepository rebookEntryRepository,
@@ -105,11 +99,11 @@ public class ReservationService {
                               CurrentActorProvider currentActorProvider,
                               ApplicationEventPublisher eventPublisher,
                               @Qualifier("japanClock") Clock clock,
-                              DepositAccountProperties depositAccount,
-                              Optional<StoreReviewReservations> reviewReservations) {
+                              DepositAccountProperties depositAccount) {
         this.reservationRepository = reservationRepository;
         this.rebookEntryRepository = rebookEntryRepository;
         this.restaurantPort = restaurantPort;
+        this.drafts = new ReservationDrafts(restaurantPort, mediaPort);
         this.mediaPort = mediaPort;
         this.pointPort = pointPort;
         this.userPort = userPort;
@@ -118,32 +112,15 @@ public class ReservationService {
         this.eventPublisher = eventPublisher;
         this.clock = clock;
         this.depositAccount = depositAccount;
-        this.reviewReservations = reviewReservations;
-    }
-
-    private StoreReviewReservations review() {
-        return reviewReservations.orElseThrow(() -> new BusinessException(ReservationErrorCode.REVIEW_UNAVAILABLE));
     }
 
     /** 등록 식당 예약을 생성한다. 식당이 존재하지 않으면 거부하고, 사용 포인트는 같은 트랜잭션에서 차감한다(§8). */
+    @Override
     @Transactional
     public ReservationResponse create(CreateReservationRequest request) {
         Long userId = currentUserProvider.currentUserId();
-        boolean storeReview = currentUserProvider.isStoreReview();
-        if (!storeReview) {
-            lockActiveReserver(userId);
-        }
-        if (!restaurantPort.existsById(request.restaurantId())) {
-            throw new BusinessException(ReservationErrorCode.RESTAURANT_NOT_FOUND);
-        }
-        long usedPoint = defaultUsedPoint(request.usedPoint());
-        Reservation reservation = Reservation.standard(
-                userId, request.reserverName(), request.restaurantId(), request.reservedAt(),
-                request.adultCount(), request.teenCount(), request.childCount(), request.requestNote(),
-                usedPoint, request.amount());
-        if (storeReview) {
-            return review().create(restaurantDetailResponse(reservation));
-        }
+        lockActiveReserver(userId);
+        Reservation reservation = drafts.standard(userId, request);
         findAlternativeSourceId(userId, request.restaurantId()).ifPresent(reservation::linkAlternativeSource);
         return completeCreation(userId, reservationRepository.save(reservation));
     }
@@ -161,22 +138,12 @@ public class ReservationService {
     }
 
     /** 미등록 식당(어디든) 예약을 생성한다. 식당 존재 검증 없이 저장하며, 사용 포인트는 같은 트랜잭션에서 차감한다. */
+    @Override
     @Transactional
     public ReservationResponse createAnywhere(CreateAnywhereReservationRequest request) {
         Long userId = currentUserProvider.currentUserId();
-        boolean storeReview = currentUserProvider.isStoreReview();
-        if (!storeReview) {
-            lockActiveReserver(userId);
-        }
-        long usedPoint = defaultUsedPoint(request.usedPoint());
-        Reservation reservation = Reservation.anywhere(
-                userId, request.reserverName(), request.restaurantName(), request.restaurantAddress(),
-                request.reservedAt(),
-                request.adultCount(), request.teenCount(), request.childCount(), request.requestNote(),
-                usedPoint, request.amount());
-        if (storeReview) {
-            return review().create(restaurantDetailResponse(reservation));
-        }
+        lockActiveReserver(userId);
+        Reservation reservation = drafts.anywhere(userId, request);
         return completeCreation(userId, reservationRepository.save(reservation));
     }
 
@@ -226,12 +193,10 @@ public class ReservationService {
      * 사용 포인트 복원을 한 트랜잭션에서 수행한다. 단, 확정(CONFIRMED) 후 취소는 포인트를 환불하지 않는다.
      * 중복 취소는 상태 규칙이 선차단하고 POINT-004가 백스톱.
      */
+    @Override
     @Transactional
     public ReservationResponse cancel(Long reservationId) {
         Long userId = currentUserProvider.currentUserId();
-        if (currentUserProvider.isStoreReview()) {
-            return review().cancel(reservationId);
-        }
         Reservation reservation = reservationRepository.findOwnedForUpdate(reservationId, userId)
                 .orElseThrow(() -> new BusinessException(ReservationErrorCode.NOT_FOUND));
         boolean refundable = reservation.refundableOnCancel();   // 전이 전에 판정
@@ -261,11 +226,6 @@ public class ReservationService {
         return 0L;
     }
 
-    /** usedPoint는 선택 필드 — 미전송(null)이면 0(포인트 미사용). */
-    private long defaultUsedPoint(Long usedPoint) {
-        return (usedPoint == null) ? 0L : usedPoint;
-    }
-
     /** 예약이 포인트를 사용했으면 예약 저장과 같은 트랜잭션에서 차감한다(실패 시 예약 저장도 함께 롤백). */
     private void usePointIfAny(Long userId, Reservation reservation) {
         if (reservation.usedPointExists()) {
@@ -278,13 +238,11 @@ public class ReservationService {
      * 현재 사용자의 예약 목록을 커서 페이지네이션으로 조회한다(최신순).
      * filter가 null이면 전체, 아니면 해당 탭의 상태 집합으로 거른다.
      */
+    @Override
     @Transactional(readOnly = true)
     public ReservationListResponse getMyReservations(Long cursor, Integer size, ReservationStatusFilter filter) {
         Long userId = currentUserProvider.currentUserId();
-        if (currentUserProvider.isStoreReview()) {
-            return review().list(cursor, normalizeSize(size), filter);
-        }
-        int pageSize = normalizeSize(size);
+        int pageSize = MemberReservations.normalizeSize(size);
         Pageable pageable = PageRequest.of(0, pageSize + 1);   // hasNext 판별을 위해 1건 더 조회
 
         List<Reservation> rows = fetchPage(userId, filter, cursor, pageable);
@@ -348,7 +306,7 @@ public class ReservationService {
                     reservation.getRestaurantName(), null, reservation.getRestaurantAddress());
         }
         if (summary == null) {
-            return ReservationResponse.of(reservation, UNKNOWN_RESTAURANT_NAME, null, null);
+            return ReservationResponse.of(reservation, ReservationDrafts.UNKNOWN_RESTAURANT_NAME, null, null);
         }
         ProjectedImage thumbnail = projectThumbnail(
                 summary.thumbnailImageReference(), mediaProjection);
@@ -377,12 +335,10 @@ public class ReservationService {
      * 현재 사용자의 예약 단건 상세를 조회한다. 본인 소유가 아니면 예약 존재 자체를 숨기기 위해
      * FORBIDDEN이 아닌 NOT_FOUND로 응답한다(열거 방지 — auth.md §5).
      */
+    @Override
     @Transactional(readOnly = true)
     public ReservationDetailResponse getMyReservation(Long reservationId) {
         Long userId = currentUserProvider.currentUserId();
-        if (currentUserProvider.isStoreReview()) {
-            return review().detail(reservationId);
-        }
         Reservation reservation = reservationRepository.findById(reservationId)
                 .filter(found -> found.ownedBy(userId))
                 .orElseThrow(() -> new BusinessException(ReservationErrorCode.NOT_FOUND));
@@ -395,37 +351,8 @@ public class ReservationService {
      * 입금을 기다리는 예약에는 입금 계좌를 함께 내려준다.
      */
     private ReservationDetailResponse toDetailResponse(Reservation reservation) {
-        return restaurantDetailResponse(reservation)
+        return drafts.detail(reservation)
                 .withDepositAccount(depositAccount.visibleFor(reservation.getReservationStatus()));
-    }
-
-    private ReservationDetailResponse restaurantDetailResponse(Reservation reservation) {
-        if (reservation.getReservationType() == ReservationType.ANYWHERE) {
-            return ReservationDetailResponse.of(reservation,
-                    reservation.getRestaurantName(), null, reservation.getRestaurantAddress(), null);
-        }
-        Optional<RestaurantDetailInfo> detail = restaurantPort.findDetailById(reservation.getRestaurantId());
-        ImageReference imageReference = detail
-                .map(RestaurantDetailInfo::thumbnailImageReference)
-                .orElse(null);
-        MediaProjection mediaProjection = loadThumbnailProjection(referenceList(imageReference));
-        ProjectedImage thumbnail = projectThumbnail(imageReference, mediaProjection);
-        return ReservationDetailResponse.of(reservation,
-                detail.map(RestaurantDetailInfo::name).orElse(UNKNOWN_RESTAURANT_NAME),
-                detail.map(RestaurantDetailInfo::nameJa).orElse(null),
-                detail.map(RestaurantDetailInfo::address).orElse(null),
-                detail.map(RestaurantDetailInfo::area).orElse(null),
-                detail.map(RestaurantDetailInfo::foodCategory).orElse(null),
-                thumbnail.url(),
-                thumbnail.image());
-    }
-
-    // 쿼리스트링으로 받은 size값이 정상적인 사이즈 값인지 검증. 정상적이지 않으면 size = 20으로 반환
-    private int normalizeSize(Integer size) {
-        if (size == null || size < 1) {
-            return DEFAULT_PAGE_SIZE;
-        }
-        return Math.min(size, MAX_PAGE_SIZE);
     }
 
     /**
@@ -802,13 +729,13 @@ public class ReservationService {
         if (reservation.getReservationType() == ReservationType.ANYWHERE) {
             return reservation.getRestaurantName();
         }
-        return summary == null ? UNKNOWN_RESTAURANT_NAME : summary.name();
+        return summary == null ? ReservationDrafts.UNKNOWN_RESTAURANT_NAME : summary.name();
     }
 
     /** [어드민] 예약 목록 — 전체 사용자 대상 offset 페이지네이션(최신순). statusFilter가 null이면 전체(coding-style §4-2). */
     @Transactional(readOnly = true)
     public Page<AdminReservationInfo> findPageByAdmin(ReservationStatus statusFilter, int page, int size) {
-        Pageable pageable = PageRequest.of(Math.max(page, 0), normalizeSize(size),
+        Pageable pageable = PageRequest.of(Math.max(page, 0), MemberReservations.normalizeSize(size),
                 Sort.by(Sort.Direction.DESC, "id"));
         Page<Reservation> reservations = (statusFilter == null)
                 ? reservationRepository.findAll(pageable)
@@ -836,7 +763,7 @@ public class ReservationService {
                     reservation.getRestaurantName(), null, reservation.getRestaurantAddress());
         }
         if (summary == null) {
-            return toAdminInfo(reservation, UNKNOWN_RESTAURANT_NAME, null, null);
+            return toAdminInfo(reservation, ReservationDrafts.UNKNOWN_RESTAURANT_NAME, null, null);
         }
         return toAdminInfo(
                 reservation,

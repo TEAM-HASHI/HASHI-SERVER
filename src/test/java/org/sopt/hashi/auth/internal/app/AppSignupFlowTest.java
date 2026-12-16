@@ -97,6 +97,8 @@ class AppSignupFlowTest {
         assertThat(access.isApp()).isTrue();
         assertThat(access.subjectId()).isEqualTo(userId);
         request(SIGNUP, token, PROFILE, 401);
+        assertThat(read("/reservations/me?status=UPCOMING", tokens.get("accessToken").asText())
+                .path("totalCount").asInt(-1)).isZero();
         verifyWebViewSessionAndDeviceLogout(tokens, userId);
         var login = request(appleLogin, null, Map.of("authorizationCode", "third"), 200).path("data");
         assertThat(login.get("registered").asBoolean()).isTrue();

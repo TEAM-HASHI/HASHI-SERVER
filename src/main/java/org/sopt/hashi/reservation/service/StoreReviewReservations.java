@@ -8,12 +8,17 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import org.sopt.hashi.auth.AppSessionPort;
+import org.sopt.hashi.auth.CurrentUserProvider;
+import org.sopt.hashi.media.MediaPort;
 import org.sopt.hashi.reservation.ReservationStatus;
 import org.sopt.hashi.reservation.code.ReservationErrorCode;
+import org.sopt.hashi.reservation.dto.CreateAnywhereReservationRequest;
+import org.sopt.hashi.reservation.dto.CreateReservationRequest;
 import org.sopt.hashi.reservation.dto.ReservationDetailResponse;
 import org.sopt.hashi.reservation.dto.ReservationListResponse;
 import org.sopt.hashi.reservation.dto.ReservationResponse;
 import org.sopt.hashi.reservation.dto.ReservationStatusFilter;
+import org.sopt.hashi.restaurant.RestaurantPort;
 import org.sopt.hashi.shared.error.BusinessException;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -24,7 +29,7 @@ import org.springframework.stereotype.Service;
 /** 세션별로 최대 50건. 최초 변경 후 24시간 안에 입력 정보를 지우며 후속 요청으로 만료를 연장하지 않는다. */
 @Service
 @ConditionalOnProperty(name = "hashi.auth.review.enabled", havingValue = "true")
-class StoreReviewReservations {
+class StoreReviewReservations implements MemberReservations {
     private static final String PREFIX = "review:reservations:";
     private static final RedisScript<Long> ADD = RedisScript.of("""
             local n = redis.call('HLEN', KEYS[1]) - redis.call('HEXISTS', KEYS[1], '1')
@@ -47,16 +52,31 @@ class StoreReviewReservations {
     private final StringRedisTemplate redis;
     private final ObjectMapper mapper;
     private final Clock clock;
+    private final CurrentUserProvider user;
+    private final ReservationDrafts drafts;
 
     StoreReviewReservations(AppSessionPort sessions, StringRedisTemplate redis, ObjectMapper mapper,
-                            @Qualifier("japanClock") Clock clock) {
+                            @Qualifier("japanClock") Clock clock, CurrentUserProvider user,
+                            RestaurantPort restaurants, MediaPort media) {
+        this.user = user;
+        this.drafts = new ReservationDrafts(restaurants, media);
         this.sessions = sessions;
         this.redis = redis;
         this.mapper = mapper;
         this.clock = clock;
     }
 
-    ReservationResponse create(ReservationDetailResponse input) {
+    @Override
+    public ReservationResponse create(CreateReservationRequest request) {
+        return save(drafts.detail(drafts.standard(user.currentUserId(), request)));
+    }
+
+    @Override
+    public ReservationResponse createAnywhere(CreateAnywhereReservationRequest request) {
+        return save(drafts.detail(drafts.anywhere(user.currentUserId(), request)));
+    }
+
+    private ReservationResponse save(ReservationDetailResponse input) {
         String key = sessionKey();
         // 별도 발급 번호만 공유한다. 다른 기기에서 같은 번호로 자기 예약을 취소하는 것도 막는다.
         long id = redis.opsForValue().increment(PREFIX + "sequence") + StoreReviewReservation.SAMPLE_ID;
@@ -71,7 +91,8 @@ class StoreReviewReservations {
         return row.summary(LocalDate.now(clock));
     }
 
-    ReservationResponse cancel(long id) {
+    @Override
+    public ReservationResponse cancel(Long id) {
         String key = sessionKey();
         String original = redis.<String, String>opsForHash().get(key, Long.toString(id));
         var row = read(id, original);
@@ -88,11 +109,13 @@ class StoreReviewReservations {
         return canceled.summary(LocalDate.now(clock));
     }
 
-    ReservationDetailResponse detail(long id) {
+    @Override
+    public ReservationDetailResponse getMyReservation(Long id) {
         return read(id, redis.<String, String>opsForHash().get(sessionKey(), Long.toString(id))).detail();
     }
 
-    ReservationListResponse list(Long cursor, int size, ReservationStatusFilter filter) {
+    @Override
+    public ReservationListResponse getMyReservations(Long cursor, Integer size, ReservationStatusFilter filter) {
         var entries = redis.<String, String>opsForHash().entries(sessionKey());
         var rows = new ArrayList<StoreReviewReservation>();
         entries.forEach((id, json) -> rows.add(read(Long.parseLong(id), json)));
@@ -100,7 +123,7 @@ class StoreReviewReservations {
         if (!entries.containsKey(Long.toString(StoreReviewReservation.SAMPLE_ID))) {
             rows.add(StoreReviewReservation.sample(today));
         }
-        return StoreReviewReservation.page(rows, cursor, size, filter, today);
+        return StoreReviewReservation.page(rows, cursor, MemberReservations.normalizeSize(size), filter, today);
     }
 
     private String sessionKey() {

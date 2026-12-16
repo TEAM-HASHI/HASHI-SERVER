@@ -7,14 +7,18 @@ import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Clock;
-import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.Executors;
 import org.junit.jupiter.api.Test;
 import org.sopt.hashi.auth.AppSessionPort;
+import org.sopt.hashi.auth.CurrentUserProvider;
+import org.sopt.hashi.media.MediaPort;
 import org.sopt.hashi.reservation.ReservationStatus;
 import org.sopt.hashi.reservation.code.ReservationErrorCode;
+import org.sopt.hashi.reservation.dto.CreateAnywhereReservationRequest;
+import org.sopt.hashi.restaurant.RestaurantPort;
 import org.sopt.hashi.shared.error.BusinessException;
 import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -35,10 +39,13 @@ class StoreReviewReservationsRedisTest {
             var sessions = mock(AppSessionPort.class);
             when(sessions.requireStoreReviewScope()).thenReturn("first");
             var redis = new StringRedisTemplate(connection);
+            var user = mock(CurrentUserProvider.class);
+            when(user.currentUserId()).thenReturn(1L);
             var service = new StoreReviewReservations(sessions, redis, new ObjectMapper().findAndRegisterModules(),
-                    Clock.systemUTC());
-            var input = StoreReviewReservation.sample(LocalDate.now()).detail();
-            long id = service.create(input).reservationId();
+                    Clock.systemUTC(), user, mock(RestaurantPort.class), mock(MediaPort.class));
+            var input = new CreateAnywhereReservationRequest("Demo", "Cafe", "Tokyo",
+                    LocalDateTime.now().plusDays(7), 2, 0, 0, null, 0L, 4000L);
+            long id = service.createAnywhere(input).reservationId();
             var key = "review:reservations:first";
             assertThat(redis.getExpire(key)).isBetween(86000L, 86400L);
             redis.expire(key, java.time.Duration.ofMinutes(5));
@@ -53,18 +60,18 @@ class StoreReviewReservationsRedisTest {
             assertThat(List.of(results.getFirst().get(), results.getLast().get()))
                     .containsExactlyInAnyOrder("CANCELED", ReservationErrorCode.ALREADY_CANCELED.getCode());
             assertThat(service.cancel(1L).reservationStatus()).isEqualTo(ReservationStatus.CANCELED);
-            assertThat(service.list(null, 10, null).totalCount()).isEqualTo(2);
+            assertThat(service.getMyReservations(null, 10, null).totalCount()).isEqualTo(2);
             for (int i = 1; i < 50; i++) {
-                service.create(input);
+                service.createAnywhere(input);
             }
-            assertThatThrownBy(() -> service.create(input))
+            assertThatThrownBy(() -> service.createAnywhere(input))
                     .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.REVIEW_LIMIT_REACHED);
             assertThat(redis.getExpire(key)).isBetween(1L, 300L);
             when(sessions.requireStoreReviewScope()).thenReturn("second");
-            assertThat(service.detail(1L).reservationStatus()).isEqualTo(ReservationStatus.CONFIRMED);
-            assertThatThrownBy(() -> service.detail(id))
+            assertThat(service.getMyReservation(1L).reservationStatus()).isEqualTo(ReservationStatus.CONFIRMED);
+            assertThatThrownBy(() -> service.getMyReservation(id))
                     .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.NOT_FOUND);
-            assertThat(service.create(input).reservationId()).isNotEqualTo(id);
+            assertThat(service.createAnywhere(input).reservationId()).isNotEqualTo(id);
         } finally {
             connection.destroy();
         }
