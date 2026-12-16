@@ -15,6 +15,7 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.sopt.hashi.auth.CurrentUserProvider;
+import org.sopt.hashi.auth.StoreReviewAccount;
 import org.sopt.hashi.restaurant.RestaurantPort;
 import org.sopt.hashi.shared.error.BusinessException;
 import org.sopt.hashi.shared.error.CommonErrorCode;
@@ -59,6 +60,9 @@ public class RecentRestaurantService {
 
     @Transactional
     public void recordDetail(Long userId, Long restaurantId) {
+        if (userId == StoreReviewAccount.USER_ID) {
+            return;
+        }
         // 탈퇴 직후의 상세 요청도 공개 조회 자체는 성공시키고 이력만 생략한다.
         if (users.findByIdForUpdate(userId).isEmpty()) {
             return;
