@@ -3,7 +3,7 @@ package org.sopt.hashi.user.recent.event;
 import lombok.extern.slf4j.Slf4j;
 import org.sopt.hashi.auth.CurrentUserProvider;
 import org.sopt.hashi.restaurant.RestaurantViewedEvent;
-import org.sopt.hashi.user.recent.service.RecentRestaurantHistory;
+import org.sopt.hashi.user.recent.service.RecentRestaurantService;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 
@@ -11,9 +11,9 @@ import org.springframework.stereotype.Component;
 @Component
 public class RestaurantViewedListener {
     private final CurrentUserProvider currentUser;
-    private final RecentRestaurantHistory recentRestaurants;
+    private final RecentRestaurantService recentRestaurants;
 
-    RestaurantViewedListener(CurrentUserProvider currentUser, RecentRestaurantHistory recentRestaurants) {
+    RestaurantViewedListener(CurrentUserProvider currentUser, RecentRestaurantService recentRestaurants) {
         this.currentUser = currentUser;
         this.recentRestaurants = recentRestaurants;
     }

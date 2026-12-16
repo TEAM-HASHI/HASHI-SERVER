@@ -11,7 +11,6 @@ import org.sopt.hashi.shared.swagger.ApiException;
 import org.sopt.hashi.user.code.UserErrorCode;
 import org.sopt.hashi.user.recent.dto.RecentRestaurantListResponse;
 import org.sopt.hashi.user.recent.dto.RecentRestaurantRequest;
-import org.sopt.hashi.user.recent.service.RecentRestaurantHistory;
 import org.sopt.hashi.user.recent.service.RecentRestaurantService;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -27,11 +26,9 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/v1/users/me/recent-restaurants")
 class RecentRestaurantController {
-    private final RecentRestaurantHistory history;
     private final RecentRestaurantService service;
 
-    RecentRestaurantController(RecentRestaurantHistory history, RecentRestaurantService service) {
-        this.history = history;
+    RecentRestaurantController(RecentRestaurantService service) {
         this.service = service;
     }
 
@@ -39,7 +36,7 @@ class RecentRestaurantController {
     @ApiException(value = CommonErrorCode.class, codes = {"UNAUTHORIZED", "FORBIDDEN", "INVALID_INPUT"})
     @GetMapping
     public SuccessResponse<RecentRestaurantListResponse> list(@Size(max = 80) @RequestParam(required = false) String cursor) {
-        return SuccessResponse.of(CommonSuccessCode.OK, history.list(cursor));
+        return SuccessResponse.of(CommonSuccessCode.OK, service.list(cursor));
     }
 
     @Operation(summary = "비회원 최근 본 맛집 병합", description = """
