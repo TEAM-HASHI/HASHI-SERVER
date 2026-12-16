@@ -1,4 +1,5 @@
 package org.sopt.hashi.auth.internal.security;
+import org.sopt.hashi.auth.internal.StoreReviewProperties;
 import org.sopt.hashi.auth.internal.kakao.KakaoProperties;
 import org.sopt.hashi.auth.internal.jwt.JwtProperties;
 
@@ -27,7 +28,7 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
  */
 @Configuration
 @EnableWebSecurity
-@EnableConfigurationProperties({JwtProperties.class, KakaoProperties.class, CorsProperties.class,
+@EnableConfigurationProperties({JwtProperties.class, StoreReviewProperties.class, KakaoProperties.class, CorsProperties.class,
         org.sopt.hashi.auth.internal.kakao.KakaoAppProperties.class})
 public class SecurityConfig {
 

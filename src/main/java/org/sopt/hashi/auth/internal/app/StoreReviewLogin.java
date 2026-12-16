@@ -4,7 +4,7 @@ import java.nio.charset.StandardCharsets;
 import org.sopt.hashi.auth.StoreReviewAccount;
 import org.sopt.hashi.auth.code.AuthErrorCode;
 import org.sopt.hashi.shared.error.BusinessException;
-import org.springframework.beans.factory.annotation.Value;
+import org.sopt.hashi.auth.internal.StoreReviewProperties;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -18,15 +18,10 @@ class StoreReviewLogin {
     private final StoreReviewAccount account;
     private final AppAuthService sessions;
 
-    StoreReviewLogin(@Value("${hashi.auth.review.login-id}") String loginId,
-                     @Value("${hashi.auth.review.password-hash}") String passwordHash,
-                     PasswordEncoder encoder, StoreReviewAccount account, AppAuthService sessions) {
-        if (loginId.isBlank() || loginId.length() > 64 || !loginId.equals(loginId.strip())
-                || !passwordHash.matches("[$]2[aby][$]1[0-4][$][./A-Za-z0-9]{53}")) {
-            throw new IllegalArgumentException("심사 로그인 ID와 BCrypt 해시 설정을 확인해 주세요.");
-        }
-        this.loginId = loginId;
-        this.passwordHash = passwordHash;
+    StoreReviewLogin(StoreReviewProperties properties, PasswordEncoder encoder,
+                     StoreReviewAccount account, AppAuthService sessions) {
+        this.loginId = properties.loginId();
+        this.passwordHash = properties.passwordHash();
         this.encoder = encoder;
         this.account = account;
         this.sessions = sessions;

@@ -11,4 +11,7 @@ public interface CurrentUserProvider {
 
     /** 정식 로그인 회원(ROLE_USER)인지 — 익명·온보딩·어드민은 false. */
     boolean isAuthenticatedUser();
+
+    /** 서명된 심사 세션에서만 true. 회원 번호나 요청 값으로 판별하지 않는다. */
+    boolean isStoreReview();
 }

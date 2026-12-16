@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test;
 import org.sopt.hashi.auth.AppTokenResponse;
 import org.sopt.hashi.auth.StoreReviewAccount;
 import org.sopt.hashi.auth.code.AuthErrorCode;
+import org.sopt.hashi.auth.internal.StoreReviewProperties;
 import org.sopt.hashi.auth.internal.jwt.AuthRoles;
 import org.sopt.hashi.auth.internal.jwt.JwtProperties;
 import org.sopt.hashi.auth.internal.jwt.JwtProvider;
@@ -24,7 +25,8 @@ class StoreReviewLoginTest {
             Duration.ofMinutes(30), Duration.ofDays(14), Duration.ofMinutes(5));
     private final StoreReviewAccount account = mock(StoreReviewAccount.class);
     private final AppAuthService sessions = mock(AppAuthService.class);
-    private final StoreReviewLogin login = new StoreReviewLogin("demo", HASH, ENCODER, account, sessions);
+    private final StoreReviewLogin login = new StoreReviewLogin(
+            new StoreReviewProperties(true, "demo", HASH), ENCODER, account, sessions);
 
     @Test
     void 인증된_심사자에게만_정해진_회원의_앱_세션을_발급한다() {
@@ -50,10 +52,16 @@ class StoreReviewLoginTest {
 
     @Test
     void 평문이나_빈_설정으로는_활성화할_수_없다() {
-        assertThatThrownBy(() -> new StoreReviewLogin("demo", PASSWORD, ENCODER, account, sessions))
+        assertThatThrownBy(() -> new StoreReviewProperties(true, "demo", PASSWORD))
                 .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> new StoreReviewLogin(" ", HASH, ENCODER, account, sessions))
+        assertThatThrownBy(() -> new StoreReviewProperties(true, " ", HASH))
                 .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void 비활성_설정은_자격증명이_필요없고_설정_출력은_비밀값을_숨긴다() {
+        assertThat(new StoreReviewProperties(false, null, null).enabled()).isFalse();
+        assertThat(new StoreReviewProperties(true, "demo", HASH).toString()).doesNotContain("demo", HASH);
     }
 
     @Test
@@ -65,7 +73,7 @@ class StoreReviewLoginTest {
 
     @Test
     void 심사를_끄면_이미_발급한_앱과_웹_토큰도_거절하고_일반_회원은_유지한다() {
-        var enabled = new JwtProvider(JWT, true);
+        var enabled = new JwtProvider(JWT, new StoreReviewProperties(true, "demo", HASH));
         var disabled = new JwtProvider(JWT);
         var sid = UUID.randomUUID().toString();
         for (String client : new String[]{"app", "web"}) {

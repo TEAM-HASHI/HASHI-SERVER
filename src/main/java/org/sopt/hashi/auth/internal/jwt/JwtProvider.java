@@ -14,7 +14,7 @@ import org.sopt.hashi.auth.StoreReviewAccount;
 import org.sopt.hashi.auth.code.AuthErrorCode;
 import org.sopt.hashi.shared.error.BusinessException;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
+import org.sopt.hashi.auth.internal.StoreReviewProperties;
 import org.springframework.stereotype.Component;
 
 /**
@@ -39,12 +39,12 @@ public class JwtProvider {
     private final boolean reviewEnabled;
 
     public JwtProvider(JwtProperties properties) {
-        this(properties, false);
+        this(properties, new StoreReviewProperties(false, null, null));
     }
 
     @Autowired
-    public JwtProvider(JwtProperties properties, @Value("${hashi.auth.review.enabled:false}") boolean reviewEnabled) {
-        this.reviewEnabled = reviewEnabled;
+    public JwtProvider(JwtProperties properties, StoreReviewProperties review) {
+        this.reviewEnabled = review.enabled();
         this.properties = properties;
         this.secretKey = Keys.hmacShaKeyFor(properties.secret().getBytes(StandardCharsets.UTF_8));
     }
@@ -126,7 +126,8 @@ public class JwtProvider {
                 || (subject < 0 && !"app".equals(client)))) {
             throw new BusinessException(AuthErrorCode.INVALID_TOKEN);
         }
-        if (REVIEW_ROLE.equals(role)) {
+        boolean review = REVIEW_ROLE.equals(role);
+        if (review) {
             if (!reviewEnabled || subject != StoreReviewAccount.USER_ID || sid == null || client == null) {
                 throw new BusinessException(AuthErrorCode.INVALID_TOKEN);
             }
@@ -134,7 +135,7 @@ public class JwtProvider {
         } else if (AuthRoles.USER.equals(role) && subject == StoreReviewAccount.USER_ID) {
             throw new BusinessException(AuthErrorCode.INVALID_TOKEN);
         }
-        return new JwtClaims(subject, role, type, sid, client, claims.getId());
+        return new JwtClaims(subject, role, type, sid, client, claims.getId(), review);
     }
 
     private String createToken(Long userId, String role, String type, Duration ttl) {
@@ -165,10 +166,11 @@ public class JwtProvider {
     }
 
     /** access/refresh의 subject는 회원 ID이고, 가입 토큰의 subject는 OnboardingPrincipal의 actorId다. */
-    public record JwtClaims(Long subjectId, String role, String type, String sid, String client, String tokenId) {
+    public record JwtClaims(Long subjectId, String role, String type, String sid, String client, String tokenId,
+                            boolean storeReview) {
 
         public JwtClaims(Long subjectId, String role, String type, String sid, String client) {
-            this(subjectId, role, type, sid, client, null);
+            this(subjectId, role, type, sid, client, null, false);
         }
 
         public JwtClaims(Long subjectId, String role, String type) {
