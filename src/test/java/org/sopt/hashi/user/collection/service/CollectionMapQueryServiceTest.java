@@ -123,7 +123,7 @@ class CollectionMapQueryServiceTest {
 
     private void failSnapshot(boolean validate, RuntimeException failure) {
         if (validate) {
-            Snapshot snapshot = new Snapshot(COLLECTION_ID, 7L, List.of(), false);
+            Snapshot snapshot = new Snapshot(COLLECTION_ID, 7L, List.of(), null);
             given(snapshots.read(COLLECTION_ID, null)).willReturn(snapshot);
             doThrow(failure).when(snapshots).validate(snapshot, null);
         } else {

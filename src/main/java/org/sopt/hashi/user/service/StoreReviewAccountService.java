@@ -47,10 +47,10 @@ class StoreReviewAccountService implements StoreReviewAccount {
             phone.verify();
             phones.save(phone);
         }
-        if (collections.countByUserId(user.getId()) == 0) {
-            collections.save(RestaurantCollection.create(user.getId(), "가보고 싶은 맛집", CollectionColor.ORANGE,
-                    "심사용 샘플", CollectionVisibility.PRIVATE));
-        }
-        return user.getId();
+        var collection = collections.findByUserIdAndName(user.getId(), StoreReviewRestaurants.COLLECTION_NAME)
+                .orElseGet(() -> collections.save(RestaurantCollection.create(user.getId(),
+                        StoreReviewRestaurants.COLLECTION_NAME, CollectionColor.ORANGE, "심사용 샘플",
+                        CollectionVisibility.PRIVATE)));
+        return StoreReviewRestaurants.isDefaultCollection(collection, user.getId()) ? user.getId() : 0;
     }
 }

@@ -5,6 +5,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import org.sopt.hashi.auth.CurrentUserProvider;
 import org.sopt.hashi.restaurant.RestaurantPort;
@@ -15,6 +16,7 @@ import org.sopt.hashi.user.collection.domain.RestaurantCollectionRepository;
 import org.sopt.hashi.user.collection.dto.RestaurantCollectionResponse;
 import org.sopt.hashi.user.collection.dto.SaveRestaurantRequest;
 import org.sopt.hashi.user.collection.service.CollectionMapSnapshotStore.Snapshot;
+import org.sopt.hashi.user.service.StoreReviewRestaurants;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
@@ -50,15 +52,17 @@ class StoreReviewRestaurantSaves implements MemberRestaurantSaves, RestaurantSav
         if (!restaurants.existsActiveById(request.restaurantId())) {
             throw new BusinessException(UserErrorCode.RESTAURANT_NOT_FOUND);
         }
-        store.update(collection, rows -> rows.add(request.restaurantId(), LocalDateTime.now(clock)));
-        return headers.getCollection(collectionId);
+        return update(collection, rows -> rows.add(request.restaurantId(), LocalDateTime.now(clock)));
     }
 
     @Override
     public RestaurantCollectionResponse removeRestaurants(Long collectionId, List<Long> restaurantIds) {
         var targets = RestaurantCollectionService.distinctIds(restaurantIds);
-        store.update(owned(collectionId), rows -> rows.remove(targets));
-        return headers.getCollection(collectionId);
+        return update(owned(collectionId), rows -> rows.remove(targets));
+    }
+
+    private RestaurantCollectionResponse update(RestaurantCollection collection, UnaryOperator<ReviewSaveList> change) {
+        return store.update(collection, change, next -> headers.toResponse(collection, true, next.ids()));
     }
 
     @Override
@@ -89,27 +93,26 @@ class StoreReviewRestaurantSaves implements MemberRestaurantSaves, RestaurantSav
     }
 
     @Override
-    public Snapshot snapshot(RestaurantCollection collection, boolean owner) {
-        if (!owner || !isPrimary(collection)) {
-            return database.snapshot(collection, false);
+    public Snapshot snapshot(RestaurantCollection collection) {
+        if (!isPrimary(collection)) {
+            return database.snapshot(collection);
         }
         var list = store.read(collection);
-        return new Snapshot(collection.getId(), collection.getCollectionVersion() + list.version(), list.ids(), true);
+        return new Snapshot(collection.getId(), collection.getCollectionVersion(), list.ids(), list.version());
     }
 
     @Override
-    public long version(Snapshot snapshot, long collectionVersion) {
-        return snapshot.ownedByViewer() ? collectionVersion + store.version(snapshot.collectionId())
-                : collectionVersion;
+    public long saveVersion(Long collectionId) {
+        return store.version(collectionId);
     }
 
     private boolean isPrimary(RestaurantCollection collection) {
-        Long userId = user.currentUserId();
-        return collection.isOwnedBy(userId) && collection.getId().equals(primary(userId).getId());
+        return StoreReviewRestaurants.isDefaultCollection(collection, user.currentUserId());
     }
 
     private RestaurantCollection primary(Long userId) {
-        return collections.findFirstByUserIdOrderByIdAsc(userId)
+        return collections.findByUserIdAndName(userId, StoreReviewRestaurants.COLLECTION_NAME)
+                .filter(collection -> StoreReviewRestaurants.isDefaultCollection(collection, userId))
                 .orElseThrow(() -> new BusinessException(UserErrorCode.COLLECTION_NOT_FOUND));
     }
 

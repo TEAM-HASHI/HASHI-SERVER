@@ -3,6 +3,7 @@ package org.sopt.hashi.user.collection.service;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.List;
+import java.util.function.Function;
 import java.util.function.UnaryOperator;
 import org.sopt.hashi.auth.AppSessionPort;
 import org.sopt.hashi.restaurant.RestaurantPort;
@@ -48,15 +49,18 @@ class ReviewSaveStore {
         return value == null ? 0 : parse(value).version();
     }
 
-    void update(RestaurantCollection collection, UnaryOperator<ReviewSaveList> change) {
+    <T> T update(RestaurantCollection collection, UnaryOperator<ReviewSaveList> change,
+                 Function<ReviewSaveList, T> prepareResponse) {
         String key = key(collection.getId());
         for (int attempt = 0; attempt < 3; attempt++) {
             String old = redis.opsForValue().get(key);
             var next = change.apply(decode(collection, old));
+            // 응답 조회가 실패하면 쓰지 않는다. 경합 시 새 목록으로 다시 계산하므로 조회만 허용한다.
+            T response = prepareResponse.apply(next);
             try {
                 if (Long.valueOf(1).equals(redis.execute(UPDATE, List.of(key), old == null ? "" : old,
                         mapper.writeValueAsString(next)))) {
-                    return;
+                    return response;
                 }
             } catch (JsonProcessingException e) {
                 throw new BusinessException(CommonErrorCode.INTERNAL);

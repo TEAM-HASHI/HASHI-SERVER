@@ -15,6 +15,10 @@ public interface MemberRestaurantSaves {
     List<Entry> entries(RestaurantCollection collection);
     Set<Long> savedIds(Long userId, List<Long> ids);
     List<Long> allIds(Long userId);
-    Snapshot snapshot(RestaurantCollection collection, boolean owner);
-    long version(Snapshot snapshot, long collectionVersion);
+    Snapshot snapshot(RestaurantCollection collection);
+
+    // DB 저장은 컬렉션 자체의 변경번호만 사용한다.
+    default long saveVersion(Long collectionId) {
+        return 0;
+    }
 }

@@ -28,7 +28,7 @@ public class CollectionMapSnapshotStore {
         RestaurantCollection collection = collections.findById(id)
                 .orElseThrow(() -> new BusinessException(UserErrorCode.COLLECTION_NOT_FOUND));
         requireVisible(collection, viewerId);
-        Snapshot snapshot = saved.snapshot(collection, viewerId != null && collection.isOwnedBy(viewerId));
+        Snapshot snapshot = saved.snapshot(collection);
         if (snapshot.restaurantIds().size() > RestaurantCollectionService.MAX_SAVED_RESTAURANTS_PER_COLLECTION) {
             throw new BusinessException(UserErrorCode.COLLECTION_MAP_UNAVAILABLE);
         }
@@ -47,7 +47,9 @@ public class CollectionMapSnapshotStore {
                 && (viewerId == null || !current.getUserId().equals(viewerId))) {
             throw new BusinessException(UserErrorCode.COLLECTION_NOT_FOUND);
         }
-        if (saved.version(snapshot, current.getCollectionVersion()) != snapshot.version()) {
+        if (current.getCollectionVersion() != snapshot.collectionVersion()
+                || (snapshot.saveVersion() != null
+                && saved.saveVersion(snapshot.collectionId()) != snapshot.saveVersion())) {
             throw new BusinessException(CommonErrorCode.CONFLICT);
         }
     }
@@ -58,5 +60,9 @@ public class CollectionMapSnapshotStore {
         }
     }
 
-    public record Snapshot(Long collectionId, long version, List<Long> restaurantIds, boolean ownedByViewer) { }
+    public record Snapshot(Long collectionId, long collectionVersion, List<Long> restaurantIds, Long saveVersion) {
+        public long version() {
+            return collectionVersion + (saveVersion == null ? 0 : saveVersion);
+        }
+    }
 }

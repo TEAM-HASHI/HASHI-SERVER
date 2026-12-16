@@ -307,7 +307,10 @@ public class RestaurantCollectionService implements RestaurantSaveCommands {
     }
 
     private RestaurantCollectionResponse toResponse(RestaurantCollection collection, boolean owner) {
-        List<Long> saved = saves.ids(collection);
+        return toResponse(collection, owner, saves.ids(collection));
+    }
+
+    RestaurantCollectionResponse toResponse(RestaurantCollection collection, boolean owner, List<Long> saved) {
         Map<Long, RestaurantCardInfo> cards = enricher.findActiveCards(saved);
         List<RestaurantCardInfo> active = activeCards(saved, cards);
         ThumbnailProjection thumbnails = enricher.loadThumbnails(coverCandidates(active));

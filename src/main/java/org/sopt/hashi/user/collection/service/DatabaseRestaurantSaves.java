@@ -48,14 +48,9 @@ public class DatabaseRestaurantSaves implements MemberRestaurantSaves {
     }
 
     @Override
-    public Snapshot snapshot(RestaurantCollection collection, boolean owner) {
+    public Snapshot snapshot(RestaurantCollection collection) {
         var ids = saved.findMapRestaurantIds(collection.getId(),
                 PageRequest.of(0, RestaurantCollectionService.MAX_SAVED_RESTAURANTS_PER_COLLECTION + 1));
-        return new Snapshot(collection.getId(), collection.getCollectionVersion(), List.copyOf(ids), owner);
-    }
-
-    @Override
-    public long version(Snapshot snapshot, long collectionVersion) {
-        return collectionVersion;
+        return new Snapshot(collection.getId(), collection.getCollectionVersion(), List.copyOf(ids), null);
     }
 }
