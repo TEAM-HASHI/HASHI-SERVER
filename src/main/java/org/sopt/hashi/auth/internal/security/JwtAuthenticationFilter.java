@@ -106,7 +106,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             } else if (claims.isAccessToken()) {
                 rejectIfBlacklisted(claims);
                 principal = new MemberPrincipal(claims.subjectId(), claims.isApp() ? claims.sid() : null,
-                        claims.storeReview());
+                        claims.storeReview(), claims.storeReview() && !claims.isApp() ? claims.sid() : null);
             } else {
                 throw new BusinessException(AuthErrorCode.INVALID_TOKEN);
             }
