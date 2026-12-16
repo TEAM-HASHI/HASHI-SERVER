@@ -65,7 +65,10 @@ public class UserAuthService {
         rejectIfBlacklisted(claims);
         if (AuthRoles.USER.equals(claims.role())) {
             String sid = claims.sid() == null ? UUID.randomUUID().toString() : claims.sid();
-            TokenPair tokens = createSessionTokens(claims.subjectId(), sid, "web");
+            TokenPair tokens = claims.storeReview()
+                    ? new TokenPair(jwtProvider.createReviewAccessToken(claims.subjectId(), sid, "web"),
+                            jwtProvider.createReviewRefreshToken(claims.subjectId(), sid, "web"))
+                    : createSessionTokens(claims.subjectId(), sid, "web");
             if (claims.sid() == null) {
                 sessionTokenStore.migrate(claims.subjectId(), sid, presentedRefreshToken, tokens.refreshToken());
             } else {

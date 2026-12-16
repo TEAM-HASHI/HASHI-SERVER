@@ -8,7 +8,6 @@ import java.time.Duration;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.sopt.hashi.auth.AppTokenResponse;
-import org.sopt.hashi.auth.StoreReviewAccount;
 import org.sopt.hashi.auth.code.AuthErrorCode;
 import org.sopt.hashi.auth.internal.StoreReviewProperties;
 import org.sopt.hashi.auth.internal.jwt.AuthRoles;
@@ -23,21 +22,21 @@ class StoreReviewLoginTest {
     private static final String HASH = ENCODER.encode(PASSWORD);
     private static final JwtProperties JWT = new JwtProperties("test-secret-key-must-be-at-least-32-bytes-long",
             Duration.ofMinutes(30), Duration.ofDays(14), Duration.ofMinutes(5));
-    private final StoreReviewAccount account = mock(StoreReviewAccount.class);
+    private final StoreReviewProvisioner account = mock(StoreReviewProvisioner.class);
     private final AppAuthService sessions = mock(AppAuthService.class);
     private final StoreReviewLogin login = new StoreReviewLogin(
             new StoreReviewProperties(true, "demo", HASH), ENCODER, account, sessions);
 
     @Test
     void 인증된_심사자에게만_정해진_회원의_앱_세션을_발급한다() {
-        when(account.prepare()).thenReturn(true);
+        when(account.prepare(true)).thenReturn(71L);
         var tokens = new AppTokenResponse("access", "refresh", 1800, 1209600);
-        when(sessions.startSession(StoreReviewAccount.USER_ID)).thenReturn(tokens);
+        when(sessions.startReviewSession(71L)).thenReturn(tokens);
         var result = login.login("demo", PASSWORD);
         assertThat(result.registered()).isTrue();
         assertThat(result.tokens()).isEqualTo(tokens);
         assertThat(result.onboardingToken()).isNull();
-        verify(account).prepare();
+        verify(account).prepare(true);
     }
 
     @Test
@@ -66,7 +65,7 @@ class StoreReviewLoginTest {
 
     @Test
     void 회원_준비가_실패하면_세션을_발급하지_않는다() {
-        when(account.prepare()).thenReturn(false);
+        when(account.prepare(true)).thenThrow(new BusinessException(AuthErrorCode.APP_AUTH_UNAVAILABLE));
         assertThatThrownBy(() -> login.login("demo", PASSWORD)).isInstanceOf(BusinessException.class);
         verifyNoInteractions(sessions);
     }
@@ -77,8 +76,10 @@ class StoreReviewLoginTest {
         var disabled = new JwtProvider(JWT);
         var sid = UUID.randomUUID().toString();
         for (String client : new String[]{"app", "web"}) {
-            String access = enabled.createSessionAccessToken(StoreReviewAccount.USER_ID, sid, client);
-            String refresh = enabled.createSessionRefreshToken(StoreReviewAccount.USER_ID, sid, client);
+            String access = enabled.createReviewAccessToken(71L, sid, client);
+            String refresh = enabled.createReviewRefreshToken(71L, sid, client);
+            assertThat(enabled.parse(access).storeReview()).isTrue();
+            assertThat(enabled.parse(enabled.createSessionAccessToken(71L, sid, client)).storeReview()).isFalse();
             assertThat(enabled.parse(access).role()).isEqualTo(AuthRoles.USER);
             assertThatThrownBy(() -> disabled.parse(access)).isInstanceOf(BusinessException.class);
             assertThatThrownBy(() -> disabled.parse(refresh)).isInstanceOf(BusinessException.class);
@@ -87,8 +88,8 @@ class StoreReviewLoginTest {
     }
 
     @Test
-    void 같은_음수라도_애플_온보딩은_심사_회원이_아니다() {
+    void 음수_애플_온보딩은_심사_회원이_아니다() {
         var jwt = new JwtProvider(JWT);
-        assertThat(jwt.parse(jwt.createAppOnboardingToken(StoreReviewAccount.USER_ID)).isOnboardingToken()).isTrue();
+        assertThat(jwt.parse(jwt.createAppOnboardingToken(-71L)).isOnboardingToken()).isTrue();
     }
 }

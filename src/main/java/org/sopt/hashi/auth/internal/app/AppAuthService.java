@@ -73,16 +73,24 @@ public class AppAuthService {
     }
 
     public AppTokenResponse startSession(long userId) {
+        return startSession(userId, false);
+    }
+
+    AppTokenResponse startReviewSession(long userId) {
+        return startSession(userId, true);
+    }
+
+    private AppTokenResponse startSession(long userId, boolean storeReview) {
         rejectBlocked(userId);
         String sid = UUID.randomUUID().toString();
-        TokenPair tokens = tokens(userId, sid, "app");
+        TokenPair tokens = appTokens(userId, sid, storeReview);
         sessions.save(userId, sid, "app", tokens.refreshToken());
         return response(tokens);
     }
 
     public AppTokenResponse reissue(String refreshToken) {
         var claims = appClaims(refreshToken, false);
-        TokenPair tokens = tokens(claims.subjectId(), claims.sid(), "app");
+        TokenPair tokens = appTokens(claims.subjectId(), claims.sid(), claims.storeReview());
         sessions.rotate(claims.subjectId(), claims.sid(), "app", refreshToken, tokens.refreshToken());
         return response(tokens);
     }
@@ -114,7 +122,9 @@ public class AppAuthService {
         Long userId = Long.valueOf(bridge.userId());
         rejectBlocked(userId);
         String sid = UUID.randomUUID().toString();
-        String refresh = jwt.createSessionRefreshToken(userId, sid, "web");
+        String refresh = bridge.storeReview()
+                ? jwt.createReviewRefreshToken(userId, sid, "web")
+                : jwt.createSessionRefreshToken(userId, sid, "web");
         sessions.exchange(bridge, code, verifier, sid, refresh);
         return refresh;
     }
@@ -138,9 +148,13 @@ public class AppAuthService {
         }
     }
 
-    private TokenPair tokens(Long userId, String sid, String client) {
-        return new TokenPair(jwt.createSessionAccessToken(userId, sid, client),
-                jwt.createSessionRefreshToken(userId, sid, client));
+    private TokenPair appTokens(Long userId, String sid, boolean storeReview) {
+        if (storeReview) {
+            return new TokenPair(jwt.createReviewAccessToken(userId, sid, "app"),
+                    jwt.createReviewRefreshToken(userId, sid, "app"));
+        }
+        return new TokenPair(jwt.createSessionAccessToken(userId, sid, "app"),
+                jwt.createSessionRefreshToken(userId, sid, "app"));
     }
 
     private AppTokenResponse response(TokenPair tokens) {

@@ -15,7 +15,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
-import org.sopt.hashi.auth.StoreReviewAccount;
 import org.sopt.hashi.auth.internal.account.PendingSignupCleanup;
 import org.sopt.hashi.auth.internal.apple.AppleProviderClient;
 import org.sopt.hashi.auth.internal.jwt.JwtProvider;
@@ -173,7 +172,7 @@ class AppSignupFlowTest {
         String path = "/api/v1/auth/app/review/login";
         var credentials = Map.of("loginId", "test-review", "password", "test-review-password");
         request(path, null, Map.of("loginId", "test-review", "password", "wrong"), 401);
-        assertThat(db.queryForObject("SELECT COUNT(*) FROM users WHERE id < 0", Integer.class)).isZero();
+        assertThat(db.queryForObject("SELECT COUNT(*) FROM auth_account WHERE provider = 'STORE_REVIEW'", Integer.class)).isZero();
         db.update("""
                 INSERT INTO users (nickname, name_eng, birth_date, phone, email)
                 VALUES ('HASHI 심사 계정', 'Unrelated', '1990-01-01', '01055555555', 'unrelated@example.com')
@@ -189,8 +188,14 @@ class AppSignupFlowTest {
         assertThat(login.path("registered").asBoolean()).isTrue();
         assertThat(login.has("onboardingToken")).isFalse();
         String app = login.at("/tokens/accessToken").asText();
-        String web = exchangeWebView(login.path("tokens"), StoreReviewAccount.USER_ID).access();
+        long memberId = jwt.parse(app).subjectId();
+        assertThat(memberId).isBetween(1L, 9_007_199_254_740_991L);
+        String web = exchangeWebView(login.path("tokens"), memberId).access();
         for (String access : List.of(app, web)) {
+            var me = read("/auth/me", access);
+            assertThat(me.path("subjectId").asLong()).isEqualTo(memberId);
+            assertThat(me.path("role").asText()).isEqualTo("USER");
+            assertThat(me.path("storeReview").asBoolean()).isTrue();
             assertThat(read("/users/me", access).path("phoneVerified").asBoolean()).isTrue();
             var reservation = read("/reservations/me?status=UPCOMING", access).at("/reservations/0");
             assertThat(read("/reservations/" + reservation.get("reservationId"), access).get("amount").asLong()).isZero();
@@ -208,12 +213,23 @@ class AppSignupFlowTest {
             assertThat(mvc.perform(delete("/api/v1/users/me")
                     .header(HttpHeaders.AUTHORIZATION, "Bearer " + access)).andReturn().getResponse().getStatus()).isEqualTo(403);
         }
-        request(path, null, credentials, 200);
-        assertThat(db.queryForObject("SELECT COUNT(*) FROM restaurant_collection WHERE user_id < 0", Integer.class)).isOne();
-        assertThat(db.queryForObject("SELECT COUNT(*) FROM reservation WHERE user_id < 0", Integer.class)).isZero();
-        assertThat(db.queryForObject("SELECT COUNT(*) FROM auth_account WHERE user_id < 0", Integer.class)).isZero();
+        var again = request(path, null, credentials, 200);
+        assertThat(jwt.parse(again.at("/data/tokens/accessToken").asText()).subjectId()).isEqualTo(memberId);
+        assertThat(db.queryForObject("SELECT COUNT(*) FROM recent_restaurant WHERE user_id = ?", Integer.class,
+                memberId)).isZero();
+        assertThat(db.queryForObject("SELECT COUNT(*) FROM saved_restaurant s JOIN restaurant_collection c "
+                + "ON c.id = s.collection_id WHERE c.user_id = ?", Integer.class, memberId)).isZero();
+        db.update("UPDATE restaurant SET deleted = true WHERE id = 901");
+        assertThat(read("/users/me/recent-restaurants", web).at("/content").size()).isZero();
+        assertThat(read("/collections", web).at("/collections/0/savedCount").asInt(-1)).isZero();
+        db.update("UPDATE restaurant SET deleted = false WHERE id = 901");
+        assertThat(read("/collections", web).at("/collections/0/savedCount").asInt()).isOne();
+        assertThat(db.queryForObject("SELECT COUNT(*) FROM restaurant_collection WHERE user_id = ?", Integer.class, memberId)).isOne();
+        assertThat(db.queryForObject("SELECT COUNT(*) FROM reservation WHERE user_id = ?", Integer.class, memberId)).isZero();
+        assertThat(db.queryForObject("SELECT COUNT(*) FROM auth_account WHERE user_id = ? AND provider <> 'STORE_REVIEW'", Integer.class, memberId)).isZero();
         String refresh = login.at("/tokens/refreshToken").asText();
         var rotated = request("/api/v1/auth/app/reissue", null, Map.of("refreshToken", refresh), 200);
+        assertThat(read("/auth/me", rotated.at("/data/accessToken").asText()).path("storeReview").asBoolean()).isTrue();
         request("/api/v1/auth/app/logout", null, Map.of("refreshToken", rotated.at("/data/refreshToken").asText()), 200);
     }
 

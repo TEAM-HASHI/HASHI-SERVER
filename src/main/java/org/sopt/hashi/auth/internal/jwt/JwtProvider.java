@@ -10,7 +10,6 @@ import java.time.Duration;
 import java.util.Date;
 import java.util.UUID;
 import javax.crypto.SecretKey;
-import org.sopt.hashi.auth.StoreReviewAccount;
 import org.sopt.hashi.auth.code.AuthErrorCode;
 import org.sopt.hashi.shared.error.BusinessException;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -64,6 +63,14 @@ public class JwtProvider {
 
     public String createSessionRefreshToken(Long userId, String sid, String client) {
         return createToken(userId, AuthRoles.USER, TYPE_REFRESH, properties.refreshTokenTtl(), sid, client);
+    }
+
+    public String createReviewAccessToken(long userId, String sid, String client) {
+        return createToken(userId, REVIEW_ROLE, TYPE_ACCESS, properties.accessTokenTtl(), sid, client);
+    }
+
+    public String createReviewRefreshToken(long userId, String sid, String client) {
+        return createToken(userId, REVIEW_ROLE, TYPE_REFRESH, properties.refreshTokenTtl(), sid, client);
     }
 
     /**
@@ -128,11 +135,11 @@ public class JwtProvider {
         }
         boolean review = REVIEW_ROLE.equals(role);
         if (review) {
-            if (!reviewEnabled || subject != StoreReviewAccount.USER_ID || sid == null || client == null) {
+            if (!reviewEnabled || subject <= 0 || sid == null || client == null) {
                 throw new BusinessException(AuthErrorCode.INVALID_TOKEN);
             }
             role = AuthRoles.USER;
-        } else if (AuthRoles.USER.equals(role) && subject == StoreReviewAccount.USER_ID) {
+        } else if (AuthRoles.USER.equals(role) && subject <= 0) {
             throw new BusinessException(AuthErrorCode.INVALID_TOKEN);
         }
         return new JwtClaims(subject, role, type, sid, client, claims.getId(), review);
@@ -143,11 +150,8 @@ public class JwtProvider {
     }
 
     private String createToken(Long userId, String role, String type, Duration ttl, String sid, String client) {
-        if (AuthRoles.USER.equals(role) && userId == StoreReviewAccount.USER_ID) {
-            if (!reviewEnabled || sid == null || client == null) {
-                throw new BusinessException(AuthErrorCode.INVALID_TOKEN);
-            }
-            role = REVIEW_ROLE;
+        if (REVIEW_ROLE.equals(role) && (!reviewEnabled || userId <= 0 || sid == null || client == null)) {
+            throw new BusinessException(AuthErrorCode.INVALID_TOKEN);
         }
         Date now = new Date();
         return Jwts.builder()
