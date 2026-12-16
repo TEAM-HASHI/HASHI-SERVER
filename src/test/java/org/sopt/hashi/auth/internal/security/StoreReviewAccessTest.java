@@ -28,6 +28,18 @@ class StoreReviewAccessTest {
     }
 
     @Test
+    void 컬렉션_변경은_식당_저장과_해제만_허용한다() {
+        String path = "/api/v1/collections/7/restaurants";
+        for (String method : List.of("POST", "DELETE")) {
+            assertThat(StoreReviewAccess.allows(method, path)).isTrue();
+            assertThat(StoreReviewAccess.allows(method, "/api/v1/collections")).isFalse();
+            assertThat(StoreReviewAccess.allows(method, "/api/v1/collections/7")).isFalse();
+            assertThat(StoreReviewAccess.allows(method, path + "/move")).isFalse();
+            assertThat(StoreReviewAccess.allows(method, "/api/v1/users/me/recent-restaurants")).isFalse();
+        }
+    }
+
+    @Test
     void 기기등록과_결제_등_실제_변경은_거부한다() {
         assertThat(StoreReviewAccess.allows("PUT", "/api/v1/notification-devices/me")).isFalse();
         assertThat(StoreReviewAccess.allows("PATCH", "/api/v1/users/me")).isFalse();

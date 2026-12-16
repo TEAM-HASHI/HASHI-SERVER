@@ -14,6 +14,8 @@ import jakarta.servlet.http.Cookie;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.Executors;
 import org.junit.jupiter.api.Test;
 import org.sopt.hashi.auth.internal.account.PendingSignupCleanup;
 import org.sopt.hashi.auth.internal.apple.AppleProviderClient;
@@ -225,6 +227,8 @@ class AppSignupFlowTest {
         String other = again.at("/data/tokens/accessToken").asText();
         assertThat(jwt.parse(other).subjectId()).isEqualTo(memberId);
         verifyReviewReservations(app, web, other);
+        verifyReviewSaves(app, web, other);
+        verifyRegularSaves(web);
         assertThat(db.queryForObject("SELECT COUNT(*) FROM notification WHERE user_id = ?", Integer.class, memberId)).isZero();
         assertThat(db.queryForObject("SELECT COUNT(*) FROM point_account WHERE user_id = ?", Integer.class, memberId)).isZero();
         assertThat(db.queryForObject("SELECT COUNT(*) FROM recent_restaurant WHERE user_id = ?", Integer.class,
@@ -235,7 +239,7 @@ class AppSignupFlowTest {
         assertThat(read("/users/me/recent-restaurants", web).at("/content").size()).isZero();
         assertThat(read("/collections", web).at("/collections/0/savedCount").asInt(-1)).isZero();
         db.update("UPDATE restaurant SET deleted = false WHERE id = 901");
-        assertThat(read("/collections", web).at("/collections/0/savedCount").asInt()).isOne();
+        assertThat(read("/collections", other).at("/collections/0/savedCount").asInt()).isOne();
         assertThat(db.queryForObject("SELECT COUNT(*) FROM restaurant_collection WHERE user_id = ?", Integer.class, memberId)).isOne();
         assertThat(db.queryForObject("SELECT COUNT(*) FROM reservation WHERE user_id = ?", Integer.class, memberId)).isZero();
         assertThat(db.queryForObject("SELECT COUNT(*) FROM auth_account WHERE user_id = ? AND provider <> 'STORE_REVIEW'", Integer.class, memberId)).isZero();
@@ -244,11 +248,83 @@ class AppSignupFlowTest {
         assertThat(read("/auth/me", rotated.at("/data/accessToken").asText()).path("storeReview").asBoolean()).isTrue();
         var restored = exchangeWebView(rotated.path("data"), memberId);
         assertThat(read("/reservations/me?status=CANCELED", restored.access()).path("totalCount").asInt()).isEqualTo(2);
+        assertThat(read("/users/me/saved-restaurants/count", restored.access()).path("savedRestaurantCount").asInt(-1))
+                .isZero();
         request("/api/v1/auth/app/logout", null, Map.of("refreshToken", rotated.at("/data/refreshToken").asText()), 200);
         for (var retired : List.of(app, restored.access())) {
+            assertThat(mvc.perform(get("/api/v1/users/me/saved-restaurants/count")
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + retired)).andReturn().getResponse().getStatus()).isEqualTo(401);
             assertThat(mvc.perform(get("/api/v1/reservations/me").header(HttpHeaders.AUTHORIZATION, "Bearer " + retired))
                     .andReturn().getResponse().getStatus()).isEqualTo(401);
         }
+    }
+
+    private void verifyRegularSaves(String review) throws Exception {
+        db.update("""
+                INSERT INTO users (nickname, name_eng, birth_date, phone, email)
+                VALUES ('일반 회원', 'Regular', '1990-01-01', '01055555556', 'regular@example.com')
+                """);
+        Long userId = db.queryForObject("SELECT id FROM users WHERE email = 'regular@example.com'", Long.class);
+        String access = jwt.createSessionAccessToken(userId, UUID.randomUUID().toString(), "app");
+        var response = request("/api/v1/collections", access,
+                Map.of("name", "일반 컬렉션", "color", "blue", "visibility", "public"), 201);
+        String collection = "/collections/" + response.at("/data/collectionId").asLong();
+        String path = "/api/v1" + collection + "/restaurants";
+        request(path, access, Map.of("restaurantId", 901), 201);
+        assertThat(db.queryForObject("SELECT save_count FROM restaurant WHERE id = 901", Long.class)).isOne();
+
+        assertThat(read(collection, review).path("savedCount").asInt()).isOne();
+        removeSaves(path, review, "901", 404);
+        request(path, review, Map.of("restaurantId", 901), 404);
+        assertThat(read(collection + "/restaurants", access).path("totalCount").asInt()).isOne();
+
+        removeSaves(path, access, "901", 200);
+        assertThat(db.queryForObject("SELECT save_count FROM restaurant WHERE id = 901", Long.class)).isZero();
+    }
+
+    private void verifyReviewSaves(String app, String web, String other) throws Exception {
+        long id = read("/collections", app).at("/collections/0/collectionId").asLong();
+        String collection = "/collections/" + id;
+        String path = "/api/v1" + collection + "/restaurants";
+        var body = Map.of("restaurantId", 901);
+        long initial = read(collection + "/map-markers", web).path("collectionVersion").asLong();
+        request(path, app, body, 409);
+        request("/api/v1/collections/" + (id + 1) + "/restaurants", web, body, 404);
+        request(path + "/move", web, Map.of(), 403);
+        removeSaves(path, web, "901,902", 404);
+        assertThat(read(collection, app).path("savedCount").asInt()).isOne();
+
+        removeSaves(path, web, "901", 200);
+        assertThat(read(collection + "/restaurants", app).path("content").size()).isZero();
+        assertThat(read("/collections?restaurantId=901", app).at("/collections/0/saved").asBoolean(true)).isFalse();
+        assertThat(read("/users/me/recent-restaurants", app).at("/content/0/saved").asBoolean(true)).isFalse();
+        assertThat(read("/users/me/restaurant-saves?restaurantIds=901", app)
+                .at("/restaurants/0/saved").asBoolean(true)).isFalse();
+        var map = read(collection + "/map-markers", app);
+        assertThat(map.path("visibleRestaurantCount").asInt(-1)).isZero();
+        assertThat(map.path("collectionVersion").asLong()).isGreaterThan(initial);
+        assertThat(read(collection, other).path("savedCount").asInt()).isOne();
+
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            Callable<Integer> save = () -> mvc.perform(post(path).header(HttpHeaders.AUTHORIZATION, "Bearer " + app)
+                    .contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsBytes(body)))
+                    .andReturn().getResponse().getStatus();
+            var attempts = pool.invokeAll(List.of(save, save));
+            assertThat(List.of(attempts.getFirst().get(), attempts.getLast().get())).containsExactlyInAnyOrder(201, 409);
+        }
+        assertThat(read(collection, web).path("savedCount").asInt()).isOne();
+        assertThat(read("/users/me/recent-restaurants", web).at("/content/0/saved").asBoolean()).isTrue();
+        assertThat(read(collection + "/map-markers", web).path("visibleRestaurantCount").asInt()).isOne();
+        assertThat(read("/restaurants/save-counts?restaurantIds=901", web)
+                .at("/restaurants/0/saveCount").asInt(-1)).isZero();
+        assertThat(db.queryForObject("SELECT save_count FROM restaurant WHERE id = 901", Long.class)).isZero();
+        removeSaves(path, app, "901", 200);
+    }
+
+    private void removeSaves(String path, String access, String ids, int expected) throws Exception {
+        var response = mvc.perform(delete(path).param("restaurantIds", ids)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + access)).andReturn().getResponse();
+        assertThat(response.getStatus()).as(path).isEqualTo(expected);
     }
 
     private void verifyReviewReservations(String app, String web, String other) throws Exception {
