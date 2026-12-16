@@ -378,6 +378,21 @@ class ReservationServiceTest {
                 .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.NOT_FOUND);
     }
 
+    @Test
+    void 심사_저장소가_없어도_실제_예약이나_포인트_처리로_넘어가지_않는다() {
+        var service = createService();
+        given(currentUserProvider.currentUserId()).willReturn(7L);
+        given(currentUserProvider.isStoreReview()).willReturn(true);
+        given(restaurantPort.existsById(101L)).willReturn(true);
+        var request = new CreateReservationRequest("테스트", 101L, LocalDateTime.now().plusDays(7),
+                2, 0, 0, null, 100L, 3900L);
+        assertThatThrownBy(() -> service.create(request))
+                .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.REVIEW_UNAVAILABLE);
+        assertThatThrownBy(() -> service.cancel(1L))
+                .hasFieldOrPropertyWithValue("errorCode", ReservationErrorCode.REVIEW_UNAVAILABLE);
+        verifyNoInteractions(reservationRepository, userPort, pointPort, eventPublisher);
+    }
+
     private ReservationService createService() {
         return new ReservationService(
                 reservationRepository,
@@ -389,7 +404,7 @@ class ReservationServiceTest {
                 currentUserProvider,
                 currentActorProvider,
                 eventPublisher, Clock.systemUTC(),
-                new DepositAccountProperties("테스트은행", "000-0000-0000-00", "테스트예금주"));
+                new DepositAccountProperties("테스트은행", "000-0000-0000-00", "테스트예금주"), Optional.empty());
     }
 
     private Reservation standardReservation(Long id, Long restaurantId) {

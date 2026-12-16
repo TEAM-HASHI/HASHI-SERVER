@@ -406,7 +406,7 @@ class ReservationProgressEventTest {
         return new ReservationService(reservationRepository, rebookEntryRepository, restaurantPort, mediaPort,
                 pointPort, userPort,
                 currentUserProvider, currentActorProvider, eventPublisher, Clock.fixed(now, ZoneOffset.UTC),
-                new DepositAccountProperties(null, null, null));
+                new DepositAccountProperties(null, null, null), java.util.Optional.empty());
     }
 
     private Reservation anywhere(long usedPoint) {

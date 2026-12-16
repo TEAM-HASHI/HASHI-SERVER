@@ -2,7 +2,6 @@ package org.sopt.hashi.reservation.service;
 
 import java.time.Clock;
 import java.time.Instant;
-import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.Collection;
@@ -94,6 +93,7 @@ public class ReservationService {
     private final ApplicationEventPublisher eventPublisher;
     private final Clock clock;
     private final DepositAccountProperties depositAccount;
+    private final Optional<StoreReviewReservations> reviewReservations;
 
     public ReservationService(ReservationRepository reservationRepository,
                               ReservationRebookEntryRepository rebookEntryRepository,
@@ -105,7 +105,8 @@ public class ReservationService {
                               CurrentActorProvider currentActorProvider,
                               ApplicationEventPublisher eventPublisher,
                               @Qualifier("japanClock") Clock clock,
-                              DepositAccountProperties depositAccount) {
+                              DepositAccountProperties depositAccount,
+                              Optional<StoreReviewReservations> reviewReservations) {
         this.reservationRepository = reservationRepository;
         this.rebookEntryRepository = rebookEntryRepository;
         this.restaurantPort = restaurantPort;
@@ -117,13 +118,21 @@ public class ReservationService {
         this.eventPublisher = eventPublisher;
         this.clock = clock;
         this.depositAccount = depositAccount;
+        this.reviewReservations = reviewReservations;
+    }
+
+    private StoreReviewReservations review() {
+        return reviewReservations.orElseThrow(() -> new BusinessException(ReservationErrorCode.REVIEW_UNAVAILABLE));
     }
 
     /** 등록 식당 예약을 생성한다. 식당이 존재하지 않으면 거부하고, 사용 포인트는 같은 트랜잭션에서 차감한다(§8). */
     @Transactional
     public ReservationResponse create(CreateReservationRequest request) {
         Long userId = currentUserProvider.currentUserId();
-        lockActiveReserver(userId);
+        boolean storeReview = currentUserProvider.isStoreReview();
+        if (!storeReview) {
+            lockActiveReserver(userId);
+        }
         if (!restaurantPort.existsById(request.restaurantId())) {
             throw new BusinessException(ReservationErrorCode.RESTAURANT_NOT_FOUND);
         }
@@ -132,6 +141,9 @@ public class ReservationService {
                 userId, request.reserverName(), request.restaurantId(), request.reservedAt(),
                 request.adultCount(), request.teenCount(), request.childCount(), request.requestNote(),
                 usedPoint, request.amount());
+        if (storeReview) {
+            return review().create(restaurantDetailResponse(reservation));
+        }
         findAlternativeSourceId(userId, request.restaurantId()).ifPresent(reservation::linkAlternativeSource);
         return completeCreation(userId, reservationRepository.save(reservation));
     }
@@ -152,14 +164,20 @@ public class ReservationService {
     @Transactional
     public ReservationResponse createAnywhere(CreateAnywhereReservationRequest request) {
         Long userId = currentUserProvider.currentUserId();
-        lockActiveReserver(userId);
+        boolean storeReview = currentUserProvider.isStoreReview();
+        if (!storeReview) {
+            lockActiveReserver(userId);
+        }
         long usedPoint = defaultUsedPoint(request.usedPoint());
-        Reservation reservation = reservationRepository.save(Reservation.anywhere(
+        Reservation reservation = Reservation.anywhere(
                 userId, request.reserverName(), request.restaurantName(), request.restaurantAddress(),
                 request.reservedAt(),
                 request.adultCount(), request.teenCount(), request.childCount(), request.requestNote(),
-                usedPoint, request.amount()));
-        return completeCreation(userId, reservation);
+                usedPoint, request.amount());
+        if (storeReview) {
+            return review().create(restaurantDetailResponse(reservation));
+        }
+        return completeCreation(userId, reservationRepository.save(reservation));
     }
 
     private ReservationResponse completeCreation(Long userId, Reservation reservation) {
@@ -211,6 +229,9 @@ public class ReservationService {
     @Transactional
     public ReservationResponse cancel(Long reservationId) {
         Long userId = currentUserProvider.currentUserId();
+        if (currentUserProvider.isStoreReview()) {
+            return review().cancel(reservationId);
+        }
         Reservation reservation = reservationRepository.findOwnedForUpdate(reservationId, userId)
                 .orElseThrow(() -> new BusinessException(ReservationErrorCode.NOT_FOUND));
         boolean refundable = reservation.refundableOnCancel();   // 전이 전에 판정
@@ -261,7 +282,7 @@ public class ReservationService {
     public ReservationListResponse getMyReservations(Long cursor, Integer size, ReservationStatusFilter filter) {
         Long userId = currentUserProvider.currentUserId();
         if (currentUserProvider.isStoreReview()) {
-            return new StoreReviewReservation(LocalDate.now(clock)).list(cursor, filter);
+            return review().list(cursor, normalizeSize(size), filter);
         }
         int pageSize = normalizeSize(size);
         Pageable pageable = PageRequest.of(0, pageSize + 1);   // hasNext 판별을 위해 1건 더 조회
@@ -360,7 +381,7 @@ public class ReservationService {
     public ReservationDetailResponse getMyReservation(Long reservationId) {
         Long userId = currentUserProvider.currentUserId();
         if (currentUserProvider.isStoreReview()) {
-            return new StoreReviewReservation(LocalDate.now(clock)).detail(reservationId);
+            return review().detail(reservationId);
         }
         Reservation reservation = reservationRepository.findById(reservationId)
                 .filter(found -> found.ownedBy(userId))

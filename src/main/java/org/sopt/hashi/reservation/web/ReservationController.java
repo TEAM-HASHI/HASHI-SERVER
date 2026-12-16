@@ -43,7 +43,8 @@ public class ReservationController {
     /** 일반 예약 생성 — amount는 기본 수수료(4,000) − usedPoint와 일치해야 한다. */
     @ApiException(value = CommonErrorCode.class, codes = {"INVALID_INPUT", "UNAUTHORIZED"})
     @ApiException(value = ReservationErrorCode.class,
-            codes = {"RESTAURANT_NOT_FOUND", "USED_POINT_EXCEEDS_FEE", "AMOUNT_MISMATCH"})
+            codes = {"RESTAURANT_NOT_FOUND", "USED_POINT_EXCEEDS_FEE", "AMOUNT_MISMATCH",
+                    "REVIEW_LIMIT_REACHED", "REVIEW_UNAVAILABLE"})
     @ApiSuccess(value = ReservationSuccessCode.class, codes = {"RESERVATION_CREATED"})
     @ResponseStatus(HttpStatus.CREATED)
     @PostMapping
@@ -55,7 +56,8 @@ public class ReservationController {
 
     /** 어디든 예약 생성 — 미등록 식당의 식당명·주소를 직접 입력. amount 규칙은 일반 예약과 동일. */
     @ApiException(value = CommonErrorCode.class, codes = {"INVALID_INPUT", "UNAUTHORIZED"})
-    @ApiException(value = ReservationErrorCode.class, codes = {"USED_POINT_EXCEEDS_FEE", "AMOUNT_MISMATCH"})
+    @ApiException(value = ReservationErrorCode.class, codes = {"USED_POINT_EXCEEDS_FEE", "AMOUNT_MISMATCH",
+            "REVIEW_LIMIT_REACHED", "REVIEW_UNAVAILABLE"})
     @ApiSuccess(value = ReservationSuccessCode.class, codes = {"RESERVATION_CREATED"})
     @ResponseStatus(HttpStatus.CREATED)
     @PostMapping("/anywhere")
@@ -115,7 +117,8 @@ public class ReservationController {
 
     /** 내 예약 취소 — 진행중·확정 상태에서만 가능. 사용 포인트는 진행중 취소만 복원된다. */
     @ApiException(value = CommonErrorCode.class, codes = {"UNAUTHORIZED", "CONFLICT"})
-    @ApiException(value = ReservationErrorCode.class, codes = {"NOT_FOUND", "ALREADY_CANCELED", "CANNOT_CANCEL"})
+    @ApiException(value = ReservationErrorCode.class, codes = {"NOT_FOUND", "ALREADY_CANCELED", "CANNOT_CANCEL",
+            "REVIEW_UNAVAILABLE"})
     @ApiSuccess(value = ReservationSuccessCode.class, codes = {"RESERVATION_CANCELED"})
     @PostMapping("/{reservationId}/cancel")
     public SuccessResponse<ReservationResponse> cancel(@PathVariable Long reservationId) {
@@ -125,6 +128,7 @@ public class ReservationController {
 
     /** 내 예약 목록(커서 페이지네이션) — status(IN_PROGRESS/UPCOMING/CANCELED) 생략 시 전체. */
     @ApiException(value = CommonErrorCode.class, codes = {"UNAUTHORIZED"})
+    @ApiException(value = ReservationErrorCode.class, codes = {"REVIEW_UNAVAILABLE"})
     @GetMapping("/me")
     public SuccessResponse<ReservationListResponse> getMyReservations(
             @RequestParam(required = false) ReservationStatusFilter status,
@@ -136,7 +140,7 @@ public class ReservationController {
 
     /** 내 예약 상세 — 본인 소유가 아니면 404. */
     @ApiException(value = CommonErrorCode.class, codes = {"UNAUTHORIZED"})
-    @ApiException(value = ReservationErrorCode.class, codes = {"NOT_FOUND"})
+    @ApiException(value = ReservationErrorCode.class, codes = {"NOT_FOUND", "REVIEW_UNAVAILABLE"})
     @GetMapping("/{reservationId}")
     public SuccessResponse<ReservationDetailResponse> getMyReservation(
             @PathVariable Long reservationId) {
