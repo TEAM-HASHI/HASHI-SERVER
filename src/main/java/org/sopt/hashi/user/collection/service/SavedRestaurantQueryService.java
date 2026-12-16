@@ -10,8 +10,6 @@ import org.sopt.hashi.restaurant.RestaurantCardInfo;
 import org.sopt.hashi.shared.error.BusinessException;
 import org.sopt.hashi.user.code.UserErrorCode;
 import org.sopt.hashi.user.collection.domain.RestaurantCollection;
-import org.sopt.hashi.user.collection.domain.SavedRestaurant;
-import org.sopt.hashi.user.collection.domain.SavedRestaurantRepository;
 import org.sopt.hashi.user.collection.domain.SavedRestaurantSort;
 import org.sopt.hashi.user.collection.dto.SavedRestaurantListResponse;
 import org.sopt.hashi.user.collection.dto.SavedRestaurantListResponse.SavedRestaurantResponse;
@@ -34,14 +32,14 @@ public class SavedRestaurantQueryService {
     static final int DEFAULT_PAGE_SIZE = 20;
     static final int MAX_PAGE_SIZE = 50;
 
-    private final SavedRestaurantRepository savedRestaurantRepository;
+    private final MemberRestaurantSaves saves;
     private final RestaurantCollectionFinder collectionFinder;
     private final SavedRestaurantEnricher enricher;
 
-    public SavedRestaurantQueryService(SavedRestaurantRepository savedRestaurantRepository,
+    public SavedRestaurantQueryService(MemberRestaurantSaves saves,
                                        RestaurantCollectionFinder collectionFinder,
                                        SavedRestaurantEnricher enricher) {
-        this.savedRestaurantRepository = savedRestaurantRepository;
+        this.saves = saves;
         this.collectionFinder = collectionFinder;
         this.enricher = enricher;
     }
@@ -81,15 +79,11 @@ public class SavedRestaurantQueryService {
     }
 
     private List<SavedRestaurantItem> items(RestaurantCollection collection) {
-        if (collectionFinder.isReviewCollection(collection)) {
-            return enricher.reviewCards().stream()
-                    .map(card -> new SavedRestaurantItem(card.id(), collection.getCreatedAt(), card)).toList();
-        }
-        List<SavedRestaurant> saved = savedRestaurantRepository.findAllByCollection_IdOrderByIdDesc(collection.getId());
+        var saved = saves.entries(collection);
         Map<Long, RestaurantCardInfo> cards = enricher.findActiveCards(
-                saved.stream().map(SavedRestaurant::getRestaurantId).collect(Collectors.toSet()));
-        return saved.stream().filter(item -> cards.containsKey(item.getRestaurantId()))
-                .map(item -> new SavedRestaurantItem(item.getId(), item.getCreatedAt(), cards.get(item.getRestaurantId())))
+                saved.stream().map(MemberRestaurantSaves.Entry::restaurantId).collect(Collectors.toSet()));
+        return saved.stream().filter(item -> cards.containsKey(item.restaurantId()))
+                .map(item -> new SavedRestaurantItem(item.savedId(), item.savedAt(), cards.get(item.restaurantId())))
                 .toList();
     }
 

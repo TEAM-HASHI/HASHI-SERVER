@@ -19,6 +19,7 @@ import org.sopt.hashi.user.collection.dto.SaveRestaurantRequest;
 import org.sopt.hashi.user.collection.dto.SavedRestaurantListResponse;
 import org.sopt.hashi.user.collection.dto.UpdateRestaurantCollectionRequest;
 import org.sopt.hashi.user.collection.service.RestaurantCollectionService;
+import org.sopt.hashi.user.collection.service.RestaurantSaveCommands;
 import org.sopt.hashi.user.collection.service.SavedRestaurantQueryService;
 import org.springframework.http.HttpStatus;
 import org.springframework.validation.annotation.Validated;
@@ -45,10 +46,13 @@ import org.springframework.web.bind.annotation.RestController;
 public class RestaurantCollectionController {
 
     private final RestaurantCollectionService restaurantCollectionService;
+    private final RestaurantSaveCommands saves;
     private final SavedRestaurantQueryService savedRestaurantQueryService;
 
     public RestaurantCollectionController(RestaurantCollectionService restaurantCollectionService,
-                                          SavedRestaurantQueryService savedRestaurantQueryService) {
+                                          SavedRestaurantQueryService savedRestaurantQueryService,
+                                          RestaurantSaveCommands saves) {
+        this.saves = saves;
         this.restaurantCollectionService = restaurantCollectionService;
         this.savedRestaurantQueryService = savedRestaurantQueryService;
     }
@@ -145,7 +149,7 @@ public class RestaurantCollectionController {
             @PathVariable @Positive Long collectionId,
             @Valid @RequestBody SaveRestaurantRequest request) {
         return SuccessResponse.of(UserSuccessCode.RESTAURANT_SAVED,
-                restaurantCollectionService.saveRestaurant(collectionId, request));
+                saves.saveRestaurant(collectionId, request));
     }
 
     /** 선택 식당 제거 — restaurantIds 중 하나라도 컬렉션에 없으면 USER-013으로 전체 거부한다. */
@@ -156,7 +160,7 @@ public class RestaurantCollectionController {
             @PathVariable @Positive Long collectionId,
             @RequestParam List<Long> restaurantIds) {
         return SuccessResponse.of(CommonSuccessCode.OK,
-                restaurantCollectionService.removeRestaurants(collectionId, restaurantIds));
+                saves.removeRestaurants(collectionId, restaurantIds));
     }
 
     /** 선택 식당 이동(action 서브리소스) — 대상 컬렉션에 이미 있는 식당이 하나라도 있으면 USER-012로 전체 실패한다. */

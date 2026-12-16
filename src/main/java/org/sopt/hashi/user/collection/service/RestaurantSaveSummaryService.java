@@ -17,7 +17,6 @@ import org.sopt.hashi.user.collection.dto.MyRestaurantSavesResponse.MyRestaurant
 import org.sopt.hashi.user.collection.dto.MySavedRestaurantCountResponse;
 import org.sopt.hashi.user.collection.dto.RestaurantSaveCountsResponse;
 import org.sopt.hashi.user.collection.dto.RestaurantSaveCountsResponse.RestaurantSaveCount;
-import org.sopt.hashi.user.service.StoreReviewRestaurants;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -26,12 +25,14 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional(readOnly = true, isolation = Isolation.READ_COMMITTED)
 public class RestaurantSaveSummaryService {
     private final SavedRestaurantRepository savedRepository;
+    private final MemberRestaurantSaves saves;
     private final RestaurantPort restaurantPort;
     private final CurrentUserProvider currentUserProvider;
 
-    public RestaurantSaveSummaryService(SavedRestaurantRepository savedRepository,
+    public RestaurantSaveSummaryService(SavedRestaurantRepository savedRepository, MemberRestaurantSaves saves,
                                         RestaurantPort restaurantPort, CurrentUserProvider currentUserProvider) {
         this.savedRepository = savedRepository;
+        this.saves = saves;
         this.restaurantPort = restaurantPort;
         this.currentUserProvider = currentUserProvider;
     }
@@ -53,9 +54,7 @@ public class RestaurantSaveSummaryService {
         }
         Long userId = currentUserProvider.currentUserId();
         List<Long> ids = activeIds(restaurantIds);
-        Set<Long> saved = currentUserProvider.isStoreReview()
-                ? Set.copyOf(StoreReviewRestaurants.ids(restaurantPort))
-                : ids.isEmpty() ? Set.of() : new HashSet<>(savedRepository.findSavedRestaurantIds(userId, ids));
+        Set<Long> saved = saves.savedIds(userId, ids);
         return new MyRestaurantSavesResponse(ids.stream()
                 .map(id -> new MyRestaurantSave(id, saved.contains(id))).toList());
     }
@@ -65,10 +64,7 @@ public class RestaurantSaveSummaryService {
         if (!currentUserProvider.isAuthenticatedUser()) {
             throw new BusinessException(CommonErrorCode.FORBIDDEN);
         }
-        if (currentUserProvider.isStoreReview()) {
-            return new MySavedRestaurantCountResponse(StoreReviewRestaurants.ids(restaurantPort).size());
-        }
-        List<Long> ids = savedRepository.findDistinctRestaurantIdsByUserId(currentUserProvider.currentUserId());
+        List<Long> ids = saves.allIds(currentUserProvider.currentUserId());
         // Port 실패는 그대로 실패한다. 삭제/미존재와 provider 장애를 0으로 혼동하지 않는다.
         return new MySavedRestaurantCountResponse(restaurantPort.countActiveByIds(ids));
     }

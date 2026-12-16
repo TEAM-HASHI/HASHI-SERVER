@@ -19,6 +19,7 @@ import org.sopt.hashi.auth.internal.token.TokenBlacklist;
 import org.sopt.hashi.restaurant.RestaurantCardInfo;
 import org.sopt.hashi.restaurant.RestaurantPort;
 import org.sopt.hashi.user.collection.domain.SavedRestaurantRepository;
+import org.sopt.hashi.user.collection.service.DatabaseRestaurantSaves;
 import org.sopt.hashi.user.collection.service.RestaurantSaveSummaryService;
 import org.sopt.hashi.user.collection.web.RestaurantSaveSummaryController;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -36,7 +37,7 @@ import org.springframework.test.web.servlet.MockMvc;
         excludeFilters = @Filter(type = FilterType.ASSIGNABLE_TYPE, classes = OnboardingJwtIssuer.class))
 @Import({SecurityConfig.class, JwtAuthenticationFilter.class, JwtProvider.class,
         CookieUtil.class, OriginValidator.class, JwtAuthenticationEntryPoint.class, JwtAccessDeniedHandler.class,
-        CurrentUserProviderImpl.class, RestaurantSaveSummaryService.class})
+        CurrentUserProviderImpl.class, DatabaseRestaurantSaves.class, RestaurantSaveSummaryService.class})
 @TestPropertySource(properties = {
         "jwt.secret=test-secret-key-must-be-at-least-32-bytes-long", "jwt.access-token-ttl=30m",
         "jwt.refresh-token-ttl=14d", "jwt.onboarding-token-ttl=30m", "kakao.client-id=test-client-id",

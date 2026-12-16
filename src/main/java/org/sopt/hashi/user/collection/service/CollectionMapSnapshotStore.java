@@ -6,8 +6,6 @@ import org.sopt.hashi.shared.error.CommonErrorCode;
 import org.sopt.hashi.user.code.UserErrorCode;
 import org.sopt.hashi.user.collection.domain.RestaurantCollection;
 import org.sopt.hashi.user.collection.domain.RestaurantCollectionRepository;
-import org.sopt.hashi.user.collection.domain.SavedRestaurantRepository;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Propagation;
@@ -17,9 +15,9 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class CollectionMapSnapshotStore {
     private final RestaurantCollectionRepository collections;
-    private final SavedRestaurantRepository saved;
+    private final MemberRestaurantSaves saved;
 
-    public CollectionMapSnapshotStore(RestaurantCollectionRepository collections, SavedRestaurantRepository saved) {
+    public CollectionMapSnapshotStore(RestaurantCollectionRepository collections, MemberRestaurantSaves saved) {
         this.collections = collections;
         this.saved = saved;
     }
@@ -30,13 +28,11 @@ public class CollectionMapSnapshotStore {
         RestaurantCollection collection = collections.findById(id)
                 .orElseThrow(() -> new BusinessException(UserErrorCode.COLLECTION_NOT_FOUND));
         requireVisible(collection, viewerId);
-        List<Long> ids = saved.findMapRestaurantIds(id,
-                PageRequest.of(0, RestaurantCollectionService.MAX_SAVED_RESTAURANTS_PER_COLLECTION + 1));
-        if (ids.size() > RestaurantCollectionService.MAX_SAVED_RESTAURANTS_PER_COLLECTION) {
+        Snapshot snapshot = saved.snapshot(collection, viewerId != null && collection.isOwnedBy(viewerId));
+        if (snapshot.restaurantIds().size() > RestaurantCollectionService.MAX_SAVED_RESTAURANTS_PER_COLLECTION) {
             throw new BusinessException(UserErrorCode.COLLECTION_MAP_UNAVAILABLE);
         }
-        return new Snapshot(id, collection.getCollectionVersion(), List.copyOf(ids),
-                viewerId != null && collection.isOwnedBy(viewerId));
+        return snapshot;
     }
 
     /**
@@ -51,7 +47,7 @@ public class CollectionMapSnapshotStore {
                 && (viewerId == null || !current.getUserId().equals(viewerId))) {
             throw new BusinessException(UserErrorCode.COLLECTION_NOT_FOUND);
         }
-        if (current.getCollectionVersion() != snapshot.version()) {
+        if (saved.version(snapshot, current.getCollectionVersion()) != snapshot.version()) {
             throw new BusinessException(CommonErrorCode.CONFLICT);
         }
     }

@@ -27,14 +27,13 @@ import org.sopt.hashi.user.recent.domain.RecentRestaurantRepository;
 import org.sopt.hashi.user.recent.dto.RecentRestaurantListResponse;
 import org.sopt.hashi.user.recent.dto.RecentRestaurantRequest;
 import org.sopt.hashi.user.recent.dto.RecentRestaurantRequest.Visit;
-import org.sopt.hashi.user.service.StoreReviewRestaurants;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
-public class RecentRestaurantService {
+public class RecentRestaurantService implements RecentRestaurantHistory {
     private static final int HISTORY_LIMIT = 50;
     private static final int PAGE_SIZE = 10;
     private static final long CLOCK_SKEW_SECONDS = 300;
@@ -58,11 +57,9 @@ public class RecentRestaurantService {
         this.clock = clock;
     }
 
+    @Override
     @Transactional
     public void recordDetail(Long userId, Long restaurantId) {
-        if (currentUser.isStoreReview()) {
-            return;
-        }
         // 탈퇴 직후의 상세 요청도 공개 조회 자체는 성공시키고 이력만 생략한다.
         if (users.findByIdForUpdate(userId).isEmpty()) {
             return;
@@ -145,18 +142,11 @@ public class RecentRestaurantService {
         return LocalDateTime.ofInstant(time.truncatedTo(ChronoUnit.MICROS), ZoneOffset.UTC);
     }
 
+    @Override
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public RecentRestaurantListResponse list(String cursor) {
         Long userId = currentUser.currentUserId();
         Position after = decode(cursor);
-        if (currentUser.isStoreReview()) {
-            if (after != null) {
-                return new RecentRestaurantListResponse(List.of(), null, false);
-            }
-            var samples = restaurants.findActiveDetails(StoreReviewRestaurants.ids(restaurants)).stream()
-                    .map(card -> RecentRestaurantListResponse.Card.of(card, true)).toList();
-            return new RecentRestaurantListResponse(samples, null, false);
-        }
         List<RecentRestaurant> rows = history.findByUserId(userId).stream()
                 .filter(row -> after == null || row.position().compareTo(after) > 0)
                 .sorted(NEWEST_FIRST).toList();
@@ -182,7 +172,7 @@ public class RecentRestaurantService {
         return (position.time() == null ? "legacy" : position.time().toString()) + "/" + position.id();
     }
 
-    private static Position decode(String cursor) {
+    static Position decode(String cursor) {
         if (cursor == null) {
             return null;
         }
