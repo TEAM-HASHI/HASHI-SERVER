@@ -13,10 +13,12 @@ import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.util.List;
 import java.util.Optional;
+import lombok.extern.slf4j.Slf4j;
 import org.slf4j.MDC;
 import org.sopt.hashi.auth.code.AuthErrorCode;
 import org.sopt.hashi.shared.error.BusinessException;
 import org.sopt.hashi.shared.error.CommonErrorCode;
+import org.sopt.hashi.shared.error.ErrorCode;
 import org.sopt.hashi.shared.logging.RequestLoggingFilter;
 import org.springframework.http.HttpHeaders;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -29,6 +31,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
  * Bearer 액세스 토큰을 검증해 SecurityContext에 인증을 주입한다. 블랙리스트에 오른 회원(탈퇴 등)의 액세스 토큰은 거부한다.
  * 검증 실패 시 인증 없이 통과시키고 실패 원인을 request attribute로 남긴다 — 401 응답은 EntryPoint가 만든다.
  */
+@Slf4j
 @Component
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
@@ -68,6 +71,10 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             authenticate(request, header.substring(BEARER_PREFIX.length()));
         } else {
             authenticateWithSignupCookie(request);
+        }
+        if (request.getAttribute(AUTH_ERROR_ATTRIBUTE) instanceof ErrorCode error) {
+            log.atWarn().addKeyValue("event", "auth_rejected")
+                    .addKeyValue("errorCode", error.getCode()).log("인증 거부");
         }
         filterChain.doFilter(request, response);
     }

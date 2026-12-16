@@ -57,8 +57,10 @@ public class LogoutEventPublisher {
             transactionTemplate.executeWithoutResult(status ->
                     eventPublisher.publishEvent(new UserLoggedOutEvent(userId, installationId, appSessionId)));
         } catch (RuntimeException e) {
-            log.warn("로그아웃 이벤트 발행 실패 — 로그아웃은 완료됐고 알림 기기 연결만 남는다. userId={}, errorType={}",
-                    userId, e.getClass().getSimpleName());
+            log.atWarn().addKeyValue("event", "auth_logout_failed")
+                    .addKeyValue("exceptionType", e.getClass().getSimpleName())
+                    .log("로그아웃 이벤트 발행 실패 — 로그아웃은 완료됐고 알림 기기 연결만 남는다. userId={}, errorType={}",
+                            userId, e.getClass().getSimpleName());
         }
     }
 }
