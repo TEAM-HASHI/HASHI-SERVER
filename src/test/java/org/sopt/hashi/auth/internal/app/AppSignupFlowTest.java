@@ -166,13 +166,7 @@ class AppSignupFlowTest {
 
     @Test
     void 심사자는_앱과_웹에서_테스트_예약만_공유하고_실제_예약과_기기등록을_할_수_없다() throws Exception {
-        db.update("""
-                INSERT INTO restaurant (id, name, local_name, summary, description, address, area,
-                    genre, food_category, place_type, price_currency, price_min, price_max,
-                    rating_sum, review_count, rating, deleted, created_at, updated_at)
-                VALUES (901, 'sample', 'fixture', 'summary', 'description', 'address', 'area',
-                    'SUSHI', 'food', 'RESTAURANT', 'JPY', 100, 200, 0, 0, 0.0, FALSE, NOW(6), NOW(6))
-                """);
+        insertRestaurant(901);
         String path = "/api/v1/auth/app/review/login";
         var credentials = Map.of("loginId", "test-review", "password", "test-review-password");
         request(path, null, Map.of("loginId", "test-review", "password", "wrong"), 401);
@@ -227,6 +221,7 @@ class AppSignupFlowTest {
         String other = again.at("/data/tokens/accessToken").asText();
         assertThat(jwt.parse(other).subjectId()).isEqualTo(memberId);
         verifyReviewReservations(app, web, other);
+        read("/restaurants/901/summary", web);
         verifyReviewSaves(app, web, other);
         verifyRegularSaves(web);
         assertThat(db.queryForObject("SELECT COUNT(*) FROM notification WHERE user_id = ?", Integer.class, memberId)).isZero();
@@ -257,6 +252,16 @@ class AppSignupFlowTest {
             assertThat(mvc.perform(get("/api/v1/reservations/me").header(HttpHeaders.AUTHORIZATION, "Bearer " + retired))
                     .andReturn().getResponse().getStatus()).isEqualTo(401);
         }
+    }
+
+    private void insertRestaurant(long id) {
+        db.update("""
+                INSERT INTO restaurant (id, name, local_name, summary, description, address, area,
+                    genre, food_category, place_type, price_currency, price_min, price_max,
+                    rating_sum, review_count, rating, deleted, created_at, updated_at)
+                VALUES (?, 'sample', 'fixture', 'summary', 'description', 'address', 'area',
+                    'SUSHI', 'food', 'RESTAURANT', 'JPY', 100, 200, 0, 0, 0.0, FALSE, NOW(6), NOW(6))
+                """, id);
     }
 
     private void verifyRegularSaves(String review) throws Exception {
@@ -319,6 +324,18 @@ class AppSignupFlowTest {
                 .at("/restaurants/0/saveCount").asInt(-1)).isZero();
         assertThat(db.queryForObject("SELECT save_count FROM restaurant WHERE id = 901", Long.class)).isZero();
         removeSaves(path, app, "901", 200);
+
+        insertRestaurant(902);
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            Callable<Integer> fromApp = () -> request(path, app, body, 201).at("/data/savedCount").asInt();
+            Callable<Integer> fromWeb = () -> request(path, web, Map.of("restaurantId", 902), 201)
+                    .at("/data/savedCount").asInt();
+            var responses = pool.invokeAll(List.of(fromApp, fromWeb));
+            assertThat(List.of(responses.getFirst().get(), responses.getLast().get())).containsExactlyInAnyOrder(1, 2);
+        }
+        assertThat(read(collection, app).path("savedCount").asInt()).isEqualTo(2);
+        removeSaves(path, web, "901,902", 200);
+        db.update("DELETE FROM restaurant WHERE id = 902");
     }
 
     private void removeSaves(String path, String access, String ids, int expected) throws Exception {
