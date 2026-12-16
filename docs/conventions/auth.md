@@ -13,7 +13,7 @@
 - **MUST NOT**: 도메인 모듈이 `auth`의 `internal`(JWT·OAuth·필터 등)을 import하지 않는다.
 - **MUST**: 도메인에서 "현재 로그인 사용자"가 필요하면 **`CurrentUserProvider`** 로 읽는다.
 - **MUST**: USER, ADMIN, ONBOARDING 유형까지 구분해야 하는 media 같은 제한된 기능은 **`CurrentActorProvider`** 로 읽는다. 일반 사용자 도메인은 이를 현재 사용자 조회 대용으로 사용하지 않는다.
-- 의존 방향: **도메인 → auth** (auth는 depended-upon 위치). auth는 인증이라는 generic subdomain으로 잘 변하지 않아 불안정한 도메인이 안정적인 auth로 의존을 모은다(SDP, ADP). 현재 공개 지점은 `CurrentUserProvider`, `CurrentActorProvider`, `AuthAccountPort`, `AdminAccountPort`다. 도메인은 `auth.internal`에 의존하지 않고 이 공개 지점으로만 auth를 참조한다.
+- 의존 방향: **도메인 → auth** (auth는 depended-upon 위치). auth는 인증이라는 generic subdomain으로 잘 변하지 않아 불안정한 도메인이 안정적인 auth로 의존을 모은다(SDP, ADP). 현재 공개 지점은 `CurrentUserProvider`, `CurrentActorProvider`, `AuthAccountPort`, `AdminAccountPort`, `AppSessionPort`, `StoreReviewAccount`다. 도메인은 `auth.internal`에 의존하지 않고 이 공개 지점으로만 auth를 참조한다.
 - **MUST**: **`auth`는 어떤 도메인 모듈도 되참조하지 않는다**(순환 방지·안정성 유지). `shared`라서 순환 검사가 면제되는 게 아니라, auth가 도메인을 되참조하지 않아 무순환이 유지된다 — auth가 도메인을 관찰해야 하면 **이벤트**로 붙인다. 단, 탈퇴처럼 회원 삭제와 인증 계정 정리가 함께 커밋돼야 하는 처리는 도메인이 `AuthAccountPort`를 호출한다(§3).
 
 ---
@@ -22,7 +22,13 @@
 
 현재 `auth`가 노출하는 공개 지점은 `CurrentUserProvider`(현재 사용자 조회),
 `CurrentActorProvider`(인증 주체의 유형과 식별자 조회), `AuthAccountPort`(온보딩 계정 연결·탈퇴 계정 정리),
-`AdminAccountPort`(관리자 응답의 확인자 로그인 ID 일괄 조회)다.
+`AdminAccountPort`(관리자 응답의 확인자 로그인 ID 일괄 조회), `AppSessionPort`(기기 등록용 앱 세션 확인),
+`StoreReviewAccount`(심사 로그인용 회원 준비 SPI)다.
+
+심사 자격 증명을 검증한 auth의 `StoreReviewProvisioner`가 user의 `StoreReviewAccount` 구현을 호출한다.
+회원과 심사 신원 연결이 함께 커밋되어야 하므로 동기 호출을 허용한다. 기존 회원 번호는 `STORE_REVIEW` 연결에서만 읽는다.
+서명된 심사 권한은 앱과 WebView 재발급에도 유지한다. 예약·공지·식당 조회는 `CurrentUserProvider.isStoreReview()`를 사용한다.
+
 일반적인 현재 사용자 조회는 `CurrentUserProvider`를 쓰고, media의 역할별 권한과 소유권 검사는
 `CurrentActorProvider`를 쓴다.
 
@@ -35,6 +41,7 @@
 public interface CurrentUserProvider {
     Long currentUserId();          // 인증 안 됐으면 예외(UNAUTHORIZED)
     boolean isAuthenticatedUser();   // 정식 로그인 회원(ROLE_USER)만 true — 어드민·온보딩은 false
+    boolean isStoreReview();        // 심사 세션만 true
 }
 ```
 

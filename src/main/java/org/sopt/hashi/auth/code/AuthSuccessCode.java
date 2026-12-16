@@ -17,7 +17,8 @@ public enum AuthSuccessCode implements SuccessCode {
     ADMIN_LOGOUT_SUCCESS(HttpStatus.OK, "AUTH-204", "어드민 로그아웃에 성공했습니다"),
     LOGOUT_SUCCESS(HttpStatus.OK, "AUTH-205", "로그아웃에 성공했습니다"),
     WEBVIEW_CODE_ISSUED(HttpStatus.OK, "AUTH-206", "WebView 인증 코드가 발급되었습니다"),
-    APPLE_LOGIN_SUCCESS(HttpStatus.OK, "AUTH-207", "Apple 로그인에 성공했습니다");
+    APPLE_LOGIN_SUCCESS(HttpStatus.OK, "AUTH-207", "Apple 로그인에 성공했습니다"),
+    REVIEW_LOGIN_SUCCESS(HttpStatus.OK, "AUTH-208", "심사 계정으로 로그인했습니다");
 
     private final HttpStatus status;
     private final String code;

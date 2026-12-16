@@ -31,6 +31,7 @@ import org.sopt.hashi.shared.storage.FileStorage;
 import org.springframework.stereotype.Component;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -157,6 +158,11 @@ class RestaurantPortImpl implements RestaurantPort {
         return restaurantRepository.findAllByIdInAndDeletedFalse(ids).stream()
                 .map(this::toCardInfo)
                 .toList();
+    }
+
+    @Override
+    public List<Long> findFirstActiveIds(int limit) {
+        return restaurantRepository.findFirstActiveIds(PageRequest.of(0, limit));
     }
 
     @Override

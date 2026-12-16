@@ -42,7 +42,7 @@ import org.sopt.hashi.auth.internal.security.SecurityConfig;
 import org.sopt.hashi.auth.internal.token.OnboardingTokenStore;
 import org.sopt.hashi.auth.internal.token.TokenBlacklist;
 
-@WebMvcTest(controllers = {AppAuthController.class, AppleAppController.class},
+@WebMvcTest(controllers = {AppAuthController.class, AppleAppController.class, StoreReviewController.class},
         excludeFilters = @Filter(type = FilterType.ASSIGNABLE_TYPE, classes = OnboardingJwtIssuer.class))
 @Import({SecurityConfig.class, JwtAuthenticationFilter.class, JwtProvider.class, CookieUtil.class,
         OriginValidator.class, JwtAuthenticationEntryPoint.class, JwtAccessDeniedHandler.class})
@@ -59,6 +59,14 @@ class AppAuthControllerTest {
     @MockitoBean AppleProviderClient apple;
     @MockitoBean OnboardingTokenStore onboarding;
     @MockitoBean TokenBlacklist blacklist;
+
+    @Test
+    void 기본_설정에는_심사_로그인_경로가_없다() throws Exception {
+        mvc.perform(post("/api/v1/auth/app/review/login").contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isNotFound());
+        verifyNoInteractions(service);
+    }
 
     @Test
     void 앱_재발급은_본문을_받고_웹_쿠키를_변경하지_않는다() throws Exception {

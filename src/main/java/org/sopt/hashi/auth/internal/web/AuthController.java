@@ -116,7 +116,8 @@ public class AuthController {
         Long subjectId = (authentication.getPrincipal() instanceof MemberPrincipal member)
                 ? member.userId()
                 : null;   // OnboardingPrincipal — kakaoId는 노출하지 않는다
-        return SuccessResponse.of(CommonSuccessCode.OK, AuthMeResponse.of(subjectId, authority));
+        boolean review = authentication.getPrincipal() instanceof MemberPrincipal member && member.storeReview();
+        return SuccessResponse.of(CommonSuccessCode.OK, AuthMeResponse.of(subjectId, authority, review));
     }
 
     /**

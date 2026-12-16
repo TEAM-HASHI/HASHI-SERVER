@@ -57,6 +57,9 @@ public interface RestaurantPort {
      */
     long countActiveByIds(Collection<Long> restaurantIds);
 
+    /** 삭제되지 않은 식당 ID를 등록 순서로 최대 limit개 반환한다. */
+    List<Long> findFirstActiveIds(int limit);
+
     /** 이력 병합과 페이지 선정 시 식당 카드나 사진을 읽지 않고 활성 ID만 확인한다. */
     List<Long> findActiveIds(Collection<Long> restaurantIds);
 

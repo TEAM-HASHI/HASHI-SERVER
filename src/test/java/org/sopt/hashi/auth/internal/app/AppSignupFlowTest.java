@@ -3,6 +3,8 @@ package org.sopt.hashi.auth.internal.app;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 
@@ -27,6 +29,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -55,6 +58,10 @@ class AppSignupFlowTest {
 
     @DynamicPropertySource
     static void redisProperties(DynamicPropertyRegistry properties) {
+        properties.add("hashi.auth.review.enabled", () -> "true");
+        properties.add("hashi.auth.review.login-id", () -> "test-review");
+        String hash = new BCryptPasswordEncoder().encode("test-review-password");
+        properties.add("hashi.auth.review.password-hash", () -> hash);
         properties.add("spring.data.redis.host", redis::getHost);
         properties.add("spring.data.redis.port", () -> redis.getMappedPort(6379));
     }
@@ -153,11 +160,109 @@ class AppSignupFlowTest {
                 .containsExactlyInAnyOrder("active-subject", "registered-subject");
     }
 
-    private void verifyWebViewSessionAndDeviceLogout(JsonNode tokens, long userId) throws Exception {
+    @Test
+    void 심사자는_앱과_웹에서_샘플만_보고_실제_예약과_기기등록을_할_수_없다() throws Exception {
+        db.update("""
+                INSERT INTO restaurant (id, name, local_name, summary, description, address, area,
+                    genre, food_category, place_type, price_currency, price_min, price_max,
+                    rating_sum, review_count, rating, deleted, created_at, updated_at)
+                VALUES (901, 'sample', 'fixture', 'summary', 'description', 'address', 'area',
+                    'SUSHI', 'food', 'RESTAURANT', 'JPY', 100, 200, 0, 0, 0.0, FALSE, NOW(6), NOW(6))
+                """);
+        String path = "/api/v1/auth/app/review/login";
+        var credentials = Map.of("loginId", "test-review", "password", "test-review-password");
+        request(path, null, Map.of("loginId", "test-review", "password", "wrong"), 401);
+        assertThat(db.queryForObject("SELECT COUNT(*) FROM auth_account WHERE provider = 'STORE_REVIEW'", Integer.class)).isZero();
+        db.update("""
+                INSERT INTO users (nickname, name_eng, birth_date, phone, email)
+                VALUES ('HASHI 심사 계정', 'Unrelated', '1990-01-01', '01055555555', 'unrelated@example.com')
+                """);
+        try {
+            request(path, null, credentials, 503);
+            assertThat(db.queryForObject("SELECT phone FROM users WHERE email = 'unrelated@example.com'", String.class))
+                    .isEqualTo("01055555555");
+        } finally {
+            db.update("DELETE FROM users WHERE email = 'unrelated@example.com'");
+        }
+        var login = request(path, null, credentials, 200).path("data");
+        assertThat(login.path("registered").asBoolean()).isTrue();
+        assertThat(login.has("onboardingToken")).isFalse();
+        String app = login.at("/tokens/accessToken").asText();
+        long memberId = jwt.parse(app).subjectId();
+        assertThat(memberId).isBetween(1L, 9_007_199_254_740_991L);
+        String web = exchangeWebView(login.path("tokens"), memberId).access();
+        for (String access : List.of(app, web)) {
+            var me = read("/auth/me", access);
+            assertThat(me.path("subjectId").asLong()).isEqualTo(memberId);
+            assertThat(me.path("role").asText()).isEqualTo("USER");
+            assertThat(me.path("storeReview").asBoolean()).isTrue();
+            assertThat(read("/users/me", access).path("phoneVerified").asBoolean()).isTrue();
+            var reservation = read("/reservations/me?status=UPCOMING", access).at("/reservations/0");
+            assertThat(read("/reservations/" + reservation.get("reservationId"), access).get("amount").asLong()).isZero();
+            var collection = read("/collections?restaurantId=901", access).at("/collections/0");
+            assertThat(collection.path("saved").asBoolean()).isTrue();
+            assertThat(read("/collections/" + collection.get("collectionId"), access).path("savedCount").asInt()).isOne();
+            assertThat(read("/users/me/saved-restaurants/count", access).path("savedRestaurantCount").asInt()).isOne();
+            assertThat(read("/users/me/restaurant-saves?restaurantIds=901", access)
+                    .at("/restaurants/0/saved").asBoolean()).isTrue();
+            assertThat(read("/collections/" + collection.get("collectionId") + "/restaurants", access)
+                    .at("/content/0/restaurantId").asLong()).isEqualTo(901L);
+            assertThat(read("/users/me/recent-restaurants", access).at("/content/0/restaurantId").asLong()).isEqualTo(901L);
+            assertThat(read("/restaurants/save-counts?restaurantIds=901", access)
+                    .at("/restaurants/0/saveCount").asLong(-1)).isZero();
+            request("/api/v1/reservations", access, Map.of(), 403);
+            request("/api/v1/reservations/anywhere", access, Map.of(), 403);
+            request("/api/v1/users/me/phone/challenges", access, Map.of(), 403);
+            assertThat(mvc.perform(put("/api/v1/notification-devices/me")
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + access)).andReturn().getResponse().getStatus()).isEqualTo(403);
+            assertThat(mvc.perform(delete("/api/v1/users/me")
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + access)).andReturn().getResponse().getStatus()).isEqualTo(403);
+        }
+        var again = request(path, null, credentials, 200);
+        assertThat(jwt.parse(again.at("/data/tokens/accessToken").asText()).subjectId()).isEqualTo(memberId);
+        assertThat(db.queryForObject("SELECT COUNT(*) FROM recent_restaurant WHERE user_id = ?", Integer.class,
+                memberId)).isZero();
+        assertThat(db.queryForObject("SELECT COUNT(*) FROM saved_restaurant s JOIN restaurant_collection c "
+                + "ON c.id = s.collection_id WHERE c.user_id = ?", Integer.class, memberId)).isZero();
+        db.update("UPDATE restaurant SET deleted = true WHERE id = 901");
+        assertThat(read("/users/me/recent-restaurants", web).at("/content").size()).isZero();
+        assertThat(read("/collections", web).at("/collections/0/savedCount").asInt(-1)).isZero();
+        db.update("UPDATE restaurant SET deleted = false WHERE id = 901");
+        assertThat(read("/collections", web).at("/collections/0/savedCount").asInt()).isOne();
+        assertThat(db.queryForObject("SELECT COUNT(*) FROM restaurant_collection WHERE user_id = ?", Integer.class, memberId)).isOne();
+        assertThat(db.queryForObject("SELECT COUNT(*) FROM reservation WHERE user_id = ?", Integer.class, memberId)).isZero();
+        assertThat(db.queryForObject("SELECT COUNT(*) FROM auth_account WHERE user_id = ? AND provider <> 'STORE_REVIEW'", Integer.class, memberId)).isZero();
+        String refresh = login.at("/tokens/refreshToken").asText();
+        var rotated = request("/api/v1/auth/app/reissue", null, Map.of("refreshToken", refresh), 200);
+        assertThat(read("/auth/me", rotated.at("/data/accessToken").asText()).path("storeReview").asBoolean()).isTrue();
+        request("/api/v1/auth/app/logout", null, Map.of("refreshToken", rotated.at("/data/refreshToken").asText()), 200);
+    }
+
+    @Test
+    void 심사_로그인_시도_제한은_요청_주소별로_적용한다() throws Exception {
+        String path = "/api/v1/auth/app/review/login";
+        for (int i = 1; i <= 11; i++) {
+            var result = mvc.perform(post(path).with(req -> {
+                req.setRemoteAddr("192.0.2.5");
+                return req;
+            }).contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsBytes(
+                    Map.of("loginId", "x", "password", "가".repeat(30))))).andReturn().getResponse();
+            assertThat(result.getStatus()).isEqualTo(i <= 10 ? 401 : 429);
+            assertThat(result.getHeader(HttpHeaders.CACHE_CONTROL)).contains("no-store");
+        }
+    }
+
+    private JsonNode read(String path, String access) throws Exception {
+        var response = mvc.perform(get("/api/v1" + path).header(HttpHeaders.AUTHORIZATION, "Bearer " + access))
+                .andReturn().getResponse();
+        assertThat(response.getStatus()).as(path).isEqualTo(200);
+        return mapper.readTree(response.getContentAsByteArray()).get("data");
+    }
+
+    private record WebSession(String access, String refresh) { }
+
+    private WebSession exchangeWebView(JsonNode tokens, long userId) throws Exception {
         String appAccess = tokens.path("accessToken").asText();
-        String installationId = UUID.randomUUID().toString();
-        registerAppDevice(appAccess, installationId);
-        assertThat(deviceUserId(installationId)).isEqualTo(userId);
 
         String verifier = "v".repeat(43);
         var code = request("/api/v1/auth/webview/code", appAccess,
@@ -174,6 +279,15 @@ class AppSignupFlowTest {
         assertThat(jwt.parse(reissue.getHeader(HttpHeaders.AUTHORIZATION).substring(7)).subjectId()).isEqualTo(userId);
         var refreshedWeb = java.net.HttpCookie.parse(reissue.getHeader(HttpHeaders.SET_COOKIE)).getFirst().getValue();
 
+        return new WebSession(reissue.getHeader(HttpHeaders.AUTHORIZATION).substring(7), refreshedWeb);
+    }
+
+    private void verifyWebViewSessionAndDeviceLogout(JsonNode tokens, long userId) throws Exception {
+        String appAccess = tokens.path("accessToken").asText();
+        String installationId = UUID.randomUUID().toString();
+        registerAppDevice(appAccess, installationId);
+        assertThat(deviceUserId(installationId)).isEqualTo(userId);
+        var refreshedWeb = exchangeWebView(tokens, userId).refresh();
         var rotated = request("/api/v1/auth/app/reissue", null, Map.of("refreshToken", tokens.get("refreshToken").asText()), 200);
         String refresh = rotated.path("data").path("refreshToken").asText();
         for (int attempt = 0; attempt < 2; attempt++) {

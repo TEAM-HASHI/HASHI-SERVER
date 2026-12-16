@@ -14,6 +14,7 @@ import org.sopt.hashi.media.MediaImageSelection;
 import org.sopt.hashi.media.MediaPort;
 import org.sopt.hashi.restaurant.RestaurantCardInfo;
 import org.sopt.hashi.restaurant.RestaurantPort;
+import org.sopt.hashi.user.service.StoreReviewRestaurants;
 import org.springframework.stereotype.Component;
 
 /**
@@ -30,6 +31,10 @@ class SavedRestaurantEnricher {
     SavedRestaurantEnricher(RestaurantPort restaurantPort, MediaPort mediaPort) {
         this.restaurantPort = restaurantPort;
         this.mediaPort = mediaPort;
+    }
+
+    List<RestaurantCardInfo> reviewCards() {
+        return restaurantPort.findActiveCards(StoreReviewRestaurants.ids(restaurantPort));
     }
 
     /** 표시 가능한(삭제되지 않은) 식당의 카드 정보를 id로 찾을 수 있게 돌려준다. */
