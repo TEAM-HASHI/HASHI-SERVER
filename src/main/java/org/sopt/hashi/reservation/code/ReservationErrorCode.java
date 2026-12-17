@@ -30,9 +30,7 @@ public enum ReservationErrorCode implements ErrorCode {
     // 어드민 환불 완료 처리(#347) — 취소된 예약에 한 번만, 입금할 수수료 이하의 금액으로 기록한다
     REFUND_NOT_ALLOWED(HttpStatus.CONFLICT, "RESERVATION-016", "입금 안내 후 취소된 예약만 환불 완료 처리할 수 있습니다"),
     ALREADY_REFUNDED(HttpStatus.CONFLICT, "RESERVATION-017", "이미 환불 완료 처리된 예약입니다"),
-    INVALID_REFUND_AMOUNT(HttpStatus.BAD_REQUEST, "RESERVATION-018", "환불 금액은 1원 이상, 예약 수수료 이하여야 합니다"),
-    REVIEW_LIMIT_REACHED(HttpStatus.TOO_MANY_REQUESTS, "RESERVATION-019", "테스트 예약 한도에 도달했습니다. 다시 로그인해 주세요"),
-    REVIEW_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "RESERVATION-020", "테스트 예약을 처리할 수 없습니다");
+    INVALID_REFUND_AMOUNT(HttpStatus.BAD_REQUEST, "RESERVATION-018", "환불 금액은 1원 이상, 예약 수수료 이하여야 합니다");
 
     private final HttpStatus status;
     private final String code;
