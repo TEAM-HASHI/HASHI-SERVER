@@ -34,7 +34,6 @@ import org.sopt.hashi.restaurant.web.RestaurantController;
 import org.sopt.hashi.shared.error.BusinessException;
 import org.sopt.hashi.shared.error.CommonErrorCode;
 import org.sopt.hashi.user.code.UserErrorCode;
-import org.sopt.hashi.user.collection.service.DatabaseRestaurantSaves;
 import org.sopt.hashi.user.domain.User;
 import org.sopt.hashi.user.domain.UserRepository;
 import org.sopt.hashi.user.recent.domain.RecentRestaurant;
@@ -63,8 +62,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 @DataJpaTest
-@Import({RecentRestaurantService.class, RestaurantViewedListener.class, DatabaseRestaurantSaves.class,
-        RecentRestaurantMySqlTest.ClockConfig.class})
+@Import({RecentRestaurantService.class, RestaurantViewedListener.class, RecentRestaurantMySqlTest.ClockConfig.class})
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @TestPropertySource(properties = "spring.jpa.hibernate.ddl-auto=validate")
 @Transactional(propagation = Propagation.NOT_SUPPORTED)

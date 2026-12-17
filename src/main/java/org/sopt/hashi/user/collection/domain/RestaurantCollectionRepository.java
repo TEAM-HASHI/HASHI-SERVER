@@ -18,8 +18,6 @@ public interface RestaurantCollectionRepository extends JpaRepository<Restaurant
     /** 내 컬렉션 목록 다음 페이지 — 커서(마지막 컬렉션 id)보다 오래된 컬렉션. */
     List<RestaurantCollection> findAllByUserIdAndIdLessThanOrderByIdDesc(Long userId, Long id, Pageable pageable);
 
-    Optional<RestaurantCollection> findByUserIdAndName(Long userId, String name);
-
     boolean existsByUserIdAndName(Long userId, String name);
 
     boolean existsByUserIdAndNameAndIdNot(Long userId, String name, Long id);

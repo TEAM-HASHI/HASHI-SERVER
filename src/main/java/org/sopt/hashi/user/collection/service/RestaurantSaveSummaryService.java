@@ -25,14 +25,12 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional(readOnly = true, isolation = Isolation.READ_COMMITTED)
 public class RestaurantSaveSummaryService {
     private final SavedRestaurantRepository savedRepository;
-    private final MemberRestaurantSaves saves;
     private final RestaurantPort restaurantPort;
     private final CurrentUserProvider currentUserProvider;
 
-    public RestaurantSaveSummaryService(SavedRestaurantRepository savedRepository, MemberRestaurantSaves saves,
+    public RestaurantSaveSummaryService(SavedRestaurantRepository savedRepository,
                                         RestaurantPort restaurantPort, CurrentUserProvider currentUserProvider) {
         this.savedRepository = savedRepository;
-        this.saves = saves;
         this.restaurantPort = restaurantPort;
         this.currentUserProvider = currentUserProvider;
     }
@@ -54,7 +52,8 @@ public class RestaurantSaveSummaryService {
         }
         Long userId = currentUserProvider.currentUserId();
         List<Long> ids = activeIds(restaurantIds);
-        Set<Long> saved = saves.savedIds(userId, ids);
+        Set<Long> saved = ids.isEmpty() ? Set.of()
+                : new HashSet<>(savedRepository.findSavedRestaurantIds(userId, ids));
         return new MyRestaurantSavesResponse(ids.stream()
                 .map(id -> new MyRestaurantSave(id, saved.contains(id))).toList());
     }
@@ -64,7 +63,7 @@ public class RestaurantSaveSummaryService {
         if (!currentUserProvider.isAuthenticatedUser()) {
             throw new BusinessException(CommonErrorCode.FORBIDDEN);
         }
-        List<Long> ids = saves.allIds(currentUserProvider.currentUserId());
+        List<Long> ids = savedRepository.findDistinctRestaurantIdsByUserId(currentUserProvider.currentUserId());
         // Port 실패는 그대로 실패한다. 삭제/미존재와 provider 장애를 0으로 혼동하지 않는다.
         return new MySavedRestaurantCountResponse(restaurantPort.countActiveByIds(ids));
     }

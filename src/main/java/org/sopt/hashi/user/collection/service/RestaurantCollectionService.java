@@ -48,7 +48,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Slf4j
 @Service
 @Transactional(readOnly = true)
-public class RestaurantCollectionService implements RestaurantSaveCommands {
+public class RestaurantCollectionService {
 
     /** 방어용 상한 — 기획 상한이 없어 메모리 정렬·커버 계산이 감당되는 범위로 둔다. */
     static final int MAX_COLLECTIONS_PER_USER = 400;
@@ -60,7 +60,6 @@ public class RestaurantCollectionService implements RestaurantSaveCommands {
 
     private final RestaurantCollectionRepository restaurantCollectionRepository;
     private final SavedRestaurantRepository savedRestaurantRepository;
-    private final MemberRestaurantSaves saves;
     private final RestaurantCollectionFinder collectionFinder;
     private final SavedRestaurantEnricher enricher;
     private final RestaurantPort restaurantPort;
@@ -69,14 +68,13 @@ public class RestaurantCollectionService implements RestaurantSaveCommands {
 
     public RestaurantCollectionService(RestaurantCollectionRepository restaurantCollectionRepository,
                                        SavedRestaurantRepository savedRestaurantRepository,
-                                       MemberRestaurantSaves saves, RestaurantCollectionFinder collectionFinder,
+                                       RestaurantCollectionFinder collectionFinder,
                                        SavedRestaurantEnricher enricher,
                                        RestaurantPort restaurantPort,
                                        UserRepository userRepository,
                                        CurrentUserProvider currentUserProvider) {
         this.restaurantCollectionRepository = restaurantCollectionRepository;
         this.savedRestaurantRepository = savedRestaurantRepository;
-        this.saves = saves;
         this.collectionFinder = collectionFinder;
         this.enricher = enricher;
         this.restaurantPort = restaurantPort;
@@ -127,11 +125,14 @@ public class RestaurantCollectionService implements RestaurantSaveCommands {
             return new RestaurantCollectionListResponse(List.of(), totalCount, null, false);
         }
         // (컬렉션 ID, 저장된 식당 리스트)로 savedByCollection에 저장
-        Map<Long, List<Long>> savedByCollection = saves.byCollection(
-                collections.stream().map(RestaurantCollection::getId).toList());
+        Map<Long, List<SavedRestaurant>> savedByCollection = savedRestaurantRepository
+                .findAllByCollection_IdInOrderByIdAsc(collections.stream().map(RestaurantCollection::getId).toList())
+                .stream()
+                .collect(Collectors.groupingBy(saved -> saved.getCollection().getId()));
         // RestaurantPort로 표시 가능한 식당의 카드 정보를 한 번에 조회
         Map<Long, RestaurantCardInfo> cards = enricher.findActiveCards(savedByCollection.values().stream()
                 .flatMap(List::stream)
+                .map(SavedRestaurant::getRestaurantId)
                 .collect(Collectors.toSet()));
         Map<Long, List<RestaurantCardInfo>> activeByCollection = collections.stream()
                 .collect(Collectors.toMap(RestaurantCollection::getId, collection ->
@@ -146,7 +147,8 @@ public class RestaurantCollectionService implements RestaurantSaveCommands {
                     List<RestaurantCardInfo> active = activeByCollection.get(collection.getId());
                     Boolean saved = restaurantId == null
                             ? null
-                            : savedByCollection.getOrDefault(collection.getId(), List.of()).contains(restaurantId);
+                            : savedByCollection.getOrDefault(collection.getId(), List.of()).stream()
+                                    .anyMatch(item -> item.getRestaurantId().equals(restaurantId));
                     return new RestaurantCollectionSummaryResponse(
                             collection.getId(), collection.getName(), collection.getColor().value(),
                             collection.getVisibility().value(), active.size(),
@@ -211,7 +213,6 @@ public class RestaurantCollectionService implements RestaurantSaveCommands {
      * 식당 저장(SAVED-006) — 같은 식당을 같은 컬렉션에 두 번 저장할 수 없다(다른 컬렉션에는 가능).
      * 삭제된 식당은 목록에 나타날 수 없으므로 저장 자체를 거부한다.
      */
-    @Override
     @Transactional
     public RestaurantCollectionResponse saveRestaurant(Long collectionId, SaveRestaurantRequest request) {
         Long userId = lockCurrentUser();
@@ -234,7 +235,6 @@ public class RestaurantCollectionService implements RestaurantSaveCommands {
     }
 
     /** 선택 식당 제거(SAVED-004) — 하나라도 컬렉션에 없으면 전체를 거부해 목록·선택 상태를 유지시킨다. */
-    @Override
     @Transactional
     public RestaurantCollectionResponse removeRestaurants(Long collectionId, List<Long> restaurantIds) {
         Set<Long> targets = distinctIds(restaurantIds);
@@ -307,11 +307,9 @@ public class RestaurantCollectionService implements RestaurantSaveCommands {
     }
 
     private RestaurantCollectionResponse toResponse(RestaurantCollection collection, boolean owner) {
-        return toResponse(collection, owner, saves.ids(collection));
-    }
-
-    RestaurantCollectionResponse toResponse(RestaurantCollection collection, boolean owner, List<Long> saved) {
-        Map<Long, RestaurantCardInfo> cards = enricher.findActiveCards(saved);
+        List<SavedRestaurant> saved = collection.getSavedRestaurants();
+        Map<Long, RestaurantCardInfo> cards = enricher.findActiveCards(
+                saved.stream().map(SavedRestaurant::getRestaurantId).collect(Collectors.toSet()));
         List<RestaurantCardInfo> active = activeCards(saved, cards);
         ThumbnailProjection thumbnails = enricher.loadThumbnails(coverCandidates(active));
         return new RestaurantCollectionResponse(
@@ -327,9 +325,9 @@ public class RestaurantCollectionService implements RestaurantSaveCommands {
     }
 
     /** 저장 순서(id 오름차순)를 유지하며 표시 가능한 식당만 남긴다. */
-    private List<RestaurantCardInfo> activeCards(List<Long> saved, Map<Long, RestaurantCardInfo> cards) {
+    private List<RestaurantCardInfo> activeCards(List<SavedRestaurant> saved, Map<Long, RestaurantCardInfo> cards) {
         return saved.stream()
-                .map(cards::get)
+                .map(item -> cards.get(item.getRestaurantId()))
                 .filter(Objects::nonNull)
                 .toList();
     }
@@ -392,7 +390,7 @@ public class RestaurantCollectionService implements RestaurantSaveCommands {
         }
     }
 
-    static Set<Long> distinctIds(List<Long> restaurantIds) {
+    private Set<Long> distinctIds(List<Long> restaurantIds) {
         if (restaurantIds == null || restaurantIds.isEmpty()) {
             throw new BusinessException(CommonErrorCode.INVALID_INPUT);
         }

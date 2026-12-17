@@ -6,6 +6,8 @@ import org.sopt.hashi.shared.error.CommonErrorCode;
 import org.sopt.hashi.user.code.UserErrorCode;
 import org.sopt.hashi.user.collection.domain.RestaurantCollection;
 import org.sopt.hashi.user.collection.domain.RestaurantCollectionRepository;
+import org.sopt.hashi.user.collection.domain.SavedRestaurantRepository;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Propagation;
@@ -15,9 +17,9 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class CollectionMapSnapshotStore {
     private final RestaurantCollectionRepository collections;
-    private final MemberRestaurantSaves saved;
+    private final SavedRestaurantRepository saved;
 
-    public CollectionMapSnapshotStore(RestaurantCollectionRepository collections, MemberRestaurantSaves saved) {
+    public CollectionMapSnapshotStore(RestaurantCollectionRepository collections, SavedRestaurantRepository saved) {
         this.collections = collections;
         this.saved = saved;
     }
@@ -28,11 +30,12 @@ public class CollectionMapSnapshotStore {
         RestaurantCollection collection = collections.findById(id)
                 .orElseThrow(() -> new BusinessException(UserErrorCode.COLLECTION_NOT_FOUND));
         requireVisible(collection, viewerId);
-        Snapshot snapshot = saved.snapshot(collection);
-        if (snapshot.restaurantIds().size() > RestaurantCollectionService.MAX_SAVED_RESTAURANTS_PER_COLLECTION) {
+        List<Long> ids = saved.findMapRestaurantIds(id,
+                PageRequest.of(0, RestaurantCollectionService.MAX_SAVED_RESTAURANTS_PER_COLLECTION + 1));
+        if (ids.size() > RestaurantCollectionService.MAX_SAVED_RESTAURANTS_PER_COLLECTION) {
             throw new BusinessException(UserErrorCode.COLLECTION_MAP_UNAVAILABLE);
         }
-        return snapshot;
+        return new Snapshot(id, collection.getCollectionVersion(), List.copyOf(ids));
     }
 
     /**
@@ -47,9 +50,7 @@ public class CollectionMapSnapshotStore {
                 && (viewerId == null || !current.getUserId().equals(viewerId))) {
             throw new BusinessException(UserErrorCode.COLLECTION_NOT_FOUND);
         }
-        if (current.getCollectionVersion() != snapshot.collectionVersion()
-                || (snapshot.saveVersion() != null
-                && saved.saveVersion(snapshot.collectionId()) != snapshot.saveVersion())) {
+        if (current.getCollectionVersion() != snapshot.version()) {
             throw new BusinessException(CommonErrorCode.CONFLICT);
         }
     }
@@ -60,9 +61,5 @@ public class CollectionMapSnapshotStore {
         }
     }
 
-    public record Snapshot(Long collectionId, long collectionVersion, List<Long> restaurantIds, Long saveVersion) {
-        public long version() {
-            return collectionVersion + (saveVersion == null ? 0 : saveVersion);
-        }
-    }
+    public record Snapshot(Long collectionId, long version, List<Long> restaurantIds) { }
 }

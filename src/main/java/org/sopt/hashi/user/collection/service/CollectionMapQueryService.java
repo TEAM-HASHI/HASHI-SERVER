@@ -52,8 +52,8 @@ public class CollectionMapQueryService {
     private CollectionMapMarkersResponse readMarkers(Long collectionId) {
         Long viewerId = currentUserProvider.isAuthenticatedUser() ? currentUserProvider.currentUserId() : null;
         var snapshot = snapshots.read(collectionId, viewerId);
-        List<Long> ids = snapshot.restaurantIds();
-        List<RestaurantMapInfo> infos = ids.isEmpty() ? List.of() : findMapInfos(ids);
+        List<RestaurantMapInfo> infos = snapshot.restaurantIds().isEmpty() ? List.of()
+                : findMapInfos(snapshot.restaurantIds());
         // 변경됐거나 접근할 수 없으면 응답을 만들지 않는다. 일부 batch 성공도 반환하지 않는다.
         snapshots.validate(snapshot, viewerId);
         Instant now = clock.instant();

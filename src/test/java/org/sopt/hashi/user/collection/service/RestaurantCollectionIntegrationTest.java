@@ -61,7 +61,7 @@ import org.springframework.transaction.annotation.Transactional;
  */
 @SharedMySql
 @DataJpaTest
-@Import({DatabaseRestaurantSaves.class, RestaurantCollectionService.class, SavedRestaurantQueryService.class,
+@Import({RestaurantCollectionService.class, SavedRestaurantQueryService.class,
         RestaurantCollectionFinder.class, SavedRestaurantEnricher.class, JpaAuditingConfig.class,
         RestaurantSaveSummaryService.class, CollectionMapSnapshotStore.class, CollectionMapQueryService.class,
         TimeConfig.class})

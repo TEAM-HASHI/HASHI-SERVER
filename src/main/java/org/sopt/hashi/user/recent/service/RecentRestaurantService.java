@@ -19,7 +19,7 @@ import org.sopt.hashi.restaurant.RestaurantPort;
 import org.sopt.hashi.shared.error.BusinessException;
 import org.sopt.hashi.shared.error.CommonErrorCode;
 import org.sopt.hashi.user.code.UserErrorCode;
-import org.sopt.hashi.user.collection.service.MemberRestaurantSaves;
+import org.sopt.hashi.user.collection.domain.SavedRestaurantRepository;
 import org.sopt.hashi.user.domain.UserRepository;
 import org.sopt.hashi.user.recent.domain.RecentRestaurant;
 import org.sopt.hashi.user.recent.domain.RecentRestaurant.Position;
@@ -27,7 +27,6 @@ import org.sopt.hashi.user.recent.domain.RecentRestaurantRepository;
 import org.sopt.hashi.user.recent.dto.RecentRestaurantListResponse;
 import org.sopt.hashi.user.recent.dto.RecentRestaurantRequest;
 import org.sopt.hashi.user.recent.dto.RecentRestaurantRequest.Visit;
-import org.sopt.hashi.user.service.StoreReviewRestaurants;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -43,12 +42,12 @@ public class RecentRestaurantService {
     private final RecentRestaurantRepository history;
     private final UserRepository users;
     private final RestaurantPort restaurants;
-    private final MemberRestaurantSaves saves;
+    private final SavedRestaurantRepository saves;
     private final CurrentUserProvider currentUser;
     private final Clock clock;
 
     RecentRestaurantService(RecentRestaurantRepository history, UserRepository users, RestaurantPort restaurants,
-                            MemberRestaurantSaves saves, CurrentUserProvider currentUser,
+                            SavedRestaurantRepository saves, CurrentUserProvider currentUser,
                             @Qualifier("japanClock") Clock clock) {
         this.history = history;
         this.users = users;
@@ -60,9 +59,6 @@ public class RecentRestaurantService {
 
     @Transactional
     public void recordDetail(Long userId, Long restaurantId) {
-        if (currentUser.isStoreReview()) {
-            return;
-        }
         // 탈퇴 직후의 상세 요청도 공개 조회 자체는 성공시키고 이력만 생략한다.
         if (users.findByIdForUpdate(userId).isEmpty()) {
             return;
@@ -149,13 +145,6 @@ public class RecentRestaurantService {
     public RecentRestaurantListResponse list(String cursor) {
         Long userId = currentUser.currentUserId();
         Position after = decode(cursor);
-        if (currentUser.isStoreReview()) {
-            if (after != null) {
-                return new RecentRestaurantListResponse(List.of(), null, false);
-            }
-            var samples = cards(userId, StoreReviewRestaurants.ids(restaurants));
-            return new RecentRestaurantListResponse(samples, null, false);
-        }
         List<RecentRestaurant> rows = history.findByUserId(userId).stream()
                 .filter(row -> after == null || row.position().compareTo(after) > 0)
                 .sorted(NEWEST_FIRST).toList();
@@ -171,14 +160,10 @@ public class RecentRestaurantService {
             return new RecentRestaurantListResponse(List.of(), null, false);
         }
         List<Long> ids = page.stream().map(RecentRestaurant::getRestaurantId).toList();
-        return new RecentRestaurantListResponse(cards(userId, ids),
-                hasNext ? encode(page.getLast().position()) : null, hasNext);
-    }
-
-    private List<RecentRestaurantListResponse.Card> cards(Long userId, List<Long> ids) {
-        Set<Long> saved = saves.savedIds(userId, ids);
-        return restaurants.findActiveDetails(ids).stream()
+        Set<Long> saved = Set.copyOf(saves.findSavedRestaurantIds(userId, ids));
+        List<RecentRestaurantListResponse.Card> cards = restaurants.findActiveDetails(ids).stream()
                 .map(card -> RecentRestaurantListResponse.Card.of(card, saved.contains(card.id()))).toList();
+        return new RecentRestaurantListResponse(cards, hasNext ? encode(page.getLast().position()) : null, hasNext);
     }
 
     private static String encode(Position position) {
