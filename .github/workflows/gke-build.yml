@@ -8,8 +8,35 @@ permissions:
   contents: read
 
 jobs:
+  gradle-cache:
+    name: Prepare Gradle test dependencies
+    if: github.event_name == 'push' && github.repository == 'TEAM-HASHI/HASHI-SERVER' && github.ref == 'refs/heads/develop' && !github.event.deleted
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    outputs:
+      ready: ${{ job.status == 'success' }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - id: java
+        uses: actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c # v6.0.0
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+          cache-jdk: false
+          cache-path: |
+            ~/.gradle/caches/modules-2/files-*
+            ~/.gradle/caches/modules-2/metadata-*
+      - name: Resolve test compile and runtime dependencies
+        if: steps.java.outputs.cache-hit != 'true'
+        run: bash gradlew --no-daemon test --test-dry-run
+
   build:
-    if: github.repository == 'TEAM-HASHI/HASHI-SERVER' && github.ref == 'refs/heads/develop' && !github.event.deleted
+    needs: gradle-cache
+    if: ${{ !cancelled() && github.repository == 'TEAM-HASHI/HASHI-SERVER' && github.ref == 'refs/heads/develop' && !github.event.deleted }}
     runs-on: ubuntu-latest
     environment: dev
     outputs:
@@ -39,7 +66,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-          cache: gradle
+          cache: ${{ (github.event_name == 'workflow_dispatch' || needs.gradle-cache.outputs.ready == 'true') && 'gradle' || '' }}
           cache-jdk: false
           cache-path: |
             ~/.gradle/caches/modules-2/files-*
@@ -109,7 +136,9 @@ jobs:
           retention-days: 7
 
   release-dev:
-    if: github.event_name == 'push' && vars.GKE_DEV_AUTO_RELEASE_ENABLED == 'true'
+    if: >-
+      ${{ !cancelled() && needs.build.result == 'success' &&
+          github.event_name == 'push' && vars.GKE_DEV_AUTO_RELEASE_ENABLED == 'true' }}
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 45
