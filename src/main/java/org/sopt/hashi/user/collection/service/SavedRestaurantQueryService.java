@@ -58,7 +58,12 @@ public class SavedRestaurantQueryService {
         Cursor cursor = SavedRestaurantCursorCodec.decode(cursorValue, sort);
         int pageSize = normalizeSize(size);
 
-        List<SavedRestaurantItem> filtered = items(collection).stream()
+        List<SavedRestaurant> saved = savedRestaurantRepository.findAllByCollection_IdOrderByIdDesc(collection.getId());
+        Map<Long, RestaurantCardInfo> cards = enricher.findActiveCards(
+                saved.stream().map(SavedRestaurant::getRestaurantId).collect(Collectors.toSet()));
+        List<SavedRestaurantItem> filtered = saved.stream()
+                .filter(item -> cards.containsKey(item.getRestaurantId()))
+                .map(item -> new SavedRestaurantItem(item, cards.get(item.getRestaurantId())))
                 .filter(placeTypeFilter(placeType))
                 .toList();
         List<SavedRestaurantItem> rows = filtered.stream()
@@ -78,19 +83,6 @@ public class SavedRestaurantQueryService {
                 filtered.size(),
                 nextCursor,
                 hasNext);
-    }
-
-    private List<SavedRestaurantItem> items(RestaurantCollection collection) {
-        if (collectionFinder.isReviewCollection(collection)) {
-            return enricher.reviewCards().stream()
-                    .map(card -> new SavedRestaurantItem(card.id(), collection.getCreatedAt(), card)).toList();
-        }
-        List<SavedRestaurant> saved = savedRestaurantRepository.findAllByCollection_IdOrderByIdDesc(collection.getId());
-        Map<Long, RestaurantCardInfo> cards = enricher.findActiveCards(
-                saved.stream().map(SavedRestaurant::getRestaurantId).collect(Collectors.toSet()));
-        return saved.stream().filter(item -> cards.containsKey(item.getRestaurantId()))
-                .map(item -> new SavedRestaurantItem(item.getId(), item.getCreatedAt(), cards.get(item.getRestaurantId())))
-                .toList();
     }
 
     private SavedRestaurantResponse toResponse(SavedRestaurantItem item, ThumbnailProjection thumbnails) {

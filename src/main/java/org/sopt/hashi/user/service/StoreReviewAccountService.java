@@ -34,23 +34,18 @@ class StoreReviewAccountService implements StoreReviewAccount {
     @Override
     @Transactional
     public long prepare(Long linkedUserId) {
-        // 기존 회원은 auth의 전용 연결로만 찾는다. 가입 보상·알림 이벤트는 발행하지 않는다.
-        User user = linkedUserId == null
-                ? users.saveAndFlush(User.onboard(NICKNAME, "Hashi Demo", LocalDate.of(1995, 1, 1), PHONE, EMAIL, null))
-                : users.findByIdForUpdate(linkedUserId).orElse(null);
-        if (user == null || !EMAIL.equals(user.getEmail()) || !PHONE.equals(user.getPhone())
-                || !NICKNAME.equals(user.getNickname())) {
-            return 0;
+        if (linkedUserId != null) {
+            return users.findByIdForUpdate(linkedUserId).map(User::getId).orElse(0L);
         }
+        User user = users.saveAndFlush(User.onboard(
+                NICKNAME, "Hashi Demo", LocalDate.of(1995, 1, 1), PHONE, EMAIL, null));
         if (!phones.existsByPhoneAndVerifiedTrue(PHONE)) {
             var phone = phones.findByPhone(PHONE).orElseGet(() -> new MemberPhoneVerification(PHONE));
             phone.verify();
             phones.save(phone);
         }
-        if (collections.countByUserId(user.getId()) == 0) {
-            collections.save(RestaurantCollection.create(user.getId(), "가보고 싶은 맛집", CollectionColor.ORANGE,
-                    "심사용 샘플", CollectionVisibility.PRIVATE));
-        }
+        collections.save(RestaurantCollection.create(user.getId(), "가보고 싶은 맛집", CollectionColor.ORANGE,
+                "심사용 샘플", CollectionVisibility.PRIVATE));
         return user.getId();
     }
 }

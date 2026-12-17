@@ -27,7 +27,6 @@ import org.sopt.hashi.user.recent.domain.RecentRestaurantRepository;
 import org.sopt.hashi.user.recent.dto.RecentRestaurantListResponse;
 import org.sopt.hashi.user.recent.dto.RecentRestaurantRequest;
 import org.sopt.hashi.user.recent.dto.RecentRestaurantRequest.Visit;
-import org.sopt.hashi.user.service.StoreReviewRestaurants;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -60,9 +59,6 @@ public class RecentRestaurantService {
 
     @Transactional
     public void recordDetail(Long userId, Long restaurantId) {
-        if (currentUser.isStoreReview()) {
-            return;
-        }
         // 탈퇴 직후의 상세 요청도 공개 조회 자체는 성공시키고 이력만 생략한다.
         if (users.findByIdForUpdate(userId).isEmpty()) {
             return;
@@ -149,14 +145,6 @@ public class RecentRestaurantService {
     public RecentRestaurantListResponse list(String cursor) {
         Long userId = currentUser.currentUserId();
         Position after = decode(cursor);
-        if (currentUser.isStoreReview()) {
-            if (after != null) {
-                return new RecentRestaurantListResponse(List.of(), null, false);
-            }
-            var samples = restaurants.findActiveDetails(StoreReviewRestaurants.ids(restaurants)).stream()
-                    .map(card -> RecentRestaurantListResponse.Card.of(card, true)).toList();
-            return new RecentRestaurantListResponse(samples, null, false);
-        }
         List<RecentRestaurant> rows = history.findByUserId(userId).stream()
                 .filter(row -> after == null || row.position().compareTo(after) > 0)
                 .sorted(NEWEST_FIRST).toList();

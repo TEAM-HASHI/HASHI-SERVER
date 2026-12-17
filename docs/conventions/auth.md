@@ -27,7 +27,7 @@
 
 심사 자격 증명을 검증한 auth의 `StoreReviewProvisioner`가 user의 `StoreReviewAccount` 구현을 호출한다.
 회원과 심사 신원 연결이 함께 커밋되어야 하므로 동기 호출을 허용한다. 기존 회원 번호는 `STORE_REVIEW` 연결에서만 읽는다.
-서명된 심사 권한은 앱과 WebView 재발급에도 유지한다. 예약·공지·식당 조회는 `CurrentUserProvider.isStoreReview()`를 사용한다.
+인증에 성공하면 `AppAuthService.startSession`으로 일반 회원 세션을 발급한다. 앱과 WebView에서 동일한 회원 권한을 사용한다.
 
 일반적인 현재 사용자 조회는 `CurrentUserProvider`를 쓰고, media의 역할별 권한과 소유권 검사는
 `CurrentActorProvider`를 쓴다.
@@ -41,7 +41,6 @@
 public interface CurrentUserProvider {
     Long currentUserId();          // 인증 안 됐으면 예외(UNAUTHORIZED)
     boolean isAuthenticatedUser();   // 정식 로그인 회원(ROLE_USER)만 true — 어드민·온보딩은 false
-    boolean isStoreReview();        // 심사 세션만 true
 }
 ```
 

@@ -94,9 +94,8 @@ public class NoticeService {
     public NoticeInfo detail(Long id) {
         Notice notice = repository.findByIdAndDeletedFalseAndPublishedAtIsNotNull(id)
                 .orElseThrow(this::notFound);
-        Long userId = currentUserProvider.isAuthenticatedUser() ? currentUserProvider.currentUserId() : null;
-        if (userId != null && !currentUserProvider.isStoreReview()) {
-            repository.markRead(userId, notice.getId(), now());
+        if (currentUserProvider.isAuthenticatedUser()) {
+            repository.markRead(currentUserProvider.currentUserId(), notice.getId(), now());
         }
         return info(notice);
     }

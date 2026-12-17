@@ -35,8 +35,7 @@ public class CollectionMapSnapshotStore {
         if (ids.size() > RestaurantCollectionService.MAX_SAVED_RESTAURANTS_PER_COLLECTION) {
             throw new BusinessException(UserErrorCode.COLLECTION_MAP_UNAVAILABLE);
         }
-        return new Snapshot(id, collection.getCollectionVersion(), List.copyOf(ids),
-                viewerId != null && collection.isOwnedBy(viewerId));
+        return new Snapshot(id, collection.getCollectionVersion(), List.copyOf(ids));
     }
 
     /**
@@ -62,5 +61,5 @@ public class CollectionMapSnapshotStore {
         }
     }
 
-    public record Snapshot(Long collectionId, long version, List<Long> restaurantIds, boolean ownedByViewer) { }
+    public record Snapshot(Long collectionId, long version, List<Long> restaurantIds) { }
 }

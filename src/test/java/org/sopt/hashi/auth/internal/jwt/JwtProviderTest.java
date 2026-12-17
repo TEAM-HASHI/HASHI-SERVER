@@ -21,6 +21,24 @@ class JwtProviderTest {
     private static final String SECRET = "test-secret-key-must-be-at-least-32-bytes-long";
 
     @Test
+    void 폐기한_조회_전용_권한의_토큰은_인증할_수_없다() {
+        var jwt = providerWithAccessTtl(Duration.ofMinutes(30));
+        for (String token : new String[]{jwt.createAccessToken(71L, "ROLE_STORE_REVIEW"),
+                jwt.createRefreshToken(71L, "ROLE_STORE_REVIEW")}) {
+            assertThatThrownBy(() -> jwt.parse(token))
+                    .hasFieldOrPropertyWithValue("errorCode", AuthErrorCode.INVALID_TOKEN);
+        }
+    }
+
+    @Test
+    void 음수_애플_온보딩_식별자는_가입_토큰으로만_인정한다() {
+        var jwt = providerWithAccessTtl(Duration.ofMinutes(30));
+        assertThat(jwt.parse(jwt.createAppOnboardingToken(-71L)).isOnboardingToken()).isTrue();
+        assertThatThrownBy(() -> jwt.parse(jwt.createAccessToken(-71L, AuthRoles.USER)))
+                .hasFieldOrPropertyWithValue("errorCode", AuthErrorCode.INVALID_TOKEN);
+    }
+
+    @Test
     void 세션_토큰은_sid와_client를_보존하고_레거시는_둘다_비어있다() {
         var provider = providerWithAccessTtl(Duration.ofMinutes(30));
         String sid = java.util.UUID.randomUUID().toString();

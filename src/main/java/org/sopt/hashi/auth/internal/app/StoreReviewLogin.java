@@ -39,6 +39,6 @@ class StoreReviewLogin {
             // 동시 최초 가입의 승자가 커밋한 연결만 새 트랜잭션에서 읽는다. 프로필 일치로 대체하지 않는다.
             userId = account.prepare(false);
         }
-        return new AppAuthService.AppLoginResponse(true, sessions.startReviewSession(userId), null);
+        return new AppAuthService.AppLoginResponse(true, sessions.startSession(userId), null);
     }
 }

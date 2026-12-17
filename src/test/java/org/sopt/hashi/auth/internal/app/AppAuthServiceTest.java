@@ -213,7 +213,7 @@ class AppAuthServiceTest {
         var result = service.issueCode(access, "challenge");
         assertThat(result.code()).matches("[A-Za-z0-9_-]{43}");
         assertThat(result.expiresIn()).isEqualTo(60);
-        verify(sessions).issueCode(7L, SID, result.code(), "challenge", false);
+        verify(sessions).issueCode(7L, SID, result.code(), "challenge");
         assertThatThrownBy(() -> service.issueCode(jwt.createSessionRefreshToken(7L, SID, "app"), "challenge"))
                 .isInstanceOf(BusinessException.class);
         assertThatThrownBy(() -> service.issueCode(jwt.createAccessToken(7L, AuthRoles.USER), "challenge"))

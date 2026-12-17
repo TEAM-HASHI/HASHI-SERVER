@@ -12,8 +12,6 @@ import java.util.UUID;
 import javax.crypto.SecretKey;
 import org.sopt.hashi.auth.code.AuthErrorCode;
 import org.sopt.hashi.shared.error.BusinessException;
-import org.sopt.hashi.auth.internal.StoreReviewProperties;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /**
@@ -33,17 +31,7 @@ public class JwtProvider {
     private final SecretKey secretKey;
     private final JwtProperties properties;
 
-    // 이전 서버가 심사 토큰을 일반 회원으로 인식하지 않도록 서명된 role도 구분한다.
-    private static final String REVIEW_ROLE = "ROLE_STORE_REVIEW";
-    private final boolean reviewEnabled;
-
     public JwtProvider(JwtProperties properties) {
-        this(properties, new StoreReviewProperties(false, null, null));
-    }
-
-    @Autowired
-    public JwtProvider(JwtProperties properties, StoreReviewProperties review) {
-        this.reviewEnabled = review.enabled();
         this.properties = properties;
         this.secretKey = Keys.hmacShaKeyFor(properties.secret().getBytes(StandardCharsets.UTF_8));
     }
@@ -63,14 +51,6 @@ public class JwtProvider {
 
     public String createSessionRefreshToken(Long userId, String sid, String client) {
         return createToken(userId, AuthRoles.USER, TYPE_REFRESH, properties.refreshTokenTtl(), sid, client);
-    }
-
-    public String createReviewAccessToken(long userId, String sid, String client) {
-        return createToken(userId, REVIEW_ROLE, TYPE_ACCESS, properties.accessTokenTtl(), sid, client);
-    }
-
-    public String createReviewRefreshToken(long userId, String sid, String client) {
-        return createToken(userId, REVIEW_ROLE, TYPE_REFRESH, properties.refreshTokenTtl(), sid, client);
     }
 
     /**
@@ -118,7 +98,8 @@ public class JwtProvider {
     private JwtClaims readClaims(Claims claims) {
         String role = claims.get(CLAIM_ROLE, String.class);
         String type = claims.get(CLAIM_TYPE, String.class);
-        if (role == null || type == null) {
+        if (type == null || !(AuthRoles.USER.equals(role) || AuthRoles.ADMIN.equals(role)
+                || AuthRoles.ONBOARDING.equals(role))) {
             throw new BusinessException(AuthErrorCode.INVALID_TOKEN);
         }
         String sid = claims.get("sid", String.class);
@@ -133,16 +114,10 @@ public class JwtProvider {
                 || (subject < 0 && !"app".equals(client)))) {
             throw new BusinessException(AuthErrorCode.INVALID_TOKEN);
         }
-        boolean review = REVIEW_ROLE.equals(role);
-        if (review) {
-            if (!reviewEnabled || subject <= 0 || sid == null || client == null) {
-                throw new BusinessException(AuthErrorCode.INVALID_TOKEN);
-            }
-            role = AuthRoles.USER;
-        } else if (AuthRoles.USER.equals(role) && subject <= 0) {
+        if (AuthRoles.USER.equals(role) && subject <= 0) {
             throw new BusinessException(AuthErrorCode.INVALID_TOKEN);
         }
-        return new JwtClaims(subject, role, type, sid, client, claims.getId(), review);
+        return new JwtClaims(subject, role, type, sid, client, claims.getId());
     }
 
     private String createToken(Long userId, String role, String type, Duration ttl) {
@@ -150,9 +125,6 @@ public class JwtProvider {
     }
 
     private String createToken(Long userId, String role, String type, Duration ttl, String sid, String client) {
-        if (REVIEW_ROLE.equals(role) && (!reviewEnabled || userId <= 0 || sid == null || client == null)) {
-            throw new BusinessException(AuthErrorCode.INVALID_TOKEN);
-        }
         Date now = new Date();
         return Jwts.builder()
                 // 만료(exp)가 초 단위라 같은 초에 발급된 토큰이 동일 문자열이 될 수 있다 —
@@ -170,11 +142,10 @@ public class JwtProvider {
     }
 
     /** access/refresh의 subject는 회원 ID이고, 가입 토큰의 subject는 OnboardingPrincipal의 actorId다. */
-    public record JwtClaims(Long subjectId, String role, String type, String sid, String client, String tokenId,
-                            boolean storeReview) {
+    public record JwtClaims(Long subjectId, String role, String type, String sid, String client, String tokenId) {
 
         public JwtClaims(Long subjectId, String role, String type, String sid, String client) {
-            this(subjectId, role, type, sid, client, null, false);
+            this(subjectId, role, type, sid, client, null);
         }
 
         public JwtClaims(Long subjectId, String role, String type) {
