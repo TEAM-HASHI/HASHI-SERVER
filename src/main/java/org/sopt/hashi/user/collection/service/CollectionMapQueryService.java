@@ -14,7 +14,6 @@ import org.sopt.hashi.user.code.UserErrorCode;
 import org.sopt.hashi.user.collection.dto.CollectionMapMarkersResponse;
 import org.sopt.hashi.user.collection.dto.CollectionMapMarkersResponse.Marker;
 import org.sopt.hashi.user.collection.dto.CollectionMapMarkersResponse.Position;
-import org.sopt.hashi.user.service.StoreReviewRestaurants;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 import org.springframework.dao.DataAccessException;
@@ -53,9 +52,8 @@ public class CollectionMapQueryService {
     private CollectionMapMarkersResponse readMarkers(Long collectionId) {
         Long viewerId = currentUserProvider.isAuthenticatedUser() ? currentUserProvider.currentUserId() : null;
         var snapshot = snapshots.read(collectionId, viewerId);
-        List<Long> ids = currentUserProvider.isStoreReview() && snapshot.ownedByViewer()
-                ? StoreReviewRestaurants.ids(restaurants) : snapshot.restaurantIds();
-        List<RestaurantMapInfo> infos = ids.isEmpty() ? List.of() : findMapInfos(ids);
+        List<RestaurantMapInfo> infos = snapshot.restaurantIds().isEmpty() ? List.of()
+                : findMapInfos(snapshot.restaurantIds());
         // 변경됐거나 접근할 수 없으면 응답을 만들지 않는다. 일부 batch 성공도 반환하지 않는다.
         snapshots.validate(snapshot, viewerId);
         Instant now = clock.instant();

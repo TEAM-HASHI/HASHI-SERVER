@@ -50,10 +50,6 @@ class RestaurantCollectionFinder {
         return collection.isPublic() || isOwner(collection);
     }
 
-    boolean isReviewCollection(RestaurantCollection collection) {
-        return currentUserProvider.isStoreReview() && isOwner(collection);
-    }
-
     /** 비로그인·온보딩·어드민 토큰은 회원이 아니므로 소유자가 아니다. */
     boolean isOwner(RestaurantCollection collection) {
         return currentUserProvider.isAuthenticatedUser()

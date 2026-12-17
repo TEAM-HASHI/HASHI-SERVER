@@ -1,6 +1,5 @@
 package org.sopt.hashi.auth.internal.token;
 
-import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
@@ -105,35 +104,22 @@ public class SessionTokenStore {
     }
 
     public void issueCode(Long userId, String parent, String code, String challenge) {
-        issueCode(userId, parent, code, challenge, false);
-    }
-
-    public void issueCode(Long userId, String parent, String code, String challenge, boolean storeReview) {
         String hash = digest(code);
         try {
-            String value = mapper.writeValueAsString(new BridgeCode(userId.toString(), parent, challenge, storeReview));
-            execute(userId, codeKey(hash, storeReview), "issue", parent, "app", "", "", hash, value);
+            String value = mapper.writeValueAsString(new BridgeCode(userId.toString(), parent, challenge));
+            execute(userId, codeKey(hash), "issue", parent, "app", "", "", hash, value);
         } catch (JsonProcessingException e) {
             throw new IllegalStateException("인증 코드 직렬화 실패");
         }
     }
 
     public BridgeCode findCode(String code) {
-        String hash = digest(code);
-        String value = redis.opsForValue().get(codeKey(hash, false));
-        boolean storeReview = value == null;
-        if (storeReview) {
-            value = redis.opsForValue().get(codeKey(hash, true));
-        }
+        String value = redis.opsForValue().get(codeKey(digest(code)));
         if (value == null) {
             throw new BusinessException(AuthErrorCode.INVALID_WEBVIEW_CODE);
         }
         try {
-            BridgeCode bridge = mapper.readValue(value, BridgeCode.class);
-            if (bridge.storeReview() != storeReview) {
-                throw new BusinessException(AuthErrorCode.INVALID_WEBVIEW_CODE);
-            }
-            return bridge;
+            return mapper.readValue(value, BridgeCode.class);
         } catch (JsonProcessingException e) {
             throw new BusinessException(AuthErrorCode.INVALID_WEBVIEW_CODE);
         }
@@ -142,7 +128,7 @@ public class SessionTokenStore {
     public void exchange(BridgeCode bridge, String code, String verifier, String sid, String refresh) {
         String hash = digest(code);
         try {
-            execute(Long.valueOf(bridge.userId()), codeKey(hash, bridge.storeReview()), "exchange", bridge.parent(), "app", "",
+            execute(Long.valueOf(bridge.userId()), codeKey(hash), "exchange", bridge.parent(), "app", "",
                     digest(refresh), hash, digest(verifier), bridge.userId(), sid);
         } catch (BusinessException e) {
             if (e.getErrorCode() == AuthErrorCode.SESSION_WRITE_FENCED) {
@@ -196,15 +182,7 @@ public class SessionTokenStore {
         }
     }
 
-    // 심사 권한을 모르는 이전 교환기가 코드를 읽거나 기존 웹 세션을 교체할 수 없게 한다.
-    private static String codeKey(String hash, boolean storeReview) {
-        return (storeReview ? "auth:review:webview:code:" : "auth:webview:code:") + hash;
-    }
+    private static String codeKey(String hash) { return "auth:webview:code:" + hash; }
 
-    public record BridgeCode(String userId, String parent, String challenge,
-                             @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean storeReview) {
-        public BridgeCode(String userId, String parent, String challenge) {
-            this(userId, parent, challenge, false);
-        }
-    }
+    public record BridgeCode(String userId, String parent, String challenge) { }
 }

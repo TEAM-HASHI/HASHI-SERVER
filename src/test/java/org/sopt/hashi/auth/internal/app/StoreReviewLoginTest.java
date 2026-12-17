@@ -2,26 +2,23 @@ package org.sopt.hashi.auth.internal.app;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.Mockito.*;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
-import java.time.Duration;
-import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.sopt.hashi.auth.AppTokenResponse;
 import org.sopt.hashi.auth.code.AuthErrorCode;
 import org.sopt.hashi.auth.internal.StoreReviewProperties;
-import org.sopt.hashi.auth.internal.jwt.AuthRoles;
-import org.sopt.hashi.auth.internal.jwt.JwtProperties;
-import org.sopt.hashi.auth.internal.jwt.JwtProvider;
 import org.sopt.hashi.shared.error.BusinessException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 
 class StoreReviewLoginTest {
     private static final String PASSWORD = "test-only-random-pass";
     private static final BCryptPasswordEncoder ENCODER = new BCryptPasswordEncoder(10);
     private static final String HASH = ENCODER.encode(PASSWORD);
-    private static final JwtProperties JWT = new JwtProperties("test-secret-key-must-be-at-least-32-bytes-long",
-            Duration.ofMinutes(30), Duration.ofDays(14), Duration.ofMinutes(5));
     private final StoreReviewProvisioner account = mock(StoreReviewProvisioner.class);
     private final AppAuthService sessions = mock(AppAuthService.class);
     private final StoreReviewLogin login = new StoreReviewLogin(
@@ -31,7 +28,7 @@ class StoreReviewLoginTest {
     void 인증된_심사자에게만_정해진_회원의_앱_세션을_발급한다() {
         when(account.prepare(true)).thenReturn(71L);
         var tokens = new AppTokenResponse("access", "refresh", 1800, 1209600);
-        when(sessions.startReviewSession(71L)).thenReturn(tokens);
+        when(sessions.startSession(71L)).thenReturn(tokens);
         var result = login.login("demo", PASSWORD);
         assertThat(result.registered()).isTrue();
         assertThat(result.tokens()).isEqualTo(tokens);
@@ -71,25 +68,18 @@ class StoreReviewLoginTest {
     }
 
     @Test
-    void 심사를_끄면_이미_발급한_앱과_웹_토큰도_거절하고_일반_회원은_유지한다() {
-        var enabled = new JwtProvider(JWT, new StoreReviewProperties(true, "demo", HASH));
-        var disabled = new JwtProvider(JWT);
-        var sid = UUID.randomUUID().toString();
-        for (String client : new String[]{"app", "web"}) {
-            String access = enabled.createReviewAccessToken(71L, sid, client);
-            String refresh = enabled.createReviewRefreshToken(71L, sid, client);
-            assertThat(enabled.parse(access).storeReview()).isTrue();
-            assertThat(enabled.parse(enabled.createSessionAccessToken(71L, sid, client)).storeReview()).isFalse();
-            assertThat(enabled.parse(access).role()).isEqualTo(AuthRoles.USER);
-            assertThatThrownBy(() -> disabled.parse(access)).isInstanceOf(BusinessException.class);
-            assertThatThrownBy(() -> disabled.parse(refresh)).isInstanceOf(BusinessException.class);
-            assertThat(disabled.parse(enabled.createSessionAccessToken(23L, sid, client)).subjectId()).isEqualTo(23L);
-        }
+    void 가입이_경합하면_먼저_연결된_회원으로_로그인한다() {
+        when(account.prepare(true)).thenThrow(new DataIntegrityViolationException("duplicate"));
+        when(account.prepare(false)).thenReturn(71L);
+        var tokens = new AppTokenResponse("access", "refresh", 1800, 1209600);
+        when(sessions.startSession(71L)).thenReturn(tokens);
+        assertThat(login.login("demo", PASSWORD).tokens()).isEqualTo(tokens);
     }
 
     @Test
-    void 음수_애플_온보딩은_심사_회원이_아니다() {
-        var jwt = new JwtProvider(JWT);
-        assertThat(jwt.parse(jwt.createAppOnboardingToken(-71L)).isOnboardingToken()).isTrue();
+    void 비밀번호가_문자_수_제한_이내여도_BCrypt의_바이트_한도를_넘으면_거절한다() {
+        assertThatThrownBy(() -> login.login("demo", "가".repeat(25)))
+                .hasFieldOrPropertyWithValue("errorCode", AuthErrorCode.INVALID_CREDENTIALS);
+        verifyNoInteractions(account, sessions);
     }
 }

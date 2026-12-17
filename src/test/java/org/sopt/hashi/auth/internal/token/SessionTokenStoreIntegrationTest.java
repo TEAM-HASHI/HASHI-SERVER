@@ -88,19 +88,6 @@ class SessionTokenStoreIntegrationTest {
     }
 
     @Test
-    void 심사_코드는_이전_교환기에서_보이지_않고_심사_권한으로만_한번_교환된다() {
-        store.save(7L, "app", "app", "refresh");
-        store.issueCode(7L, "app", "review", SessionTokenStore.digest(VERIFIER), true);
-        String oldKey = "auth:webview:code:" + SessionTokenStore.digest("review");
-        assertThat(redis.hasKey(oldKey)).isFalse();
-        var bridge = store.findCode("review");
-        assertThat(bridge.storeReview()).isTrue();
-        store.exchange(bridge, "review", VERIFIER, "web", "child");
-        assertThatThrownBy(() -> store.findCode("review"))
-                .hasFieldOrPropertyWithValue("errorCode", AuthErrorCode.INVALID_WEBVIEW_CODE);
-    }
-
-    @Test
     void 코드_동시_교환은_한_요청만_성공한다() throws Exception {
         var first = prepareCode();
         store.exchange(first, "code", VERIFIER, "previous-child", "previous-refresh");

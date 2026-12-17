@@ -33,7 +33,6 @@ import org.sopt.hashi.user.collection.dto.SaveRestaurantRequest;
 import org.sopt.hashi.user.collection.dto.UpdateRestaurantCollectionRequest;
 import org.sopt.hashi.user.collection.service.SavedRestaurantEnricher.ThumbnailProjection;
 import org.sopt.hashi.user.domain.UserRepository;
-import org.sopt.hashi.user.service.StoreReviewRestaurants;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -126,15 +125,14 @@ public class RestaurantCollectionService {
             return new RestaurantCollectionListResponse(List.of(), totalCount, null, false);
         }
         // (컬렉션 ID, 저장된 식당 리스트)로 savedByCollection에 저장
-        Map<Long, List<Long>> savedByCollection = currentUserProvider.isStoreReview()
-                ? Map.of(collections.getFirst().getId(), StoreReviewRestaurants.ids(restaurantPort))
-                : savedRestaurantRepository.findAllByCollection_IdInOrderByIdAsc(
-                        collections.stream().map(RestaurantCollection::getId).toList()).stream()
-                        .collect(Collectors.groupingBy(saved -> saved.getCollection().getId(),
-                                Collectors.mapping(SavedRestaurant::getRestaurantId, Collectors.toList())));
+        Map<Long, List<SavedRestaurant>> savedByCollection = savedRestaurantRepository
+                .findAllByCollection_IdInOrderByIdAsc(collections.stream().map(RestaurantCollection::getId).toList())
+                .stream()
+                .collect(Collectors.groupingBy(saved -> saved.getCollection().getId()));
         // RestaurantPort로 표시 가능한 식당의 카드 정보를 한 번에 조회
         Map<Long, RestaurantCardInfo> cards = enricher.findActiveCards(savedByCollection.values().stream()
                 .flatMap(List::stream)
+                .map(SavedRestaurant::getRestaurantId)
                 .collect(Collectors.toSet()));
         Map<Long, List<RestaurantCardInfo>> activeByCollection = collections.stream()
                 .collect(Collectors.toMap(RestaurantCollection::getId, collection ->
@@ -149,7 +147,8 @@ public class RestaurantCollectionService {
                     List<RestaurantCardInfo> active = activeByCollection.get(collection.getId());
                     Boolean saved = restaurantId == null
                             ? null
-                            : savedByCollection.getOrDefault(collection.getId(), List.of()).contains(restaurantId);
+                            : savedByCollection.getOrDefault(collection.getId(), List.of()).stream()
+                                    .anyMatch(item -> item.getRestaurantId().equals(restaurantId));
                     return new RestaurantCollectionSummaryResponse(
                             collection.getId(), collection.getName(), collection.getColor().value(),
                             collection.getVisibility().value(), active.size(),
@@ -308,10 +307,9 @@ public class RestaurantCollectionService {
     }
 
     private RestaurantCollectionResponse toResponse(RestaurantCollection collection, boolean owner) {
-        List<Long> saved = owner && currentUserProvider.isStoreReview()
-                ? StoreReviewRestaurants.ids(restaurantPort)
-                : collection.getSavedRestaurants().stream().map(SavedRestaurant::getRestaurantId).toList();
-        Map<Long, RestaurantCardInfo> cards = enricher.findActiveCards(saved);
+        List<SavedRestaurant> saved = collection.getSavedRestaurants();
+        Map<Long, RestaurantCardInfo> cards = enricher.findActiveCards(
+                saved.stream().map(SavedRestaurant::getRestaurantId).collect(Collectors.toSet()));
         List<RestaurantCardInfo> active = activeCards(saved, cards);
         ThumbnailProjection thumbnails = enricher.loadThumbnails(coverCandidates(active));
         return new RestaurantCollectionResponse(
@@ -327,9 +325,9 @@ public class RestaurantCollectionService {
     }
 
     /** 저장 순서(id 오름차순)를 유지하며 표시 가능한 식당만 남긴다. */
-    private List<RestaurantCardInfo> activeCards(List<Long> saved, Map<Long, RestaurantCardInfo> cards) {
+    private List<RestaurantCardInfo> activeCards(List<SavedRestaurant> saved, Map<Long, RestaurantCardInfo> cards) {
         return saved.stream()
-                .map(cards::get)
+                .map(item -> cards.get(item.getRestaurantId()))
                 .filter(Objects::nonNull)
                 .toList();
     }
