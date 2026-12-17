@@ -34,6 +34,14 @@ class StoreReviewProvisionerTest {
     }
 
     @Test
+    void 기존_심사_회원이_비활성이면_새_회원으로_대체하지_않는다() {
+        when(identities.findUserId(AuthProvider.STORE_REVIEW, "primary")).thenReturn(Optional.of(42L));
+        when(members.prepare(42L)).thenReturn(0L);
+        assertThatThrownBy(() -> subject.prepare(true))
+                .hasFieldOrPropertyWithValue("errorCode", AuthErrorCode.APP_AUTH_UNAVAILABLE);
+    }
+
+    @Test
     void 이미_연결된_회원과_다른_번호로_로그인할_수_없다() {
         when(identities.findUserId(AuthProvider.STORE_REVIEW, "primary")).thenReturn(Optional.of(42L));
         when(members.prepare(42L)).thenReturn(43L);
