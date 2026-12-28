@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.sopt.hashi.media.ImageReference;
@@ -15,6 +16,7 @@ import org.sopt.hashi.user.AdminUserSortType;
 import org.sopt.hashi.user.UserInfo;
 import org.sopt.hashi.user.UserPort;
 import org.sopt.hashi.user.UserProfileInfo;
+import org.sopt.hashi.user.block.service.UserBlockService;
 import org.sopt.hashi.user.domain.User;
 import org.sopt.hashi.user.domain.UserRepository;
 import org.springframework.data.domain.Page;
@@ -37,10 +39,12 @@ class UserPortImpl implements UserPort {
 
     private final UserRepository userRepository;
     private final FileStorage fileStorage;
+    private final UserBlockService userBlockService;
 
-    UserPortImpl(UserRepository userRepository, FileStorage fileStorage) {
+    UserPortImpl(UserRepository userRepository, FileStorage fileStorage, UserBlockService userBlockService) {
         this.userRepository = userRepository;
         this.fileStorage = fileStorage;
+        this.userBlockService = userBlockService;
     }
 
     @Override
@@ -53,6 +57,17 @@ class UserPortImpl implements UserPort {
     @Transactional(propagation = Propagation.MANDATORY)
     public boolean lockActiveUser(Long userId) {
         return userRepository.findByIdForUpdate(userId).isPresent();
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public boolean blockUser(Long blockerUserId, Long blockedUserId) {
+        return userBlockService.block(blockerUserId, blockedUserId);
+    }
+
+    @Override
+    public Set<Long> findBlockRelatedUserIds(Long viewerUserId) {
+        return userBlockService.findBlockRelatedUserIds(viewerUserId);
     }
 
     @Override

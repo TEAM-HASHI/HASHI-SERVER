@@ -39,6 +39,7 @@ public class SwaggerAuthorizationCustomizer implements GlobalOpenApiCustomizer {
      */
     private boolean requiresAuthentication(String path, PathItem.HttpMethod method) {
         boolean isAuthenticatedUnderPublicPath = pathMatcher.match(SecurityConfig.AUTH_ME_PATH, path)
+                || pathMatcher.match(SecurityConfig.WEBVIEW_CODE_PATH, path)
                 || pathMatcher.match(SecurityConfig.MAGAZINE_LIKE_PATH, path);
         if (isAuthenticatedUnderPublicPath) {
             return true;
@@ -52,7 +53,9 @@ public class SwaggerAuthorizationCustomizer implements GlobalOpenApiCustomizer {
         boolean isPublicTermsRead = method == PathItem.HttpMethod.GET
                 && Arrays.stream(SecurityConfig.TERMS_PUBLIC_GET_PATHS)
                         .anyMatch(publicPath -> pathMatcher.match(publicPath, path));
-        if (isPublicCollectionRead || isPublicNoticeRead || isPublicTermsRead) {
+        boolean isPublicNotificationDevice = Arrays.stream(SecurityConfig.NOTIFICATION_DEVICE_PUBLIC_PATHS)
+                .anyMatch(publicPath -> pathMatcher.match(publicPath, path));
+        if (isPublicCollectionRead || isPublicNoticeRead || isPublicTermsRead || isPublicNotificationDevice) {
             return false;
         }
         return Arrays.stream(SecurityConfig.PUBLIC_PATHS)

@@ -1,4 +1,5 @@
 package org.sopt.hashi.auth.internal.security;
+import org.sopt.hashi.auth.internal.StoreReviewProperties;
 import org.sopt.hashi.auth.internal.kakao.KakaoProperties;
 import org.sopt.hashi.auth.internal.jwt.JwtProperties;
 
@@ -27,7 +28,8 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
  */
 @Configuration
 @EnableWebSecurity
-@EnableConfigurationProperties({JwtProperties.class, KakaoProperties.class, CorsProperties.class})
+@EnableConfigurationProperties({JwtProperties.class, StoreReviewProperties.class, KakaoProperties.class, CorsProperties.class,
+        org.sopt.hashi.auth.internal.kakao.KakaoAppProperties.class})
 public class SecurityConfig {
 
     private static final String ONBOARDING_PATH = "/api/v1/users/onboarding";
@@ -35,6 +37,7 @@ public class SecurityConfig {
     private static final String PROFILE_AVAILABILITY_PATH = "/api/v1/users/availability";
     /** 내 인증 정보 조회 — /api/v1/auth/**(permitAll) 아래에 있지만 인증이 필요해 예외로 먼저 매칭한다. */
     static final String AUTH_ME_PATH = "/api/v1/auth/me";
+    static final String WEBVIEW_CODE_PATH = "/api/v1/auth/webview/code";
     /** presigned URL 발급 — 온보딩(프로필 사진 업로드) 단계에서도 필요해 임시 권한까지 허용한다. */
     private static final String UPLOAD_PATH = "/api/v1/uploads/**";
     /** 매거진 좋아요 — /api/v1/magazines/**(permitAll) 아래에 있지만 회원 전용이라 예외로 먼저 매칭한다. */
@@ -47,6 +50,14 @@ public class SecurityConfig {
      */
     static final String[] TERMS_PUBLIC_GET_PATHS = {"/api/v1/terms", "/api/v1/terms/*"};
     static final String[] NOTICE_PUBLIC_GET_PATHS = {"/api/v1/notices", "/api/v1/notices/*"};
+    /**
+     * 기기별 알림 수신 설정(#311) — 비로그인 기기도 설정을 등록·조회·변경한다. 요청 주체는 토큰이 아니라
+     * 설치 ID 헤더로 식별하며, 로그인 사용자 연결은 notification Service가 판정한다.
+     */
+    static final String[] NOTIFICATION_DEVICE_PUBLIC_PATHS = {
+            "/api/v1/notification-devices/me",
+            "/api/v1/notification-devices/me/**"
+    };
     static final String[] COLLECTION_PUBLIC_GET_PATHS = {
             "/api/v1/collections/*",
             "/api/v1/collections/*/restaurants",
@@ -86,13 +97,16 @@ public class SecurityConfig {
                         // 클라 진입 라우팅용 상태 조회라 온보딩 임시 토큰도 허용한다(auth.md §4의 명시적 예외) —
                         // 응답은 subjectId·role이며, 온보딩만 subject(kakaoId)를 노출하지 않아 subjectId가 null이다.
                         .requestMatchers(AUTH_ME_PATH).hasAnyRole("USER", "ADMIN", "ONBOARDING")
+                        .requestMatchers(WEBVIEW_CODE_PATH).hasRole("USER")
                         // 매거진 조회는 공개지만 좋아요는 회원만 — permitAll(/api/v1/magazines/**)보다 먼저 매칭한다.
                         .requestMatchers(MAGAZINE_LIKE_PATH).hasRole("USER")
                         .requestMatchers(PUBLIC_PATHS).permitAll()
+                        .requestMatchers(NOTIFICATION_DEVICE_PUBLIC_PATHS).permitAll()
                         .requestMatchers(HttpMethod.GET, COLLECTION_PUBLIC_GET_PATHS).permitAll()
                         .requestMatchers(HttpMethod.GET, NOTICE_PUBLIC_GET_PATHS).permitAll()
                         .requestMatchers(HttpMethod.GET, TERMS_PUBLIC_GET_PATHS).permitAll()
-                        .requestMatchers(ONBOARDING_PATH).hasRole("ONBOARDING")
+                        .requestMatchers(ONBOARDING_PATH, ONBOARDING_PATH + "/invite-code/validate",
+                                ONBOARDING_PATH + "/phone/challenges", ONBOARDING_PATH + "/phone/confirm").hasRole("ONBOARDING")
                         .requestMatchers(PROFILE_AVAILABILITY_PATH).hasAnyRole("USER", "ONBOARDING")
                         .requestMatchers(UPLOAD_PATH).hasAnyRole("USER", "ADMIN", "ONBOARDING")
                         .requestMatchers(MEDIA_PATH).hasAnyRole("USER", "ADMIN", "ONBOARDING")

@@ -2,10 +2,10 @@
 <configuration>
     <!-- Geocoding transport: wire/header/request logs may contain the server key and raw address. -->
     <logger name="org.apache.hc.client5.http" level="OFF"/>
-    <!-- dev·prod: 콘솔 JSON — 도커 로그로 남아 Promtail이 수집한다. MDC(requestId·userId)가 JSON 필드로 포함된다 -->
+    <!-- dev·prod 콘솔은 허용한 진단 필드만 수집기에 전달한다. -->
     <springProfile name="dev | prod">
         <appender name="CONSOLE_JSON" class="ch.qos.logback.core.ConsoleAppender">
-            <encoder class="net.logstash.logback.encoder.LogstashEncoder"/>
+            <encoder class="org.sopt.hashi.shared.logging.SafeJsonEncoder"/>
         </appender>
         <root level="INFO">
             <appender-ref ref="CONSOLE_JSON"/>
@@ -13,7 +13,7 @@
     </springProfile>
 
     <!-- local: 읽기 좋은 콘솔 + Loki 파이프라인 검증용 JSON 파일(logs/app.json — Promtail이 tail) -->
-    <springProfile name="local">
+    <springProfile name="local &amp; !dev &amp; !prod">
         <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
             <encoder>
                 <pattern>%d{HH:mm:ss.SSS} %highlight(%-5level) [%thread] [rid=%X{requestId:-}] [uid=%X{userId:-}] %cyan(%logger{36}) - %msg%n</pattern>

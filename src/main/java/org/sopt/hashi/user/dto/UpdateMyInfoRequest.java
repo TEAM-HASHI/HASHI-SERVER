@@ -21,7 +21,8 @@ public record UpdateMyInfoRequest(
         @Size(max = 20, message = "영문 이름은 20자 이내입니다") String nameEng,
         @Schema(description = "생년월일(선택)", example = "1998-01-01")
         @Past(message = "생년월일은 과거 날짜여야 합니다") LocalDate birthDate,
-        @Schema(description = "연락처(선택) — 하이픈 없이 숫자 10~11자리", example = "01078757856")
+        @Schema(description = "연락처(선택) — 하이픈 없이 숫자 10~11자리. 회원 번호 인증이 켜져 있으면 저장된 번호와 다른 값은 "
+                + "인증을 마친 010 번호 11자리만 저장된다", example = "01078757856")
         @Pattern(regexp = "^0\\d{9,10}$", message = "연락처는 하이픈 없이 숫자 10~11자리로 입력해주세요") String phone,
         @Schema(description = "이메일(선택)", example = "hashi@example.com")
         @Pattern(regexp = "(?sU).*\\S.*", message = "이메일은 공백일 수 없습니다")

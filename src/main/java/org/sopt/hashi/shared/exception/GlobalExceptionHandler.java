@@ -9,6 +9,7 @@ import org.sopt.hashi.shared.error.BusinessException;
 import org.sopt.hashi.shared.error.CommonErrorCode;
 import org.sopt.hashi.shared.error.ErrorCode;
 import org.sopt.hashi.shared.response.ErrorResponse;
+import org.slf4j.event.Level;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.ResponseEntity;
@@ -35,9 +36,7 @@ public class GlobalExceptionHandler {
             BusinessException e,
             HttpServletRequest request) {
         ErrorCode code = e.getErrorCode();
-        // 예상된 흐름(4xx)이라 스택트레이스는 남기지 않는다 — 에러코드별 발생 빈도·패턴 관측용
-        log.warn("Business exception. code={} status={} uri={}",
-                code.getCode(), code.getStatus().value(), request.getRequestURI());
+        logError(code, e);
         return ResponseEntity.status(code.getStatus())
                 .body(ErrorResponse.of(code, request.getRequestURI()));
     }
@@ -48,11 +47,20 @@ public class GlobalExceptionHandler {
         List<ErrorResponse.FieldError> errors = e.getBindingResult().getFieldErrors().stream()
                 .map(fieldError -> new ErrorResponse.FieldError(
                         fieldError.getField(),
-                        fieldError.getRejectedValue(),
+                        safeRejectedValue(fieldError),
                         fieldError.getDefaultMessage()))
                 .toList();
         return ResponseEntity.status(CommonErrorCode.INVALID_INPUT.getStatus())
                 .body(ErrorResponse.of(CommonErrorCode.INVALID_INPUT, request.getRequestURI(), errors));
+    }
+
+    private Object safeRejectedValue(org.springframework.validation.FieldError error) {
+        String field = error.getField().toLowerCase(java.util.Locale.ROOT);
+        if (field.contains("token") || field.contains("password") || field.contains("secret")
+                || field.endsWith("code") || field.contains("verifier")) {
+            return null;
+        }
+        return error.getRejectedValue();
     }
     // 존재하지 않는 경로 (404) — 프레임워크 예외라 클라 실수, 스택트레이스 로깅 불필요
     @ExceptionHandler(NoResourceFoundException.class)
@@ -128,7 +136,7 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ErrorResponse> handleOptimisticLockConflict(
             OptimisticLockingFailureException e,
             HttpServletRequest request) {
-        log.warn("Optimistic lock conflict at {}", request.getRequestURI(), e);
+        logError(CommonErrorCode.CONFLICT, e);
         return ResponseEntity.status(CommonErrorCode.CONFLICT.getStatus())
                 .body(ErrorResponse.of(CommonErrorCode.CONFLICT, request.getRequestURI()));
     }
@@ -137,8 +145,23 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ErrorResponse> handleException(
             Exception e,
             HttpServletRequest request) {
-        log.error("Unhandled exception at {}", request.getRequestURI(), e);
+        logError(CommonErrorCode.INTERNAL, e);
         return ResponseEntity.status(CommonErrorCode.INTERNAL.getStatus())
                 .body(ErrorResponse.of(CommonErrorCode.INTERNAL, request.getRequestURI()));
+    }
+
+    private void logError(ErrorCode code, Exception exception) {
+        var event = log.atLevel(code.getStatus().is5xxServerError() ? Level.ERROR : Level.WARN)
+                .addKeyValue("event", "http_error")
+                .addKeyValue("errorCode", code.getCode())
+                .addKeyValue("status", code.getStatus().value())
+                .addKeyValue("exceptionType", exception.getClass().getSimpleName());
+        for (var frame : exception.getStackTrace()) {
+            if (frame.getClassName().startsWith("org.sopt.hashi.")) {
+                event.addKeyValue("exceptionOrigin", frame.getClassName() + "." + frame.getMethodName());
+                break;
+            }
+        }
+        event.log("요청 처리 실패");
     }
 }

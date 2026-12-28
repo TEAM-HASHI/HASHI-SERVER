@@ -69,14 +69,16 @@ public class KakaoOAuthClient {
             if (e.getStatusCode().value() == HttpStatus.TOO_MANY_REQUESTS.value()) {
                 // 카카오 측 실패는 응답 코드(AUTH-xxx)만으로 원인을 알 수 없어 카카오가 준 상태를 남긴다
                 // (4xx 인가 코드 오류는 클라 실수라 GlobalExceptionHandler의 기록으로 충분)
-                log.warn("카카오 API 레이트리밋. status={}", e.getStatusCode().value());
+                log.atWarn().addKeyValue("event", "auth_provider_failed")
+                        .addKeyValue("status", e.getStatusCode().value()).log("카카오 API 레이트리밋");
                 throw new BusinessException(AuthErrorCode.KAKAO_SERVER_ERROR, e);
             }
             // 그 외 4xx — 인가 코드가 잘못됐거나 만료됨
             throw new BusinessException(AuthErrorCode.KAKAO_AUTH_FAILED, e);
         } catch (RestClientException e) {
             // 5xx·타임아웃·연결 실패 등 카카오 측 문제 — 통신 불가(502)로 구분한다
-            log.warn("카카오 API 통신 실패. cause={}", e.getMessage());
+            log.atWarn().addKeyValue("event", "auth_provider_failed")
+                    .addKeyValue("exceptionType", e.getClass().getSimpleName()).log("카카오 API 통신 실패");
             throw new BusinessException(AuthErrorCode.KAKAO_SERVER_ERROR, e);
         }
     }

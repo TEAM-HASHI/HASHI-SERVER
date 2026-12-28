@@ -54,6 +54,11 @@ jobs:
           distribution: temurin
           java-version: "21"
           cache: gradle
+          cache-jdk: false
+          cache-path: |
+            ~/.gradle/caches/modules-2/files-*
+            ~/.gradle/caches/modules-2/metadata-*
+          cache-read-only: true
 
       - name: Verify backfill and migration contracts
         run: >-

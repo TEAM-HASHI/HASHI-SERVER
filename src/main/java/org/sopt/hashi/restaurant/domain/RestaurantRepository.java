@@ -43,6 +43,9 @@ public interface RestaurantRepository extends JpaRepository<Restaurant, Long>, J
 
     List<Restaurant> findAllByIdInAndDeletedFalse(Collection<Long> ids);
 
+    @Query("select r.id from Restaurant r where r.id in :ids and r.deleted = false")
+    List<Long> findActiveIds(@Param("ids") Collection<Long> ids);
+
     long countByIdInAndDeletedFalse(Collection<Long> ids);
 
     // 어드민 등록·수정 중복 검사(#230) — 비교는 컬럼 collation(utf8mb4_unicode_ci)을 따른다(대소문자·끝 공백 무시)
@@ -187,12 +190,15 @@ public interface RestaurantRepository extends JpaRepository<Restaurant, Long>, J
                     or (
                         :cursorMain = false
                         and m.main = false
-                        and m.id < :cursorId
+                        and (
+                            m.name > :cursorName
+                            or (m.name = :cursorName and m.id < :cursorId)
+                        )
                     )
                 )
             order by
                 case when m.main = true then 0 else 1 end asc,
-                case when m.main = true then m.name else '' end asc,
+                m.name asc,
                 m.id desc
             """)
     List<RestaurantMenu> findMenusByRestaurantId(

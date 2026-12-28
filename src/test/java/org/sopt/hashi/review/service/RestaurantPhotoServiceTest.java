@@ -4,11 +4,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.verifyNoInteractions;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -21,6 +23,7 @@ import org.sopt.hashi.restaurant.RestaurantPhotoSourceInfo;
 import org.sopt.hashi.restaurant.RestaurantPort;
 import org.sopt.hashi.review.domain.RestaurantPhotoFilter;
 import org.sopt.hashi.review.domain.ReviewPhotoRepository;
+import org.sopt.hashi.review.dto.RestaurantPhotosResponse;
 import org.sopt.hashi.shared.error.BusinessException;
 import org.sopt.hashi.shared.storage.FileStorage;
 
@@ -29,16 +32,22 @@ class RestaurantPhotoServiceTest {
     private final ReviewPhotoRepository reviews = mock(ReviewPhotoRepository.class);
     private final MediaPort media = mock(MediaPort.class);
     private final FileStorage storage = mock(FileStorage.class);
-    private final RestaurantPhotoService service = new RestaurantPhotoService(restaurants, reviews, media, storage);
+    private final ReviewViewerScope viewerScope = mock(ReviewViewerScope.class);
+    private final RestaurantPhotoService service = new RestaurantPhotoService(restaurants, reviews, media, storage,
+            viewerScope);
+
+    {
+        when(viewerScope.current()).thenReturn(ReviewViewerScope.Viewer.ANONYMOUS);
+    }
 
     @Test
     void 리뷰_asset은_DETAIL로_bulk조회하고_누락된_슬롯도_원본없이_유지한다() {
         UUID readyId = UUID.randomUUID();
         UUID missingId = UUID.randomUUID();
         when(restaurants.existsActiveById(1L)).thenReturn(true);
-        when(reviews.count(1L, false, List.of())).thenReturn(2L);
-        when(reviews.count(1L, true, List.of())).thenReturn(2L);
-        when(reviews.find(1L, false, List.of(), null, 21)).thenReturn(List.of(
+        when(reviews.count(1L, Set.of(), false, List.of())).thenReturn(2L);
+        when(reviews.count(1L, Set.of(), true, List.of())).thenReturn(2L);
+        when(reviews.find(1L, Set.of(), false, List.of(), null, 21)).thenReturn(List.of(
                 new ReviewPhotoRepository.Photo(10L, null, readyId,
                         new ReviewPhotoRepository.Position(null, 5L, 0, 10L)),
                 new ReviewPhotoRepository.Photo(11L, "private-key", missingId,
@@ -54,6 +63,10 @@ class RestaurantPhotoServiceTest {
         assertThat(response.photos().getFirst().image().role()).isEqualTo(MediaImageRole.REVIEW_DETAIL);
         assertThat(response.photos().get(1).imageUrl()).isNull();
         assertThat(response.photos().get(1).image()).isNull();
+        // 리뷰 사진은 상세보기 조회에 쓸 원본 리뷰 ID와 리뷰 사진 ID를 함께 내려준다
+        assertThat(response.photos()).extracting(RestaurantPhotosResponse.Photo::reviewId).containsOnly(5L);
+        assertThat(response.photos()).extracting(RestaurantPhotosResponse.Photo::reviewImageId)
+                .containsExactly(10L, 11L);
         org.mockito.Mockito.verify(media).findImages(List.of(request,
                 new MediaImageRequest(missingId, MediaImageRole.REVIEW_DETAIL)));
         verifyNoInteractions(storage);
@@ -104,6 +117,24 @@ class RestaurantPhotoServiceTest {
             assertThat(result.photos().getFirst().image().status()).isEqualTo(status);
         }
         verifyNoInteractions(storage);
+    }
+
+    @Test
+    void 회원_조회자의_차단_관계_작성자를_리뷰_사진_조회에서_제외한다() {
+        when(viewerScope.current()).thenReturn(new ReviewViewerScope.Viewer(7L, Set.of(9L)));
+        when(restaurants.existsActiveById(1L)).thenReturn(true);
+        when(reviews.count(1L, Set.of(9L), false, List.of())).thenReturn(0L);
+        when(reviews.count(1L, Set.of(9L), true, List.of())).thenReturn(0L);
+        when(reviews.find(1L, Set.of(9L), false, List.of(), null, 21)).thenReturn(List.of());
+
+        var result = service.getPhotos(1, RestaurantPhotoFilter.REVIEW, null);
+
+        assertThat(result.totalCount()).isZero();
+        assertThat(result.photos()).isEmpty();
+        // 기본값 응답과 구분되도록 모든 리뷰 사진 조회가 차단 집합을 받았는지 직접 확인한다
+        verify(reviews).count(1L, Set.of(9L), false, List.of());
+        verify(reviews).count(1L, Set.of(9L), true, List.of());
+        verify(reviews).find(1L, Set.of(9L), false, List.of(), null, 21);
     }
 
     @Test

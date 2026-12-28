@@ -18,8 +18,7 @@ public record RestaurantCursor(
         }
         switch (sort) {
             case BASIC -> validateBasicCursor(rating, reviewCount);
-            case POPULAR -> validatePopularCursor(rating, reviewCount);
-            case RATING -> validateRatingCursor(rating, reviewCount);
+            case POPULAR, RATING -> validateRankedCursor(rating, reviewCount);
         }
     }
 
@@ -29,15 +28,9 @@ public record RestaurantCursor(
         }
     }
 
-    private static void validatePopularCursor(BigDecimal rating, Long reviewCount) {
+    private static void validateRankedCursor(BigDecimal rating, Long reviewCount) {
         if (rating == null || reviewCount == null) {
-            throw new IllegalArgumentException("Popular cursor must contain review count and rating");
-        }
-    }
-
-    private static void validateRatingCursor(BigDecimal rating, Long reviewCount) {
-        if (rating == null || reviewCount != null) {
-            throw new IllegalArgumentException("Rating cursor must contain only rating");
+            throw new IllegalArgumentException("Ranked cursor must contain review count and rating");
         }
     }
 }

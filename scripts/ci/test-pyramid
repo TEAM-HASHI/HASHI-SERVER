@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Count the working tree, including untracked tests, against HEAD or a supplied base.
+set -euo pipefail
+
+if (( $# > 1 )); then
+  echo "Usage: scripts/ci/test-pyramid [base-ref]" >&2
+  exit 2
+fi
+
+cd "$(git rev-parse --show-toplevel)"
+base_commit=$(git rev-parse --verify --end-of-options "${1:-HEAD}^{commit}")
+snapshot=$(mktemp -d)
+trap 'rm -rf "$snapshot"' EXIT
+git archive "$base_commit" src/test/java | tar -x -C "$snapshot"
+
+if git cat-file -e "$base_commit:scripts/ci/TestPyramid.java" 2>/dev/null; then
+  java scripts/ci/TestPyramid.java "$snapshot/src/test/java"
+else
+  java scripts/ci/TestPyramid.java "$snapshot/src/test/java" --initial-baseline
+fi

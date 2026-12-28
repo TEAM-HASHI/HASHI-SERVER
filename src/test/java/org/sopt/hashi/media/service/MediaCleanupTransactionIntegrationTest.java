@@ -10,10 +10,6 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
-import java.sql.Connection;
-import java.sql.DriverManager;
-import java.sql.ResultSet;
-import java.sql.Statement;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -72,9 +68,10 @@ import org.sopt.hashi.media.internal.storage.MediaOriginalStorage;
 import org.sopt.hashi.media.internal.storage.OriginalObjectMetadata;
 import org.sopt.hashi.shared.error.BusinessException;
 import org.sopt.hashi.shared.storage.FileStorage;
+import org.sopt.testsupport.MySqlLockWaits;
+import org.sopt.testsupport.SharedMySql;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.auditing.DateTimeProvider;
@@ -88,11 +85,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.IllegalTransactionStateException;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.testcontainers.containers.MySQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
-@Testcontainers
 @ApplicationModuleTest
 @Import(MediaCleanupTransactionIntegrationTest.Infrastructure.class)
 @TestPropertySource(properties = {
@@ -107,15 +100,13 @@ import org.testcontainers.junit.jupiter.Testcontainers;
         "hashi.storage.cloudfront-domain=https://cdn.hashi.test"
 })
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
+@SharedMySql
 class MediaCleanupTransactionIntegrationTest {
-
     private static final Instant START = Instant.parse("2026-09-04T12:00:00Z");
     private static final String CHECKSUM = "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=";
 
-    @Container
-    @ServiceConnection
-    private static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.4")
-            .withDatabaseName("hashi_cleanup").withUsername("hashi").withPassword("hashi");
+    @Autowired
+    private MySqlLockWaits lockWaits;
 
     @Autowired
     private MediaCleanupService cleanup;
@@ -379,7 +370,7 @@ class MediaCleanupTransactionIntegrationTest {
         awaitLatch(changed);
         Future<MediaCleanupOutcome> purge = executor.submit(() -> cleanup.clean(candidate(asset)));
         try {
-            awaitAssetLockWait();
+            lockWaits.awaitOn("image_asset");
             assertThat(purge.isDone()).isFalse();
         } finally {
             release.countDown();
@@ -402,7 +393,7 @@ class MediaCleanupTransactionIntegrationTest {
         Future<?> claim = executor.submit(() -> assertMediaFailure(() -> transactionTemplate.executeWithoutResult(
                 status -> mediaPort.reconcileBindings(List.of(use(asset)), List.of()))));
         try {
-            awaitAssetLockWait();
+            lockWaits.awaitOn("image_asset");
             assertThat(claim.isDone()).isFalse();
         } finally {
             release.countDown();
@@ -428,7 +419,7 @@ class MediaCleanupTransactionIntegrationTest {
                                 "source-v1", "etag", "image/jpeg", 1024))
         )));
         try {
-            awaitAssetLockWait();
+            lockWaits.awaitOn("image_asset");
             assertThat(complete.isDone()).isFalse();
         } finally {
             release.countDown();
@@ -459,7 +450,7 @@ class MediaCleanupTransactionIntegrationTest {
         awaitLatch(changed);
         Future<MediaCleanupOutcome> purge = executor.submit(() -> cleanup.clean(candidate(asset)));
         try {
-            awaitAssetLockWait();
+            lockWaits.awaitOn("image_asset");
             clock.advance(Duration.ofDays(2));
         } finally {
             release.countDown();
@@ -486,7 +477,7 @@ class MediaCleanupTransactionIntegrationTest {
         Future<Optional<MediaPurgeWork>> purge = executor.submit(
                 () -> transactions.begin(asset.getId(), asset.getPublicId()));
         try {
-            awaitAssetLockWait();
+            lockWaits.awaitOn("image_asset");
             clock.advance(Duration.ofMinutes(15));
         } finally {
             release.countDown();
@@ -509,7 +500,7 @@ class MediaCleanupTransactionIntegrationTest {
                 1, digest(), "source-v1", "etag", MediaTransformFailureCode.INVALID_IMAGE_DATA);
         Future<MediaTransformResultApplication> result = executor.submit(() -> resultService.apply(failed));
         try {
-            awaitAssetLockWait();
+            lockWaits.awaitOn("image_asset");
             assertThat(result.isDone()).isFalse();
         } finally {
             release.countDown();
@@ -688,23 +679,6 @@ class MediaCleanupTransactionIntegrationTest {
     private void assertMediaFailure(Runnable action) {
         assertThatThrownBy(action::run).isInstanceOf(BusinessException.class)
                 .hasFieldOrPropertyWithValue("errorCode", MediaErrorCode.INVALID_STATE);
-    }
-
-    private void awaitAssetLockWait() throws Exception {
-        try (Connection connection = DriverManager.getConnection(MYSQL.getJdbcUrl(), "root", MYSQL.getPassword());
-             Statement statement = connection.createStatement()) {
-            await().atMost(Duration.ofSeconds(10)).pollInterval(Duration.ofMillis(50)).until(() -> {
-                try (ResultSet rows = statement.executeQuery("""
-                        SELECT COUNT(*) FROM performance_schema.data_lock_waits waits
-                        JOIN performance_schema.data_locks locks
-                          ON waits.REQUESTING_ENGINE_LOCK_ID = locks.ENGINE_LOCK_ID AND waits.ENGINE = locks.ENGINE
-                        WHERE locks.OBJECT_SCHEMA = 'hashi_cleanup' AND locks.OBJECT_NAME = 'image_asset'
-                        """)) {
-                    rows.next();
-                    return rows.getInt(1) > 0;
-                }
-            });
-        }
     }
 
     private void awaitLatch(CountDownLatch latch) {

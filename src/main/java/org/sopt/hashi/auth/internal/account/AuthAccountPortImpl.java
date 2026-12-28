@@ -1,6 +1,7 @@
 package org.sopt.hashi.auth.internal.account;
 import org.sopt.hashi.auth.internal.token.TokenBlacklist;
 import org.sopt.hashi.auth.internal.token.RefreshTokenStore;
+import org.sopt.hashi.auth.internal.token.SessionTokenStore;
 import org.sopt.hashi.auth.internal.jwt.OnboardingPrincipal;
 import org.sopt.hashi.auth.internal.jwt.AuthRoles;
 
@@ -17,7 +18,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 
 /**
  * 온보딩 컨텍스트의 소셜 계정 식별자를 회원과 연결하고, 탈퇴 회원의 계정·토큰을 정리한다.
- * 제공자 식별자(kakaoId)는 온보딩 임시 인증의 principal에서 읽으므로, user는 제공자를 알 필요가 없다.
+ * 가입 주체는 온보딩 임시 인증의 principal에서 읽으므로, user는 제공자를 알 필요가 없다.
  */
 @Component
 class AuthAccountPortImpl implements AuthAccountPort {
@@ -25,19 +26,40 @@ class AuthAccountPortImpl implements AuthAccountPort {
     private final AuthAccountService authAccountService;
     private final RefreshTokenStore refreshTokenStore;
     private final TokenBlacklist tokenBlacklist;
+    private final SessionTokenStore sessionTokenStore;
 
     AuthAccountPortImpl(AuthAccountService authAccountService,
                         RefreshTokenStore refreshTokenStore,
-                        TokenBlacklist tokenBlacklist) {
+                        TokenBlacklist tokenBlacklist, SessionTokenStore sessionTokenStore) {
         this.authAccountService = authAccountService;
         this.refreshTokenStore = refreshTokenStore;
         this.tokenBlacklist = tokenBlacklist;
+        this.sessionTokenStore = sessionTokenStore;
     }
 
     @Override
     public void linkOnboardingAccount(Long userId) {
-        // 현재 provider는 카카오뿐이다. 제공자가 늘어나면 온보딩 토큰에 provider를 실어 이 값을 결정한다.
-        authAccountService.link(AuthProvider.KAKAO, String.valueOf(currentOnboardingKakaoId()), userId);
+        OnboardingPrincipal principal = currentOnboarding();
+        if (principal.isApple()) {
+            authAccountService.completeApple(-principal.actorId(), userId);
+        } else {
+            authAccountService.link(AuthProvider.KAKAO, principal.actorId().toString(), userId);
+        }
+    }
+
+    @Override
+    public boolean isAppOnboarding() {
+        return currentOnboarding().app();
+    }
+
+    @Override
+    public String onboardingSessionId() {
+        currentOnboarding();
+        Object tokenId = SecurityContextHolder.getContext().getAuthentication().getDetails();
+        if (tokenId instanceof String id && !id.isBlank()) {
+            return id;
+        }
+        throw new BusinessException(CommonErrorCode.UNAUTHORIZED);
     }
 
     /**
@@ -55,17 +77,21 @@ class AuthAccountPortImpl implements AuthAccountPort {
             public void afterCompletion(int status) {
                 if (status == STATUS_ROLLED_BACK) {
                     tokenBlacklist.unblockUser(userId, marker);
+                } else if (status == STATUS_COMMITTED) {
+                    tokenBlacklist.confirmWithdrawal(userId, marker);
                 }
+                // An unknown outcome keeps the handoff blocked until the transaction is reconciled.
             }
         });
+        sessionTokenStore.revokeAll(userId);
     }
 
-    /** 온보딩 임시 인증(OnboardingPrincipal)의 kakaoId를 읽는다. 그 외 컨텍스트면 거부한다. */
-    private Long currentOnboardingKakaoId() {
+    /** 가입 전용 인증만 허용한다. */
+    private OnboardingPrincipal currentOnboarding() {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
-        if (authentication == null || !(authentication.getPrincipal() instanceof OnboardingPrincipal(Long kakaoId))) {
+        if (authentication == null || !(authentication.getPrincipal() instanceof OnboardingPrincipal principal)) {
             throw new BusinessException(CommonErrorCode.UNAUTHORIZED);
         }
-        return kakaoId;
+        return principal;
     }
 }

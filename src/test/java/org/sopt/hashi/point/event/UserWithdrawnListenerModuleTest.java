@@ -9,8 +9,8 @@ import org.sopt.hashi.point.domain.PointTransactionRepository;
 import org.sopt.hashi.point.domain.PointTransactionType;
 import org.sopt.hashi.point.service.PointService;
 import org.sopt.hashi.user.UserWithdrawnEvent;
+import org.sopt.testsupport.SharedMySql;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.modulith.test.ApplicationModuleTest;
@@ -18,8 +18,6 @@ import org.springframework.modulith.test.Scenario;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
-import org.testcontainers.containers.MySQLContainer;
-import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 /**
@@ -37,16 +35,10 @@ import org.testcontainers.junit.jupiter.Testcontainers;
         "hashi.storage.cloudfront-domain=https://cdn.hashi.test"
 })
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
+@SharedMySql
 class UserWithdrawnListenerModuleTest {
 
     private static final Long USER_ID = 7L;
-
-    @Container
-    @ServiceConnection
-    private static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.4")
-            .withDatabaseName("hashi_point")
-            .withUsername("hashi")
-            .withPassword("hashi");
 
     @Autowired
     private PointService pointService;

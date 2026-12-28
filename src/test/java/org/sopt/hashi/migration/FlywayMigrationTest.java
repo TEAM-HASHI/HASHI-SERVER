@@ -4,33 +4,33 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.sql.Connection;
-import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import javax.sql.DataSource;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.FlywayException;
 import org.flywaydb.core.api.MigrationVersion;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.testcontainers.containers.MySQLContainer;
-import org.testcontainers.junit.jupiter.Container;
+import org.sopt.testsupport.MySqlSchema;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 @Testcontainers(disabledWithoutDocker = true)
 class FlywayMigrationTest {
 
-    @Container
-    private static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.4")
-            .withDatabaseName("hashi")
-            .withUsername("hashi")
-            .withPassword("hashi");
+    private DataSource database;
+
+    @BeforeEach
+    void prepareDatabase(@MySqlSchema DataSource database) {
+        this.database = database;
+    }
 
     @Test
     void 빈_MySQL_스키마에_전체_마이그레이션을_적용한다() {
         Flyway flyway = flyway();
-        flyway.clean();
 
         flyway.migrate();
 
@@ -39,13 +39,35 @@ class FlywayMigrationTest {
     }
 
     @Test
+    void V64는_기존_카카오_계정을_보존하고_Apple_식별자를_대소문자까지_구별한다() throws SQLException {
+        Flyway previous = Flyway.configure()
+                .dataSource(database)
+                .target("63").load();
+        previous.migrate();
+        execute("INSERT INTO auth_account (user_id, provider, provider_user_id) VALUES (1, 'KAKAO', '123')");
+
+        flyway().migrate();
+        execute("""
+                INSERT INTO auth_account (user_id, provider, provider_user_id) VALUES
+                    (2, 'APPLE', CONCAT(REPEAT('a', 254), 'X')),
+                    (3, 'APPLE', CONCAT(REPEAT('a', 254), 'x'))
+                """);
+
+        assertThat(rows("SELECT user_id FROM auth_account WHERE provider = 'KAKAO' AND provider_user_id = '123'"))
+                .containsExactly(List.of("1"));
+        assertThat(rows("""
+                SELECT user_id FROM auth_account
+                 WHERE provider = 'APPLE' AND provider_user_id = CONCAT(REPEAT('a', 254), 'X')
+                """)).containsExactly(List.of("2"));
+    }
+
+    @Test
     void V37의_식당과_컬렉션을_보존하고_지도_외부호출은_비활성으로_추가한다() throws SQLException {
         Flyway throughV37 = Flyway.configure()
-                .dataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword())
+                .dataSource(database)
                 .locations("classpath:db/migration")
                 .target(MigrationVersion.fromVersion("37"))
-                .cleanDisabled(false).load();
-        throughV37.clean();
+                .load();
         throughV37.migrate();
         execute("""
                 INSERT INTO restaurant (id, name, local_name, address, area, genre, food_category,
@@ -106,14 +128,12 @@ class FlywayMigrationTest {
     void V17은_예상하지_않은_PROCESSING_row가_있으면_부분_DDL_없이_실패한다()
             throws SQLException {
         Flyway throughV15 = Flyway.configure()
-                .dataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword())
+                .dataSource(database)
                 .locations("classpath:db/migration")
                 .target(MigrationVersion.fromVersion("15"))
                 .validateOnMigrate(true)
                 .baselineOnMigrate(false)
-                .cleanDisabled(false)
                 .load();
-        throughV15.clean();
         throughV15.migrate();
         insertUnexpectedProcessingRow();
 
@@ -128,14 +148,12 @@ class FlywayMigrationTest {
     @Test
     void V18과_V19는_테이블별_복구_경계를_분리한다() throws SQLException {
         Flyway throughV18 = Flyway.configure()
-                .dataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword())
+                .dataSource(database)
                 .locations("classpath:db/migration")
                 .target(MigrationVersion.fromVersion("18"))
                 .validateOnMigrate(true)
                 .baselineOnMigrate(false)
-                .cleanDisabled(false)
                 .load();
-        throughV18.clean();
         throughV18.migrate();
 
         assertThat(columnExists("restaurant_image", "image_asset_id")).isTrue();
@@ -159,11 +177,10 @@ class FlywayMigrationTest {
 
     private Flyway flyway() {
         return Flyway.configure()
-                .dataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword())
+                .dataSource(database)
                 .locations("classpath:db/migration")
                 .validateOnMigrate(true)
                 .baselineOnMigrate(false)
-                .cleanDisabled(false)
                 .load();
     }
 
@@ -260,7 +277,6 @@ class FlywayMigrationTest {
     }
 
     private Connection connection() throws SQLException {
-        return DriverManager.getConnection(
-                MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
+        return database.getConnection();
     }
 }

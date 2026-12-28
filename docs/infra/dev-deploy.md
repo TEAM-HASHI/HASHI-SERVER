@@ -3,9 +3,11 @@
 > 이 문서는 개발 서버 배포 구조와 운영 기준을 정리한다.
 > 비밀번호, 토큰, access key, private key, 공개 IP, AWS 계정 ID, DB 계정, DB 비밀번호, 내부 AWS 리소스 endpoint 값은 문서에 작성하지 않는다.
 
+`develop` 머지 후 [Build Spring for GKE](https://github.com/TEAM-HASHI/HASHI-SERVER/actions/workflows/gke-build.yml)가 이미지를 빌드한다. 개발 배포는 `k8s` 저장소의 GitHub-hosted runner가 GKE DNS 엔드포인트를 통해 수행한다. 서버 Actions 실행 요약에서 연결된 배포 실행을 확인한다. [현재 개발 배포 절차](https://github.com/TEAM-HASHI/k8s/blob/main/docs/dev-delivery.md)
+
 ---
 
-## 1. 개요
+## 1. 이전 EC2 배포 기록
 
 개발 환경은 GitHub Actions를 통해 EC2에 자동 배포한다.
 
@@ -18,6 +20,16 @@
 5. GitHub Actions가 compose 파일과 Prometheus/Grafana 설정을 EC2 배포 디렉터리에 업로드한다.
 6. EC2가 최신 Docker 이미지를 pull하고 애플리케이션 및 모니터링 컨테이너를 기동하며, 변경된 서비스를 재생성한다.
 7. GitHub Actions가 `/actuator/health`로 배포 상태를 확인한다.
+
+### PR 테스트 재사용
+
+`develop`에 병합하면 Flyway 순서 검사를 거친 뒤 같은 저장소의 해당 PR에서 실행한 최신 CI를 확인한다.
+두 테스트 작업과 합산 검증이 모두 성공하고, 두 작업이 검사한 임시 병합 커밋의 Git 트리가 배포할 커밋과 같을 때만
+`clean bootJar`로 앱을 패키징한다. squash로 커밋 SHA가 바뀌어도 모든 추적 파일이 같으면 재사용할 수 있다.
+Actions 실행 요약에서 재사용한 CI 링크와 트리 SHA를 확인할 수 있다.
+
+직접 push, 검증 기록 누락, API 조회 실패, 트리 불일치 시에는 `clean build`로 전체 테스트를 실행한다.
+수동 개발 배포도 항상 전체 테스트를 실행하며 기존과 같이 Flyway 순서 검사를 건너뛴다.
 
 ---
 
@@ -130,6 +142,8 @@ GRAFANA_ADMIN_PASSWORD
 
 ```text
 GRAFANA_ADMIN_USER
+HASHI_AUTH_MIGRATION_TRACKING
+HASHI_AUTH_MIGRATION_GENERATION
 HASHI_RESTAURANT_MAP_SESSION_ENABLED
 HASHI_RESTAURANT_MAP_SESSION_SIGNINGKEY
 HASHI_RESTAURANT_MAP_REDIS_MODE
@@ -141,6 +155,23 @@ HASHI_RESTAURANT_MAP_REDIS_PASSWORD
 HASHI_RESTAURANT_MAP_REDIS_CONNECTTIMEOUT
 HASHI_RESTAURANT_MAP_REDIS_TIMEOUT
 ```
+
+인증 Redis를 이전할 때는 원본에 쓰는 모든 서버에서 `HASHI_AUTH_MIGRATION_TRACKING=true`로 변경 키를 기록한다.
+이 서버들에는 `HASHI_AUTH_MIGRATION_GENERATION`을 동일한 양의 정수로 지정한다. 앞에 0을 붙이지 않는다. 세대 변수를 생략하면 쓰기 권한을 검사하지 않는다.
+세대를 지정하면 서버는 인증 정보를 변경하기 전에 같은 Lua 실행에서 현재 Redis가 primary인지 확인한다.
+`dw3:gate` 값이 `<세대>:<현재 primary의 run_id>`와 일치해야 한다. 키가 없거나 값이 다르면 서버는 HTTP 503과 `AUTH-016`을 반환한다.
+
+앱 계정에는 `INFO server`, `INFO replication`과 `dw3:gate` 읽기를 허용한다. `dw3:gate` 쓰기 권한은 전환 제어기에만 준다.
+세대 검사가 켜지면 앱은 차단 표식을 저장하는 Lua 안에서 `dw3:withdrawals` 해시에 요청별 표식과 차단 키를 기록한다.
+커밋 시 해당 요청의 대기 항목만 제거하고 롤백 시 저장된 표식이 일치하는 경우에만 차단까지 해제한다.
+원본 앱에 이 해시의 HSET, HGET, HDEL을 허용하고 제어기와 복사 계정에는 HLEN만 허용한다.
+
+기존 클라이언트와 트랜잭션을 정리한 뒤 TEAM-HASHI/k8s#12의 제어기로 인계한다.
+같은 Lua 실행에서 HLEN이 0일 때만 원본 쓰기를 닫는다. 게이트를 직접 덮어쓰지 않는다.
+결과 불명, 프로세스 종료, primary 교체 또는 콜백 실패 시 대기 항목이 남으면 인계를 보류한다.
+원본의 단독 쓰기 권한과 DB 트랜잭션 결과를 확인한 후 원래 요청 표식으로만 처리를 재시도한다.
+표식을 로그로 출력하거나 대기 해시를 일괄 삭제하지 않는다.
+이 설정만으로 다른 클라이언트의 쓰기나 장애 조치 후 양쪽 저장소의 동시 쓰기를 막을 수는 없다.
 
 지도 세션은 `HASHI_RESTAURANT_MAP_SESSION_ENABLED=false`가 기본값이다. 키 준비와 공개 활성화는
 별개이며, 키는 현재 EC2 런타임 환경 파일에서 관리한다. `HASHI_RESTAURANT_MAP_SESSION_SIGNINGKEY`는
@@ -471,3 +502,5 @@ curl -I https://dev-api.hashi.kr/actuator/health
 - 프론트 메인 도메인과 API 서브도메인 관리는 책임 범위를 분리한다.
 - 운영 환경에서는 AWS Systems Manager Parameter Store 또는 AWS Secrets Manager 사용을 우선 고려한다.
 - SSM 또는 Secrets Manager 기반으로 배포 전략이 바뀌면 이 문서와 `docker-compose.dev.yml`을 함께 수정한다.
+- V60(예약 재요청 개편) 적용 뒤 이전 버전으로 롤백했다가 다시 배포하면, 롤백 동안 실패 처리된 예약은 `reservation.failed_at`이 비어 대안 화면이 바로 만료로 보인다. 재배포 직후 V60의 보정 UPDATE(`SET failed_at = DATE_SUB(updated_at, INTERVAL 9 HOUR) WHERE reservation_status = 'FAILED' AND failed_at IS NULL AND updated_at IS NOT NULL`)를 한 번 더 실행한다. 9시간은 앱 컨테이너 `TZ=Asia/Seoul` 기준이므로 시간대가 다르면 맞춰 바꾼다.
+- V60 이후에는 고객이 직접 취소한 재요청 뒤에 같은 실패 예약에서 새 재요청이 생길 수 있다(원 예약당 재요청 여러 행). V60 이전 버전으로 롤백하면 그 버전은 원 예약당 재요청을 한 건으로 가정해 해당 실패 예약의 대안 화면·재요청이 500이 된다. 롤백 전에 `SELECT original_reservation_id, COUNT(*) FROM reservation WHERE original_reservation_id IS NOT NULL GROUP BY original_reservation_id HAVING COUNT(*) > 1`로 영향 범위를 확인한다. 이런 행이 있으면 V60 스키마(`uk_reservation_original` 복구)도 되돌릴 수 없으므로 앱 롤백 대신 수정 배포로 대응한다.

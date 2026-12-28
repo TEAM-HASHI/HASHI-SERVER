@@ -1,13 +1,13 @@
 package org.sopt.hashi.auth.internal.account;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
-import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -28,8 +28,10 @@ class AuthAccountPortImplTest {
     private final AuthAccountService authAccountService = mock(AuthAccountService.class);
     private final RefreshTokenStore refreshTokenStore = mock(RefreshTokenStore.class);
     private final TokenBlacklist tokenBlacklist = mock(TokenBlacklist.class);
+    private final org.sopt.hashi.auth.internal.token.SessionTokenStore sessions =
+            mock(org.sopt.hashi.auth.internal.token.SessionTokenStore.class);
     private final AuthAccountPortImpl port = new AuthAccountPortImpl(
-            authAccountService, refreshTokenStore, tokenBlacklist);
+            authAccountService, refreshTokenStore, tokenBlacklist, sessions);
 
     @BeforeEach
     void setUp() {
@@ -44,6 +46,16 @@ class AuthAccountPortImplTest {
     }
 
     @Test
+    void 세션_폐기_실패로_롤백돼도_블랙리스트를_복구한다() {
+        org.mockito.Mockito.doThrow(new IllegalStateException("redis unavailable")).when(sessions).revokeAll(7L);
+        assertThatThrownBy(() -> port.unlinkWithdrawnAccount(7L)).isInstanceOf(IllegalStateException.class);
+        var callbacks = TransactionSynchronizationManager.getSynchronizations();
+        assertThat(callbacks).hasSize(1);
+        callbacks.getFirst().afterCompletion(TransactionSynchronization.STATUS_ROLLED_BACK);
+        verify(tokenBlacklist).unblockUser(7L, "withdrawn:mine");
+    }
+
+    @Test
     @DisplayName("계정 연결 삭제 → 리프레시 폐기 → 블랙리스트 등록 순으로 정리한다")
     void 탈퇴_계정_정리() {
         port.unlinkWithdrawnAccount(7L);
@@ -52,20 +64,35 @@ class AuthAccountPortImplTest {
         order.verify(authAccountService).unlink(7L);
         order.verify(refreshTokenStore).revoke(AuthRoles.USER, 7L);
         order.verify(tokenBlacklist).blockUser(7L);
+        verify(sessions).revokeAll(7L);
     }
 
     @Test
-    @DisplayName("탈퇴 트랜잭션이 롤백되면 이 요청의 표식만 되돌리고, 커밋되면 그대로 둔다")
-    void 롤백_시_블랙리스트_복구() {
+    void 탈퇴가_커밋되면_차단을_유지하고_이전_대기만_해제한다() {
         port.unlinkWithdrawnAccount(7L);
-        List<TransactionSynchronization> synchronizations =
-                TransactionSynchronizationManager.getSynchronizations();
+        var synchronizations = TransactionSynchronizationManager.getSynchronizations();
         assertThat(synchronizations).hasSize(1);
 
         synchronizations.getFirst().afterCompletion(TransactionSynchronization.STATUS_COMMITTED);
+        verify(tokenBlacklist).confirmWithdrawal(7L, "withdrawn:mine");
         verify(tokenBlacklist, never()).unblockUser(7L, "withdrawn:mine");
+    }
 
-        synchronizations.getFirst().afterCompletion(TransactionSynchronization.STATUS_ROLLED_BACK);
+    @Test
+    void 결과가_불명확한_탈퇴는_정리하지_않는다() {
+        port.unlinkWithdrawnAccount(7L);
+        TransactionSynchronizationManager.getSynchronizations().getFirst()
+                .afterCompletion(TransactionSynchronization.STATUS_UNKNOWN);
+        verify(tokenBlacklist, never()).confirmWithdrawal(7L, "withdrawn:mine");
+        verify(tokenBlacklist, never()).unblockUser(7L, "withdrawn:mine");
+    }
+
+    @Test
+    void 롤백된_탈퇴는_내_표식만_복구하고_커밋_처리하지_않는다() {
+        port.unlinkWithdrawnAccount(7L);
+        TransactionSynchronizationManager.getSynchronizations().getFirst()
+                .afterCompletion(TransactionSynchronization.STATUS_ROLLED_BACK);
         verify(tokenBlacklist).unblockUser(7L, "withdrawn:mine");
+        verify(tokenBlacklist, never()).confirmWithdrawal(7L, "withdrawn:mine");
     }
 }

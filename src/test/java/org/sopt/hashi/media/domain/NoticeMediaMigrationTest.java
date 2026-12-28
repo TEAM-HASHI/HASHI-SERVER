@@ -4,22 +4,27 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.sql.Connection;
-import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
+import javax.sql.DataSource;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.MigrationVersion;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.testcontainers.containers.MySQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
+import org.sopt.testsupport.MySqlSchema;
 
-@Testcontainers
 class NoticeMediaMigrationTest {
+
+    private DataSource database;
+
+    @BeforeEach
+    void prepareDatabase(@MySqlSchema DataSource database) {
+        this.database = database;
+    }
 
     // Historical migrations must use their own contract, not the latest enum values.
     private static final List<String> V36_PURPOSES = List.of(
@@ -29,12 +34,6 @@ class NoticeMediaMigrationTest {
             "PROFILE_AVATAR", "RESTAURANT_THUMBNAIL", "RESTAURANT_CARD", "RESTAURANT_HERO",
             "MENU_LIST", "MENU_DETAIL", "REVIEW_PREVIEW", "REVIEW_DETAIL",
             "MAGAZINE_BANNER", "MAGAZINE_THUMBNAIL", "MAGAZINE_CARD_NEWS");
-
-    @Container
-    private static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.4")
-            .withDatabaseName("hashi_notice_migration")
-            .withUsername("hashi")
-            .withPassword("hashi");
 
     @Test
     void 빈_DB의_purpose_CHECK는_NOTICE와_기존_값을_허용하고_미등록값은_거절한다() throws SQLException {
@@ -147,7 +146,6 @@ class NoticeMediaMigrationTest {
 
     private Flyway migrateFromEmpty(MigrationVersion target) {
         Flyway flyway = flyway(target);
-        flyway.clean();
         flyway.migrate();
         assertThat(flyway.validateWithResult().validationSuccessful).isTrue();
         return flyway;
@@ -155,13 +153,12 @@ class NoticeMediaMigrationTest {
 
     private Flyway flyway(MigrationVersion target) {
         return Flyway.configure()
-                .dataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword())
+                .dataSource(database)
                 .locations("classpath:db/migration")
                 .target(target)
                 .validateOnMigrate(true)
                 .baselineOnMigrate(false)
                 .outOfOrder(false)
-                .cleanDisabled(false)
                 .load();
     }
 
@@ -240,6 +237,6 @@ class NoticeMediaMigrationTest {
     }
 
     private Connection connection() throws SQLException {
-        return DriverManager.getConnection(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
+        return database.getConnection();
     }
 }

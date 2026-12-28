@@ -25,7 +25,9 @@ class RestaurantReviewResponseTest {
                         List.of(),
                         List.of(),
                         0,
-                        LocalDateTime.of(2026, 7, 14, 12, 0)
+                        LocalDateTime.of(2026, 7, 14, 12, 0),
+                        false,
+                        false
                 );
         RestaurantReviewResponse response = new RestaurantReviewResponse(
                 1L,

@@ -121,7 +121,7 @@ HASHI-SERVER
 │   ├── pull_request_template.md
 │   └── workflows
 │       ├── ci.yml
-│       ├── cd-dev.yml
+│       ├── gke-build.yml
 │       └── cd-prod.yml
 ├── docker
 │   ├── grafana

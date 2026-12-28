@@ -2,8 +2,11 @@ package org.sopt.hashi.support.service;
 
 import java.util.List;
 import org.springframework.data.domain.Page;
+import org.sopt.hashi.support.EventBannerCommand;
+import org.sopt.hashi.support.EventBannerInfo;
 import org.sopt.hashi.support.NoticeCommand;
 import org.sopt.hashi.support.NoticeInfo;
+import org.sopt.hashi.support.NoticePushCommand;
 import org.sopt.hashi.support.NoticeSummaryInfo;
 import org.sopt.hashi.support.SupportPort;
 import org.sopt.hashi.support.TermsCommand;
@@ -18,9 +21,12 @@ class SupportPortImpl implements SupportPort {
 
     private final TermsService terms;
 
-    SupportPortImpl(NoticeService notices, TermsService terms) {
+    private final EventBannerService eventBanners;
+
+    SupportPortImpl(NoticeService notices, TermsService terms, EventBannerService eventBanners) {
         this.notices = notices;
         this.terms = terms;
+        this.eventBanners = eventBanners;
     }
 
     @Override
@@ -44,9 +50,25 @@ class SupportPortImpl implements SupportPort {
     @Override
     public NoticeInfo publishNotice(Long id) { return notices.publish(id); }
     @Override
+    public void requestNoticePush(Long id, NoticePushCommand command) { notices.requestPush(id, command); }
+    @Override
     public void deleteNotice(Long id) { notices.delete(id); }
     @Override
     public NoticeInfo findNoticeByAdmin(Long id) { return notices.adminDetail(id); }
     @Override
     public Page<NoticeSummaryInfo> findNoticesByAdmin(int page, int size) { return notices.adminList(page, size); }
+    @Override
+    public EventBannerInfo createEventBanner(EventBannerCommand command) { return eventBanners.create(command); }
+    @Override
+    public EventBannerInfo updateEventBanner(Long id, EventBannerCommand command) { return eventBanners.update(id, command); }
+    @Override
+    public EventBannerInfo activateEventBanner(Long id) { return eventBanners.activate(id); }
+    @Override
+    public EventBannerInfo deactivateEventBanner(Long id) { return eventBanners.deactivate(id); }
+    @Override
+    public List<EventBannerInfo> reorderEventBanners(List<Long> orderedBannerIds) { return eventBanners.reorder(orderedBannerIds); }
+    @Override
+    public EventBannerInfo findEventBannerByAdmin(Long id) { return eventBanners.adminDetail(id); }
+    @Override
+    public Page<EventBannerInfo> findEventBannersByAdmin(int page, int size) { return eventBanners.adminList(page, size); }
 }

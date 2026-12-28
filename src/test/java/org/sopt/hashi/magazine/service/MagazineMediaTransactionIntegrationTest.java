@@ -5,11 +5,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.when;
 
 import jakarta.persistence.EntityManagerFactory;
-import java.sql.Connection;
-import java.sql.DriverManager;
-import java.sql.ResultSet;
-import java.sql.SQLException;
-import java.sql.Statement;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
@@ -47,15 +42,14 @@ import org.sopt.hashi.media.domain.MediaOwnerType;
 import org.sopt.hashi.media.domain.MediaPurpose;
 import org.sopt.hashi.media.internal.spec.MediaSpecRegistry;
 import org.sopt.hashi.shared.error.BusinessException;
+import org.sopt.testsupport.MySqlLockWaits;
+import org.sopt.testsupport.SharedMySql;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.testcontainers.containers.MySQLContainer;
-import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 /** 모듈 단위 테스트와 별개로 실제 magazine → media transaction 경계를 검증한다. */
@@ -70,19 +64,15 @@ import org.testcontainers.junit.jupiter.Testcontainers;
         "hashi.storage.cloudfront-domain=https://cdn.hashi.test"
 })
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
+@SharedMySql
 class MagazineMediaTransactionIntegrationTest {
-
     private static final String SPEC_DIGEST =
             "1b5759a9285732133699114e21101b3b9b43b5cd8e208bf1246d059f4293634f";
     private static final String SOURCE_CHECKSUM =
             "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=";
 
-    @Container
-    @ServiceConnection
-    private static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.4")
-            .withDatabaseName("hashi")
-            .withUsername("hashi")
-            .withPassword("hashi");
+    @Autowired
+    private MySqlLockWaits lockWaits;
 
     @Autowired
     private MagazineService magazineService;
@@ -293,7 +283,7 @@ class MagazineMediaTransactionIntegrationTest {
         Future<?> second = executor.submit(() -> magazineService.update(
                 magazineId, command(null, use(secondBanner), null, null)));
         try {
-            awaitMagazineRowLockCompetition();
+            lockWaits.awaitOn("magazine");
         } finally {
             allowFirstCommit.countDown();
         }
@@ -326,7 +316,7 @@ class MagazineMediaTransactionIntegrationTest {
         assertThat(updateFlushed.await(10, TimeUnit.SECONDS)).isTrue();
         Future<?> delete = executor.submit(() -> magazineService.delete(magazineId));
         try {
-            awaitMagazineRowLockCompetition();
+            lockWaits.awaitOn("magazine");
         } finally {
             allowCommit.countDown();
         }
@@ -673,32 +663,6 @@ class MagazineMediaTransactionIntegrationTest {
     private void assertBinding(ImageAsset asset, ImageBindingStatus expected) {
         assertThat(imageAssetRepository.findByPublicId(asset.getPublicId()).orElseThrow()
                 .getBindingStatus()).isEqualTo(expected);
-    }
-
-    private void awaitMagazineRowLockCompetition() throws SQLException, InterruptedException {
-        try (Connection connection = DriverManager.getConnection(
-                MYSQL.getJdbcUrl(), "root", MYSQL.getPassword());
-             Statement statement = connection.createStatement()) {
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-            while (System.nanoTime() < deadline) {
-                try (ResultSet rows = statement.executeQuery("""
-                        SELECT COUNT(*)
-                        FROM performance_schema.data_lock_waits waits
-                        JOIN performance_schema.data_locks locks
-                          ON locks.engine_lock_id = waits.requesting_engine_lock_id
-                         AND locks.engine = waits.engine
-                        WHERE locks.object_schema = DATABASE()
-                          AND locks.object_name = 'magazine'
-                        """)) {
-                    rows.next();
-                    if (rows.getInt(1) > 0) {
-                        return;
-                    }
-                }
-                Thread.sleep(50);
-            }
-        }
-        throw new AssertionError("MySQL magazine 행잠금 경쟁을 관찰하지 못했습니다");
     }
 
     private void await(CountDownLatch latch) {

@@ -35,6 +35,11 @@ public final class RestaurantSpecifications {
                         criteriaBuilder.lessThan(root.get("rating"), cursor.rating()),
                         criteriaBuilder.and(
                                 criteriaBuilder.equal(root.get("rating"), cursor.rating()),
+                                criteriaBuilder.lessThan(root.get("reviewCount"), cursor.reviewCount())
+                        ),
+                        criteriaBuilder.and(
+                                criteriaBuilder.equal(root.get("rating"), cursor.rating()),
+                                criteriaBuilder.equal(root.get("reviewCount"), cursor.reviewCount()),
                                 criteriaBuilder.lessThan(root.get("id"), cursor.id())
                         )
                 );

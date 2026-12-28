@@ -52,8 +52,7 @@ public class AdminAuthService {
         String accessToken = jwtProvider.createAccessToken(adminId, AuthRoles.ADMIN);
         String refreshToken = jwtProvider.createRefreshToken(adminId, AuthRoles.ADMIN);
         refreshTokenStore.save(AuthRoles.ADMIN, adminId, refreshToken);
-        // 로그인 요청은 토큰 없이 와서 MDC가 비어 있다 — 어드민 접속 기록은 이 로그가 유일하다 (loginId는 계정 정보라 제외)
-        log.info("어드민 로그인 성공. adminId={}", adminId);
+        log.atInfo().addKeyValue("event", "auth_admin_login").log("어드민 로그인 성공. adminId={}", adminId);
         return new TokenPair(accessToken, refreshToken);
     }
 

@@ -59,3 +59,7 @@ logs/
 
 # Claude Code 로컬 실행 설정 (개인 PC 절대 경로 포함)
 .claude/launch.json
+
+# Python
+__pycache__/
+*.pyc

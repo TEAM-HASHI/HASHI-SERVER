@@ -58,7 +58,7 @@ class ReviewMediaJsonContractTest {
     void 리뷰_목록은_빈_배열_대신_실제_previewImages의_ID_순서_상태를_직렬화한다() {
         var response = new ReviewSummaryResponse(10L, "하루", null, null, 5, "리뷰 내용입니다.",
                 List.of("친절해요"), List.of("https://cdn.test/legacy.jpg"),
-                slots(MediaImageRole.REVIEW_PREVIEW), 2, CREATED_AT);
+                slots(MediaImageRole.REVIEW_PREVIEW), 2, CREATED_AT, false, false);
 
         JsonNode json = mapper.valueToTree(response);
 

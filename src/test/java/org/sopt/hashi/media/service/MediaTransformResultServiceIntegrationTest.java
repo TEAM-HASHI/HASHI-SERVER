@@ -46,13 +46,11 @@ import org.sopt.hashi.media.internal.recovery.MediaCleanupCandidateReader;
 import org.sopt.hashi.media.internal.recovery.MediaProcessingRecoveryCandidate;
 import org.sopt.hashi.media.internal.recovery.MediaProcessingRecoveryCursor;
 import org.sopt.hashi.media.internal.recovery.MediaProcessingRecoveryReader;
+import org.sopt.testsupport.SharedMySql;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.annotation.DirtiesContext;
-import org.testcontainers.containers.MySQLContainer;
-import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 @Testcontainers(disabledWithoutDocker = true)
@@ -64,6 +62,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
         "hashi.storage.cloudfront-domain=https://cdn.hashi.test"
 })
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
+@SharedMySql
 class MediaTransformResultServiceIntegrationTest {
 
     private static final String SPEC_DIGEST =
@@ -72,13 +71,6 @@ class MediaTransformResultServiceIntegrationTest {
             "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     private static final String SOURCE_CHECKSUM =
             "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=";
-
-    @Container
-    @ServiceConnection
-    private static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.4")
-            .withDatabaseName("hashi")
-            .withUsername("hashi")
-            .withPassword("hashi");
 
     @Autowired
     private MediaTransformResultService resultService;

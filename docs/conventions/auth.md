@@ -13,7 +13,7 @@
 - **MUST NOT**: 도메인 모듈이 `auth`의 `internal`(JWT·OAuth·필터 등)을 import하지 않는다.
 - **MUST**: 도메인에서 "현재 로그인 사용자"가 필요하면 **`CurrentUserProvider`** 로 읽는다.
 - **MUST**: USER, ADMIN, ONBOARDING 유형까지 구분해야 하는 media 같은 제한된 기능은 **`CurrentActorProvider`** 로 읽는다. 일반 사용자 도메인은 이를 현재 사용자 조회 대용으로 사용하지 않는다.
-- 의존 방향: **도메인 → auth** (auth는 depended-upon 위치). auth는 인증이라는 generic subdomain으로 잘 변하지 않아 불안정한 도메인이 안정적인 auth로 의존을 모은다(SDP, ADP). 현재 공개 지점은 `CurrentUserProvider`, `CurrentActorProvider`, `AuthAccountPort`, `AdminAccountPort`다. 도메인은 `auth.internal`에 의존하지 않고 이 공개 지점으로만 auth를 참조한다.
+- 의존 방향: **도메인 → auth** (auth는 depended-upon 위치). auth는 인증이라는 generic subdomain으로 잘 변하지 않아 불안정한 도메인이 안정적인 auth로 의존을 모은다(SDP, ADP). 현재 공개 지점은 `CurrentUserProvider`, `CurrentActorProvider`, `AuthAccountPort`, `AdminAccountPort`, `AppSessionPort`, `StoreReviewAccount`다. 도메인은 `auth.internal`에 의존하지 않고 이 공개 지점으로만 auth를 참조한다.
 - **MUST**: **`auth`는 어떤 도메인 모듈도 되참조하지 않는다**(순환 방지·안정성 유지). `shared`라서 순환 검사가 면제되는 게 아니라, auth가 도메인을 되참조하지 않아 무순환이 유지된다 — auth가 도메인을 관찰해야 하면 **이벤트**로 붙인다. 단, 탈퇴처럼 회원 삭제와 인증 계정 정리가 함께 커밋돼야 하는 처리는 도메인이 `AuthAccountPort`를 호출한다(§3).
 
 ---
@@ -22,7 +22,13 @@
 
 현재 `auth`가 노출하는 공개 지점은 `CurrentUserProvider`(현재 사용자 조회),
 `CurrentActorProvider`(인증 주체의 유형과 식별자 조회), `AuthAccountPort`(온보딩 계정 연결·탈퇴 계정 정리),
-`AdminAccountPort`(관리자 응답의 확인자 로그인 ID 일괄 조회)다.
+`AdminAccountPort`(관리자 응답의 확인자 로그인 ID 일괄 조회), `AppSessionPort`(기기 등록용 앱 세션 확인),
+`StoreReviewAccount`(심사 로그인용 회원 준비 SPI)다.
+
+심사 자격 증명을 검증한 auth의 `StoreReviewProvisioner`가 user의 `StoreReviewAccount` 구현을 호출한다.
+회원과 심사 신원 연결이 함께 커밋되어야 하므로 동기 호출을 허용한다. 기존 회원 번호는 `STORE_REVIEW` 연결에서만 읽는다.
+인증에 성공하면 `AppAuthService.startSession`으로 일반 회원 세션을 발급한다. 앱과 WebView에서 동일한 회원 권한을 사용한다.
+
 일반적인 현재 사용자 조회는 `CurrentUserProvider`를 쓰고, media의 역할별 권한과 소유권 검사는
 `CurrentActorProvider`를 쓴다.
 
@@ -52,7 +58,7 @@ public ReviewResponse write(CreateReviewRequest req) {
 ### 2-1. 역할 단위 actor 조회
 
 이미지 업로드처럼 USER, ADMIN, ONBOARDING을 모두 받으면서 유형별 권한과 소유권을
-구분해야 하는 기능은 `CurrentActorProvider`를 사용한다. 현재 media Service가 이 계약을 사용하며,
+구분해야 하는 기능은 `CurrentActorProvider`를 사용한다. 미디어 소유권 확인과 온보딩 계정별 연락처 인증 발급 한도 계산에 사용하며,
 `auth.internal.security.CurrentActorProviderImpl`이 인증 컨텍스트 해석을 담당한다.
 
 ```java
@@ -84,6 +90,7 @@ auth/
 ├─ CurrentActor · ActorType     # actor 조회 계약의 반환값과 유형
 ├─ AuthAccountPort              # 공개 지점 (온보딩 소셜 계정 연결·탈퇴 계정 정리 — user가 원자적 커밋 위해 호출)
 ├─ AdminAccountPort             # 공개 지점 (ADMIN 화면 확인자 표시용 현재 로그인 ID 일괄 조회)
+├─ UserLoggedOutEvent           # 발행 이벤트 (기기를 밝힌 로그아웃 — notification이 기기 연결 해제)
 ├─ code/  AuthErrorCode · AuthSuccessCode
 └─ internal/                     # 관심사별 하위 패키지 (경계 넘는 협력자는 public, 모듈 밖엔 여전히 비공개)
    ├─ account/    AuthAccount · AuthAccountRepository · AuthAccountService · AuthProvider · AuthAccountPortImpl
@@ -100,10 +107,13 @@ auth/
 > ⚠️ 예정: 가입 SMS 인증(MVP 제외)은 도입 시 관심사 하위 패키지(`sms/`)에 둔다.
 
 - 유저 인증 = 카카오 OAuth, 어드민 인증 = ID/PW. 둘 다 JWT 발급, 권한은 `ROLE_USER` / `ROLE_ADMIN`로 구분.
-- **토큰 전달**: 액세스 토큰은 `Authorization: Bearer` **헤더**로, 리프레시 토큰은 **HttpOnly 쿠키**로 내린다.
-- **회전(rotation)**: 재발급 시 리프레시 토큰을 갱신(Redis 교체)한다. **폐기된 리프레시 토큰이 재사용되면 해당 사용자 세션 전체를 무효화**한다.
+- **토큰 전달**: 웹 액세스 토큰은 `Authorization: Bearer` **헤더**로, 리프레시 토큰은 **HttpOnly 쿠키**로 내린다. RN 앱은 별도 `/auth/app/**` API에서 토큰을 본문으로 받고 OS 보안 저장소에 보관한다. WebView에는 앱 토큰 대신 60초 일회용 코드와 S256 검증을 사용한다. [앱 인증 계약](../contracts/app-auth.md)을 따른다.
+- **회전(rotation)**: 재발급 시 리프레시 토큰을 갱신(Redis 교체)한다. 사용자 새 토큰은 `sid`별로 관리하고, 재사용된 토큰의 세션을 폐기한다. 앱 세션이면 연결된 WebView도 폐기하되 다른 앱/브라우저는 유지한다. 기존 `sid` 없는 웹 토큰은 이전 키 검증 후 원자적으로 새 세션으로 옮긴다. 관리자 키는 기존 방식을 유지한다.
 - 리프레시 토큰·온보딩 임시 토큰은 Redis에 **TTL과 함께** 보관한다.
 - **토큰 무효화**: 리프레시 토큰은 Redis에서 삭제한다. 액세스 토큰(무상태 JWT)은 삭제할 수 없으므로 **Redis 블랙리스트**에 회원 단위로 등록하고(TTL = 리프레시 만료시간 — 그 전에 발급된 어떤 토큰보다 오래 산다), `JwtAuthenticationFilter`가 매 요청, 재발급이 회전 전에 대조해 차단한다.
+- **앱의 알림 기기 연결 해제**: `POST /api/v1/auth/app/logout`에서 auth가 앱 세션을 폐기한다. 유효한 `X-Installation-Id`가 있으면 `AppDeviceLoggedOutEvent`를 동기로 발행한다. 알림 모듈은 회원 ID와 앱 세션 ID가 일치하는 기기 연결을 해제하고 커밋한다. 세션이 이미 종료됐어도 같은 설치 ID와 서명이 유효한 앱 refresh로 재시도할 수 있다.
+- **앱 세션 조회**: `AppSessionPort`는 알림 모듈이 기기를 등록할 때 현재 앱 세션과 활성 여부를 확인하는 읽기 전용 계약이다. 세션 ID가 없던 기기 연결은 활성 앱의 다음 등록에서 값을 채운다.
+- **웹 로그아웃 이벤트**: `POST /api/v1/auth/logout`에서 유효한 설치 ID를 보내면 `UserLoggedOutEvent`를 발행한다. WebView 요청의 이벤트에는 부모 앱 세션 ID가 포함된다. 리스너는 대상 기기의 연결만 해제하고, 실패한 publication은 알림 모듈에서 재제출한다. 웹 이벤트 발행 자체가 실패하면 WARN을 기록한다.
 - **사용자 로그아웃**(`POST /api/v1/auth/logout`): 리프레시 쿠키를 받아 유저 리프레시 토큰만 수용하고 Redis에서 삭제한 뒤 쿠키를 만료시킨다(어드민 로그아웃과 동일 패턴). 쿠키 기반 엔드포인트라 reissue와 같이 **Origin 검증**(CSRF 방어)을 거친다. 액세스 토큰은 무상태 JWT라 잔여 만료까지 유효하며 로그아웃은 블랙리스트에 등록하지 않는다.
 - **회원 탈퇴 시 인증 정리**: 탈퇴(`DELETE /api/v1/users/me`)는 `user` 소유이며, 탈퇴 트랜잭션 안에서 `user`가 `AuthAccountPort.unlinkWithdrawnAccount`를 호출해 auth_account 삭제·리프레시 삭제·액세스 블랙리스트 등록을 함께 처리한다. 이벤트가 아니라 포트인 이유: 회원 삭제와 계정 삭제를 원자적으로 커밋하고, 커밋 직후 잔여 토큰이 통과하는 틈을 없애기 위해서다(블랙리스트는 커밋 전에 기록하고 롤백되면 되돌린다). 탈퇴 후 같은 소셜 계정으로 로그인하면 미가입자로 온보딩한다.
 
@@ -121,6 +131,8 @@ auth/
     숨기기 위해 `null`로 내린다(USER·ADMIN은 각각 userId·adminId).
   - **`POST /api/v1/users/availability`**: 온보딩 폼의 닉네임·연락처·이메일 중복 확인이다. 내 정보 수정
     화면(회원)도 같은 경로를 쓰며, 전달된 필드의 사용 가능 여부만 돌려준다(리소스 접근이 아니다).
+  - **`POST /api/v1/users/onboarding/invite-code/validate`**: 선택한 초대 코드의 유효성을 확인한다.
+  - **`POST /api/v1/users/onboarding/phone/challenges`, `POST /api/v1/users/onboarding/phone/confirm`**: 온보딩 세션에서 연락처 인증을 발급하고 확인한다.
   - **`/api/v1/uploads/**`**: 프로필 사진을 위한 기존 presigned URL 발급 경로다.
   - **`/api/v1/media/**`**: 신규 이미지 업로드·완료·상태 조회 경로다. filter가 actor 유형을
     확인하고, media Service가 purpose별 권한과 소유권을 검사한다. ONBOARDING의 신규 업로드
@@ -157,3 +169,5 @@ Review review = reviewRepository.findById(reviewId)
 - [ ] (가입·탈퇴) 온보딩이 임시 토큰으로 인증되고, 소셜 계정 연결·탈퇴 계정 정리만 `AuthAccountPort`로(원자적 커밋) 하며 그 외 auth 내부는 참조하지 않는가 (SMS 인증은 ⚠️ MVP 제외)
 - [ ] `auth`가 어떤 도메인 모듈도 되참조하지 않는가(도메인 관찰이 필요하면 이벤트)
 - [ ] 액세스 토큰은 헤더, 리프레시 토큰은 HttpOnly 쿠키로 내리고, 재발급 시 회전하는가
+
+환율 보정은 `CurrentActorProvider`에서 관리자 유형을 확인하고 관리자 ID를 보정 이력에 남긴다.

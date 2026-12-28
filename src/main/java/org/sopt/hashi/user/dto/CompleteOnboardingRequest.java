@@ -19,7 +19,7 @@ public record CompleteOnboardingRequest(
         @Size(max = 20) String nameEng,
         @Schema(description = "생년월일", example = "1998-01-01")
         @NotNull(message = "생년월일은 필수입니다") @Past(message = "생년월일은 과거 날짜여야 합니다") LocalDate birthDate,
-        @Schema(description = "연락처 — 하이픈 없이 숫자 10~11자리", example = "01078757856")
+        @Schema(description = "연락처 — 인증 활성 시 인증한 010 번호 11자리. 비활성 시 하이픈 없이 숫자 10~11자리", example = "01078757856")
         @NotBlank(message = "연락처는 필수입니다")
         @Pattern(regexp = "^0\\d{9,10}$", message = "연락처는 하이픈 없이 숫자 10~11자리로 입력해주세요") String phone,
         @Schema(description = "이메일", example = "hashi@example.com")
@@ -28,7 +28,13 @@ public record CompleteOnboardingRequest(
         @Size(max = 500) String profileImageKey,
         @Schema(description = "프로필 사진 public asset ID(선택)",
                 example = "a3af06f1-4ef2-46f8-a489-2347fb840447")
-        UUID profileImageAssetId) {
+        UUID profileImageAssetId,
+        @Schema(description = "초대받은 친구의 코드(선택)") @Size(max = 10) String inviteCode) {
+
+    public CompleteOnboardingRequest(String nickname, String nameEng, LocalDate birthDate, String phone,
+                                     String email, String profileImageKey, UUID profileImageAssetId) {
+        this(nickname, nameEng, birthDate, phone, email, profileImageKey, profileImageAssetId, null);
+    }
 
     public CompleteOnboardingRequest(
             String nickname,

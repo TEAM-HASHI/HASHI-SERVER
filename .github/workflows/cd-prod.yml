@@ -3,6 +3,11 @@ name: CD - Prod
 on:
   workflow_dispatch:
     inputs:
+      force_full_build:
+        description: 'PR 검증 결과와 관계없이 전체 테스트를 다시 실행합니다'
+        required: false
+        default: false
+        type: boolean
       expected_sha:
         description: '검증을 마친 main 커밋의 전체 SHA'
         required: true
@@ -15,6 +20,8 @@ on:
 
 permissions:
   contents: read
+  actions: read
+  pull-requests: read
 
 concurrency:
   group: cd-prod
@@ -60,8 +67,22 @@ jobs:
       - name: Grant execute permission for Gradle
         run: chmod +x ./gradlew
 
+      - name: Check PR tests for the deployment tree
+        id: ci
+        if: ${{ ! inputs.force_full_build }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/deploy/verified_ci.py
+
       - name: Build with Gradle
-        run: ./gradlew clean build --no-daemon
+        env:
+          VERIFIED: ${{ steps.ci.outputs.verified }}
+        run: |
+          if [[ "$VERIFIED" == "true" ]]; then
+            ./gradlew clean bootJar --no-daemon
+          else
+            ./gradlew clean build --no-daemon
+          fi
 
       - name: Log in to Docker Hub
         env:

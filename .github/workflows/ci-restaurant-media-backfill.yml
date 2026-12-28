@@ -45,12 +45,21 @@ jobs:
           distribution: temurin
           java-version: "21"
           cache: gradle
+          cache-jdk: false
+          cache-path: |
+            ~/.gradle/caches/modules-2/files-*
+            ~/.gradle/caches/modules-2/metadata-*
+          cache-read-only: true
 
       - name: Require Docker for MySQL transaction tests
         run: docker info
 
-      - name: Build and test exact PR source
-        run: bash ./gradlew clean build --no-daemon
+      - name: Run MySQL backfill tests on the exact PR source
+        run: >-
+          bash ./gradlew test --no-daemon
+          --tests org.sopt.hashi.restaurant.migration.RestaurantMediaBackfillPersistenceIntegrationTest
+          --tests org.sopt.hashi.user.migration.UserProfileBackfillPersistenceIntegrationTest
+          --tests org.sopt.hashi.magazine.migration.MagazineMediaBackfillPersistenceIntegrationTest
 
       - name: Require executed MySQL backfill gate
         run: |

@@ -5,22 +5,18 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.time.LocalDate;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.sopt.testsupport.SharedMySql;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
 import org.springframework.boot.test.autoconfigure.orm.jpa.TestEntityManager;
 import org.springframework.data.domain.PageRequest;
-import org.springframework.test.context.TestPropertySource;
 
 /**
  * 전역 soft delete 필터를 걷어냈으므로, 활성 회원만 다루는 조회마다 deleted 조건이 빠지지 않았는지 고정한다.
  * 탈퇴 회원을 포함해야 하는 조회는 리뷰 작성자 표시용 findAllById뿐이다.
  */
+@SharedMySql
 @DataJpaTest
-@TestPropertySource(properties = {
-        "spring.flyway.enabled=false",
-        "spring.jpa.hibernate.ddl-auto=create-drop",
-        "spring.datasource.url=jdbc:h2:mem:user-repository-test;MODE=MySQL;DATABASE_TO_LOWER=TRUE"
-})
 class UserRepositoryTest {
 
     @Autowired

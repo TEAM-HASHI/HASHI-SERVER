@@ -13,19 +13,16 @@ import org.flywaydb.core.Flyway;
 import org.hibernate.SessionFactory;
 import org.hibernate.boot.MetadataSources;
 import org.hibernate.boot.registry.StandardServiceRegistryBuilder;
-import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.sopt.testsupport.MySqlSchema;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
-import org.testcontainers.containers.MySQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
-@Testcontainers
 @Isolated("Temporarily changes the JVM default timezone and restores it after each case")
 @Execution(ExecutionMode.SAME_THREAD)
 class RestaurantLocationTimezoneTest {
@@ -34,32 +31,28 @@ class RestaurantLocationTimezoneTest {
     private static final LocalDateTime NOW = LocalDateTime.ofInstant(CLOCK.instant(), ZoneOffset.UTC);
     private static final DateTimeFormatter DATABASE_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSSSSS");
 
-    @Container
-    private static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.4")
-            .withDatabaseName("hashi_location_timezone").withUsername("hashi").withPassword("hashi");
-
-    @BeforeAll
-    static void 스키마를_준비한다() {
-        Flyway.configure().dataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword())
+    @BeforeEach
+    void 스키마를_준비한다(@MySqlSchema DriverManagerDataSource database) {
+        Flyway.configure().dataSource(database)
                 .locations("classpath:db/migration").load().migrate();
     }
 
     @ParameterizedTest(name = "JVM={0}, JDBC={1}")
     @CsvSource({"UTC,UTC", "UTC,Asia/Seoul", "Asia/Seoul,UTC", "Asia/Seoul,Asia/Seoul"})
     void 위치의_세_시각은_JVM과_JDBC_시간대가_달라도_UTC_그대로_저장하고_읽는다(
-            String jvmTimezone, String jdbcTimezone) {
+            String jvmTimezone, String jdbcTimezone, @MySqlSchema DriverManagerDataSource database) {
         TimeZone originalTimezone = TimeZone.getDefault();
         try {
             TimeZone.setDefault(TimeZone.getTimeZone(jvmTimezone));
             assertThat(TimeZone.getDefault().getID()).isEqualTo(jvmTimezone);
-            String url = MYSQL.getJdbcUrl() + (MYSQL.getJdbcUrl().contains("?") ? "&" : "?")
+            String url = database.getUrl() + (database.getUrl().contains("?") ? "&" : "?")
                     + "serverTimezone=" + jdbcTimezone;
             JdbcTemplate jdbc = new JdbcTemplate(new DriverManagerDataSource(
-                    url, MYSQL.getUsername(), MYSQL.getPassword()));
+                    url, database.getUsername(), database.getPassword()));
             var registry = new StandardServiceRegistryBuilder()
                     .applySetting("hibernate.connection.url", url)
-                    .applySetting("hibernate.connection.username", MYSQL.getUsername())
-                    .applySetting("hibernate.connection.password", MYSQL.getPassword())
+                    .applySetting("hibernate.connection.username", database.getUsername())
+                    .applySetting("hibernate.connection.password", database.getPassword())
                     .applySetting("hibernate.physical_naming_strategy",
                             "org.hibernate.boot.model.naming.CamelCaseToUnderscoresNamingStrategy")
                     .applySetting("hibernate.hbm2ddl.auto", "validate")

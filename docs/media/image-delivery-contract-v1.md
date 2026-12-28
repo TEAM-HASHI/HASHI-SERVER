@@ -108,7 +108,8 @@ URL이다. USER, ADMIN, ONBOARDING이 모두 이 API를 호출할 수 있고 usa
 
 현재 전달 계약의 기준은 다음과 같다.
 
-- 식당 목록 `imageUrls`는 displayOrder 오름차순으로 최대 3개, summary는 전체를 반환한다.
+- 식당 목록 `imageUrls`·`cardImages`는 displayOrder 오름차순으로 최대 5개, 지도 카드는 최대 3개,
+  summary는 전체를 반환한다.
 - 첫 RestaurantImage를 대표 `thumbnailUrl`로 사용한다.
 - 메뉴 목록과 상세는 같은 `imageKey`에서 만든 원본 URL을 반환한다.
 - 리뷰 목록 `previewImageUrls`는 이름과 달리 저장된 이미지 전체를 반환하며 생성 상한은

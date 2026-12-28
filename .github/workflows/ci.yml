@@ -3,6 +3,10 @@
 on:
   pull_request:
 
+concurrency:
+  group: ci-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
   pull-requests: read
@@ -16,10 +20,17 @@ jobs:
       - name: Validate branch name
         env:
           BRANCH_NAME: ${{ github.head_ref }}
+          BASE_BRANCH: ${{ github.base_ref }}
+          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
         run: |
           BRANCH_REGEX='^(feat|docs|chore|init|hotfix)/#[0-9]+/[a-z0-9-]+$|^release/[0-9]+\.[0-9]+\.[0-9]+$'
 
           echo "Branch name: ${BRANCH_NAME}"
+
+          if [[ "$HEAD_REPOSITORY" == "$GITHUB_REPOSITORY" && "$BRANCH_NAME" == develop && "$BASE_BRANCH" == main ]]; then
+            echo "✅ develop → main 릴리스 브랜치 확인"
+            exit 0
+          fi
 
           if [[ ! "${BRANCH_NAME}" =~ ${BRANCH_REGEX} ]]; then
             echo "❌ 브랜치명이 팀 컨벤션에 맞지 않습니다."
@@ -57,23 +68,34 @@ jobs:
 
           echo "✅ PR 제목 컨벤션 통과"
 
-  build:
-    name: Build and Test
-    runs-on: ubuntu-latest
-    needs: validate-convention
-    timeout-minutes: 30
-
-    steps:
       - name: Checkout source code
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Set up JDK 21 for test policy checks
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Check test pyramid and shared database fixtures
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -eo pipefail
+          python3 -m unittest discover -s scripts/ci -p 'test_test_pyramid.py'
+          ./scripts/ci/test-pyramid "$BASE_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Set up Node for deployment guard tests
         uses: actions/setup-node@v4
         with:
           node-version: '22'
 
-      - name: Test production deployment request guard
-        run: node --test scripts/deploy/validate-prod-request.test.mjs
+      - name: Test deployment guards
+        run: |
+          node --test scripts/deploy/validate-prod-request.test.mjs
+          python3 -m unittest discover -s scripts/deploy -p 'test_*.py'
 
       - name: Validate unique Flyway migration versions
         run: |
@@ -125,12 +147,53 @@ jobs:
           print("Flyway 마이그레이션 버전 중복 없음")
           PY
 
-      - name: Set up JDK 21
-        uses: actions/setup-java@v4
+  gradle-cache:
+    name: Prepare Gradle test dependencies
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: java
+        uses: actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c # v6.0.0
         with:
           distribution: temurin
           java-version: '21'
           cache: gradle
+          cache-jdk: false
+          cache-path: |
+            ~/.gradle/caches/modules-2/files-*
+            ~/.gradle/caches/modules-2/metadata-*
+      - name: Resolve test compile and runtime dependencies
+        if: steps.java.outputs.cache-hit != 'true'
+        run: bash gradlew --no-daemon test --test-dry-run
+
+  test:
+    name: Test (${{ matrix.shard }})
+    needs: [validate-convention, gradle-cache]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [domain, remaining]
+
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c # v6.0.0
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+          cache-jdk: false
+          cache-path: |
+            ~/.gradle/caches/modules-2/files-*
+            ~/.gradle/caches/modules-2/metadata-*
+          cache-read-only: true
 
       - name: Grant execute permission for Gradle
         run: chmod +x ./gradlew
@@ -139,78 +202,69 @@ jobs:
         run: docker info
 
       - name: Build with Gradle
-        run: ./gradlew clean build --no-daemon
+        run: ./gradlew clean build --no-daemon -PciTestShard=${{ matrix.shard }}
 
-      - name: Verify test execution
+      # CD checks the merge SHA recorded by both successful report steps via the Actions API.
+      - name: Verify test execution · PR ${{ github.event.number }} · ${{ github.sha }}
         if: ${{ always() }}
         run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          import re
-          import xml.etree.ElementTree as ET
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 scripts/ci/verify_test_reports.py build/test-results/test ${{ matrix.shard }}.json
 
-          report_root = Path("build/test-results/test")
-          reports = sorted(report_root.glob("TEST-*.xml"))
-          assert reports, "Test reports are missing"
-
-          java_identifier = r"[A-Za-z_$][A-Za-z0-9_$]*"
-          qualified_identifier = rf"{java_identifier}(?:\.{java_identifier})+"
-          exception_pattern = re.compile(
-              rf"^(?:Caused by:\s+)?({qualified_identifier})(?::|$)"
-          )
-          failed_tests = set()
-          failure_types = []
-          for report in reports:
-              suite = ET.parse(report).getroot()
-              for testcase in suite.findall("testcase"):
-                  outcome = testcase.find("failure")
-                  if outcome is None:
-                      outcome = testcase.find("error")
-                  if outcome is None:
-                      continue
-
-                  class_name = testcase.attrib.get("classname", "<unknown-class>")
-                  stack = outcome.text or ""
-                  frame = re.search(
-                      rf"\bat\s+{re.escape(class_name)}\.([^\s.(]+)\(",
-                      stack,
-                  )
-                  method_name = frame.group(1) if frame else "<unknown-method>"
-                  failed_tests.add(f"{class_name}#{method_name}")
-                  for line in stack.splitlines():
-                      sanitized = line.strip()
-                      exception = exception_pattern.match(sanitized)
-                      if exception and exception.group(1) not in failure_types:
-                          failure_types.append(exception.group(1))
-
-          for failed_test in sorted(failed_tests):
-              print(f"Failed test: {failed_test}")
-          for failure_type in failure_types[:8]:
-              print(f"Failure type: {failure_type}")
-
-          assert (report_root / "TEST-org.sopt.hashi.ModularityTests.xml").is_file(), \
-              "Module verification did not produce a test report"
-
-          total = 0
-          for report in reports:
-              suite = ET.parse(report).getroot()
-              tests = int(suite.attrib["tests"])
-              assert tests > 0, f"{report.name}: no tests executed"
-              for outcome in ("failures", "errors", "skipped"):
-                  assert int(suite.attrib[outcome]) == 0, f"{report.name}: {outcome} must be zero"
-              total += tests
-
-          print(f"Test suites: {len(reports)}, tests: {total}, failures/errors/skips: 0")
-          PY
+      - name: Upload test manifest
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: test-manifest-${{ matrix.shard }}
+          path: ${{ matrix.shard }}.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
 
       - name: Upload test diagnostics
         if: ${{ failure() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: test-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
+          name: test-diagnostics-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             build/test-results/test
             build/reports/tests/test
             build/reports/problems
           if-no-files-found: warn
           retention-days: 7
+
+  build:
+    name: Build and Test
+    needs: test
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require both test shards
+        if: ${{ needs.test.result != 'success' }}
+        run: exit 1
+
+      - name: Download test manifests
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: test-manifest-*
+          path: manifests
+          merge-multiple: true
+
+      - name: Verify combined test results
+        run: |
+          python3 - <<'PYTHON'
+          import json
+          import os
+          from pathlib import Path
+
+          domain = json.loads(Path("manifests/domain.json").read_text())
+          remaining = json.loads(Path("manifests/remaining.json").read_text())
+          assert domain and remaining, "Empty shard"
+          duplicates = domain.keys() & remaining.keys()
+          assert not duplicates, f"Suites executed by both shards: {sorted(duplicates)}"
+          suites = domain | remaining
+          assert "org.sopt.hashi.ModularityTests" in suites, "Module verification is missing"
+          summary = f"Test suites: {len(suites)}, tests: {sum(map(len, suites.values()))}, failures/errors/skips: 0"
+          print(summary)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as report:
+              print(summary, file=report)
+          PYTHON

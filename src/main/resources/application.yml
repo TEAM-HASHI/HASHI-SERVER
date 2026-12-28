@@ -44,7 +44,32 @@ kakao:
   redirect-uri: ${KAKAO_REDIRECT_URI}
   client-secret: ${KAKAO_CLIENT_SECRET:}   # 카카오 콘솔에서 활성화한 경우만
 
+apple:
+  enabled: ${APPLE_ENABLED:false}
+  team-id: ${APPLE_TEAM_ID:}
+  key-id: ${APPLE_KEY_ID:}
+  key-bucket: ${APPLE_KEY_BUCKET:}
+  key-object: ${APPLE_KEY_OBJECT:}
+  key-region: ${AWS_REGION:ap-northeast-2}
+  app-client-id: ${APPLE_APP_CLIENT_ID:}
+
 hashi:
+  signup-phone:
+    enabled: ${HASHI_SIGNUP_PHONE_ENABLED:false}
+    member-enabled: ${HASHI_MEMBER_PHONE_ENABLED:false}
+    api-key: ${OCTOMO_API_KEY:}
+    hmac-key: ${HASHI_INVITE_PHONE_HMAC_KEY:}
+  auth:
+    review:
+      enabled: ${HASHI_REVIEW_ENABLED:false}
+      login-id: ${HASHI_REVIEW_LOGIN_ID:}
+      password-hash: ${HASHI_REVIEW_PASSWORD_HASH:}
+    app:
+      # 카카오 콘솔의 숫자 앱 ID. 미설정이면 앱 로그인만 거부하고 기존 웹 인증은 유지한다.
+      kakao-app-id: ${KAKAO_APP_ID:0}
+  exchange-rate:
+    enabled: ${HASHI_EXCHANGE_RATE_ENABLED:false}
+    api-key: ${EXIMBANK_API_KEY:}
   map:
     google-places:
       enabled: ${HASHI_MAP_GOOGLE_PLACES_ENABLED:false}
@@ -152,11 +177,23 @@ hashi:
       lease-duration: ${USER_PROFILE_BACKFILL_LEASE_DURATION:5m}
       max-attempts: ${USER_PROFILE_BACKFILL_MAX_ATTEMPTS:3}
       retry-initial-delay: ${USER_PROFILE_BACKFILL_RETRY_INITIAL_DELAY:200ms}
+  notification:
+    push:
+      # FCM 서비스 계정 키를 등록한 환경에서만 켠다. 꺼져 있으면 소식 알림은 알림함에만 쌓이고 푸시는 나가지 않는다.
+      enabled: ${HASHI_NOTIFICATION_PUSH_ENABLED:false}
+      fcm:
+        # 서비스 계정 키 JSON 파일 전체를 Base64로 인코딩한 값
+        credentials-base64: ${HASHI_NOTIFICATION_PUSH_FCM_CREDENTIALS_BASE64:}
   reservation:
     notifications:
       enabled: ${HASHI_RESERVATION_NOTIFICATIONS_ENABLED:false}
       slack-webhook-url: ${HASHI_RESERVATION_NOTIFICATIONS_SLACK_WEBHOOK_URL:}
       discord-webhook-url: ${HASHI_RESERVATION_NOTIFICATIONS_DISCORD_WEBHOOK_URL:}
+    # 예약 수수료 입금 계좌. 세 값을 모두 넣어야 입금 대기 예약의 상세 응답에 내려준다. 값은 저장소에 커밋하지 않는다.
+    deposit-account:
+      bank-name: ${HASHI_RESERVATION_DEPOSIT_BANK_NAME:}
+      account-number: ${HASHI_RESERVATION_DEPOSIT_ACCOUNT_NUMBER:}
+      account-holder: ${HASHI_RESERVATION_DEPOSIT_ACCOUNT_HOLDER:}
   restaurant:
     media-backfill:
       # 승인된 one-shot 실행에서만 켠다. PREPARE/ATTACH는 재시작 가능한 고유 run-id가 필수다.
@@ -183,6 +220,9 @@ management:
     tags:
       application: ${spring.application.name}
     distribution:
-      percentiles-histogram:
-        # p95/p99 지연시간을 Grafana에서 histogram_quantile로 계산하기 위한 버킷 노출
-        "[http.server.requests]": true
+      slo:
+        # +Inf는 Prometheus가 추가한다. 1초와 5초 경계에서 초과 요청을 직접 집계한다.
+        "[http.server.requests]": >-
+          10ms,25ms,50ms,75ms,100ms,125ms,150ms,175ms,200ms,225ms,250ms,300ms,
+          400ms,500ms,650ms,800ms,900ms,1s,1100ms,1250ms,1500ms,2s,3s,4s,5s,
+          5500ms,6500ms,8s,10s,15s,30s

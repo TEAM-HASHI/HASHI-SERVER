@@ -1,6 +1,7 @@
 package org.sopt.hashi.auth.internal.account;
 
 import java.util.Optional;
+import org.sopt.hashi.auth.internal.jwt.JwtProperties;
 import org.sopt.hashi.auth.code.AuthErrorCode;
 import org.sopt.hashi.shared.error.BusinessException;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -15,8 +16,28 @@ public class AuthAccountService {
 
     private final AuthAccountRepository authAccountRepository;
 
-    AuthAccountService(AuthAccountRepository authAccountRepository) {
+    private final JwtProperties jwtProperties;
+
+    AuthAccountService(AuthAccountRepository authAccountRepository, JwtProperties jwtProperties) {
         this.authAccountRepository = authAccountRepository;
+        this.jwtProperties = jwtProperties;
+    }
+
+    /** Apple subject를 숫자형 미디어 소유자와 연결한다. 동시 로그인도 같은 행을 사용한다. */
+    @Transactional
+    public AppleLoginAccount reserveApple(String subject) {
+        authAccountRepository.reserveApple(subject, jwtProperties.onboardingTokenTtl().plusMinutes(5).toSeconds());
+        var account = authAccountRepository.findByProviderAndProviderUserId(AuthProvider.APPLE, subject).orElseThrow();
+        return new AppleLoginAccount(account.getId(), account.getUserId());
+    }
+
+    public record AppleLoginAccount(long id, Long userId) {}
+
+    @Transactional
+    public void completeApple(long accountId, long userId) {
+        if (authAccountRepository.completePending(accountId, AuthProvider.APPLE, userId) != 1) {
+            throw new BusinessException(AuthErrorCode.ALREADY_LINKED_ACCOUNT);
+        }
     }
 
     /** 소셜 계정으로 가입된 회원의 userId를 조회한다. 미가입이면 empty. */

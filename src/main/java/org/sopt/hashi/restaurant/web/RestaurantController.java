@@ -7,6 +7,7 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
+import org.sopt.hashi.restaurant.RestaurantViewedEvent;
 import org.sopt.hashi.restaurant.code.RestaurantErrorCode;
 import org.sopt.hashi.restaurant.dto.RestaurantListResponse;
 import org.sopt.hashi.restaurant.dto.RestaurantMainResponse;
@@ -20,6 +21,8 @@ import org.sopt.hashi.shared.error.CommonErrorCode;
 import org.sopt.hashi.shared.error.CommonSuccessCode;
 import org.sopt.hashi.shared.response.SuccessResponse;
 import org.sopt.hashi.shared.swagger.ApiException;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.http.HttpMethod;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -35,7 +38,10 @@ public class RestaurantController {
 
     private final RestaurantService restaurantService;
 
-    public RestaurantController(RestaurantService restaurantService) {
+    private final ApplicationEventPublisher events;
+
+    public RestaurantController(RestaurantService restaurantService, ApplicationEventPublisher events) {
+        this.events = events;
         this.restaurantService = restaurantService;
     }
 
@@ -51,7 +57,10 @@ public class RestaurantController {
             keyword 생략·공백은 기존 전체 목록 조회입니다. 초기 검색 화면에서는 클라이언트가 검색 요청을 생략합니다.
             검색 basic: 일치 단어 수 → 식당명 일치 수 → 메뉴명 일치 수 → 해시태그 일치 수 → ID 내림차순.
             popular: 리뷰 수 → 별점 → ID 내림차순. 검색 rating: 별점 → 리뷰 수 → ID 내림차순.
-            keyword 없는 기존 목록의 basic(ID), rating(별점·ID) 순서는 유지합니다.
+            keyword 없는 목록 basic: ID 내림차순. rating: 별점 → 리뷰 수 → ID 내림차순.
+            카드 이미지(imageUrls, cardImages)는 식당이 등록한 표시 순서대로 최대 5장입니다.
+            리뷰 수 기준 추가 전에 받은 별점순 nextCursor도 다음 페이지를 조회합니다(기준 식당 행이 없으면 400).
+            다만 순서 기준이 바뀌어 같은 별점 구간에서 일부 식당이 한 번 빠지거나 중복될 수 있습니다.
             기본 10개, 최대 50개입니다. hasNext=true일 때 nextCursor를 그대로 보내세요.
             검색어·장르·유형·정렬 변경 시 cursor를 빼고 첫 페이지부터 요청하세요. 조건이 다른 검색 커서는 400입니다.
             이전 버전의 검색 커서도 400이므로 배포 후 첫 페이지를 다시 조회하세요.
@@ -112,9 +121,13 @@ public class RestaurantController {
     @ApiException(value = RestaurantErrorCode.class, codes = {"NOT_FOUND"})
     @GetMapping("/{restaurantId}/summary")
     public SuccessResponse<RestaurantMainResponse> getRestaurantSummary(
-            @Positive @PathVariable Long restaurantId
+            @Positive @PathVariable Long restaurantId, HttpMethod method
     ) {
-        return SuccessResponse.of(CommonSuccessCode.OK, restaurantService.getRestaurantSummary(restaurantId));
+        RestaurantMainResponse summary = restaurantService.getRestaurantSummary(restaurantId);
+        if (HttpMethod.GET.equals(method)) {
+            events.publishEvent(new RestaurantViewedEvent(restaurantId));
+        }
+        return SuccessResponse.of(CommonSuccessCode.OK, summary);
     }
 
     /** 식당 매장 정보 조회. */
@@ -130,6 +143,11 @@ public class RestaurantController {
     /** 식당 메뉴 목록 조회(커서 페이지네이션). */
     @ApiException(value = CommonErrorCode.class, codes = {"INVALID_INPUT"})
     @ApiException(value = RestaurantErrorCode.class, codes = {"NOT_FOUND"})
+    @Operation(summary = "식당 메뉴 목록", description = """
+            대표 메뉴를 먼저, 대표·일반 메뉴 각 그룹 안에서는 메뉴명 오름차순(가나다순)으로 정렬합니다.
+            메뉴명이 같으면 메뉴 ID 내림차순입니다. 기본 10개, 최대 50개입니다.
+            hasNext=true일 때 nextCursor(마지막 메뉴 ID)를 cursor로 그대로 보내세요.
+            """)
     @GetMapping("/{restaurantId}/menus")
     public SuccessResponse<RestaurantMenuListResponse> getRestaurantMenus(
             @Positive @PathVariable Long restaurantId,
