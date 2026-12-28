@@ -226,8 +226,8 @@ v1 변환 요청의 유일한 업무 trigger는 업로드 완료 확인 API다. 
 - scheduler는 오래된 incomplete publication을 찾아 재전송을 요청할 뿐 SQS I/O를 scheduler
   thread나 DB transaction 안에서 직접 수행하지 않는다. executor 크기, queue 용량, shutdown
   대기와 재발행 주기는 운영 값 확인 뒤 확정한다.
-- SQS 발행 실패는 incomplete publication으로 남긴다. 애플리케이션 시작 시 미완료 건을
-  재전송하고, 실행 중에도 기준 시간보다 오래된 미완료 건을 주기적으로 재전송한다.
+- SQS 발행 실패는 incomplete publication으로 남긴다. 기동 시와 정기 실행에서 모두 `epr-resubmit-age`(기본 1분)가
+  지난 건만 재전송한다. 롤링 배포 때 다른 서버가 방금 발행한 건은 다음 주기에 다시 확인한다.
 - 시작 시 publication 재전송, 정체 작업 복구, 지표 갱신은 각각 실패를 격리한다. 호출하는
   bean의 transaction 시작·종료 오류도 바깥에서 처리하고, 작업명과 오류 유형을 기록한 뒤
   기존 정기 실행에서 다시 시도한다. 필수 bean 생성·설정 검증 오류나 JVM Error는 숨기지 않는다.

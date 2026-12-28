@@ -4,16 +4,13 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Clock;
 import java.time.Instant;
 import org.sopt.hashi.reservation.event.ReservationRequestedEvent;
-import org.sopt.hashi.shared.event.PublicationDelivery;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.modulith.events.IncompleteEventPublications;
-import org.springframework.modulith.events.core.EventPublicationRepository;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 
@@ -36,9 +33,8 @@ class ReservationNotificationConfig {
     }
 
     @Bean
-    ReservationNotificationListener reservationNotificationListener(
-            ReservationWebhookSender sender, EventPublicationRepository publications, JdbcTemplate jdbc) {
-        return new ReservationNotificationListener(sender, new PublicationDelivery(publications, jdbc));
+    ReservationNotificationListener reservationNotificationListener(ReservationWebhookSender sender) {
+        return new ReservationNotificationListener(sender);
     }
 
     @Bean(name = SLACK_EXECUTOR)

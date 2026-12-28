@@ -17,6 +17,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.BeforeEach;
@@ -192,6 +195,30 @@ class MediaTransformResultServiceIntegrationTest {
         assertThat(application.processingDuration()).isNull();
         assertThat(jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM image_rendition", Integer.class)).isEqualTo(6);
+    }
+
+    @Test
+    void 같은_job의_성공_결과가_동시에_도착해도_한_건만_반영한다() throws Exception {
+        ProcessingAsset processing = createProcessingAsset(1, SPEC_DIGEST);
+        var result = successResult(processing);
+        var start = new CyclicBarrier(2);
+
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var first = executor.submit(() -> {
+                start.await(5, TimeUnit.SECONDS);
+                return resultService.apply(result).disposition();
+            });
+            var second = executor.submit(() -> {
+                start.await(5, TimeUnit.SECONDS);
+                return resultService.apply(result).disposition();
+            });
+            assertThat(List.of(first.get(10, TimeUnit.SECONDS), second.get(10, TimeUnit.SECONDS)))
+                    .containsExactlyInAnyOrder(MediaTransformResultDisposition.APPLIED,
+                            MediaTransformResultDisposition.STALE);
+        }
+
+        assertThat(find(processing.assetId()).getProcessingStatus()).isEqualTo(ImageProcessingStatus.READY);
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM image_rendition", Integer.class)).isEqualTo(6);
     }
 
     @Test

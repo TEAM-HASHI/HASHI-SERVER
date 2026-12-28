@@ -3,7 +3,6 @@ package org.sopt.hashi.media.internal.recovery;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.function.Predicate;
 import org.sopt.hashi.media.internal.event.MediaProcessingRequestedEvent;
 import org.sopt.hashi.media.internal.metrics.MediaPipelineMetrics;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -33,12 +32,7 @@ public class MediaEventPublicationRecovery {
     }
 
     public void resubmitOnStartup() {
-        if (properties.enabled()) {
-            incompletePublications.resubmitIncompletePublications(
-                    limited(publication -> publication.getEvent()
-                            instanceof MediaProcessingRequestedEvent));
-            metrics.recordEprResubmission("startup");
-        }
+        resubmit("startup");
     }
 
     @Scheduled(
@@ -46,19 +40,20 @@ public class MediaEventPublicationRecovery {
             initialDelayString = "${hashi.media.recovery.epr-resubmit-interval:1m}"
     )
     public void resubmitOldPublications() {
-        if (properties.enabled()) {
-            Instant publishedBefore = Instant.now(clock).minus(properties.eprResubmitAge());
-            incompletePublications.resubmitIncompletePublications(limited(publication ->
-                    publication.getEvent() instanceof MediaProcessingRequestedEvent
-                            && !publication.getPublicationDate().isAfter(publishedBefore)));
-            metrics.recordEprResubmission("scheduled");
-        }
+        resubmit("scheduled");
     }
 
-    private Predicate<org.springframework.modulith.events.EventPublication> limited(
-            Predicate<org.springframework.modulith.events.EventPublication> eligible) {
+    private void resubmit(String trigger) {
+        if (!properties.enabled()) {
+            return;
+        }
+        // 롤링 배포 중 이전 서버가 전송하고 있는 새 발행 건은 기동 복구에서도 기다린다.
+        Instant cutoff = clock.instant().minus(properties.eprResubmitAge());
         AtomicInteger selected = new AtomicInteger();
-        return publication -> eligible.test(publication)
-                && selected.getAndIncrement() < properties.eprResubmitBatchSize();
+        incompletePublications.resubmitIncompletePublications(publication ->
+                publication.getEvent() instanceof MediaProcessingRequestedEvent
+                        && !publication.getPublicationDate().isAfter(cutoff)
+                        && selected.getAndIncrement() < properties.eprResubmitBatchSize());
+        metrics.recordEprResubmission(trigger);
     }
 }

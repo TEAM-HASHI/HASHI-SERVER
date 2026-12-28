@@ -159,6 +159,15 @@ class MediaProcessingRequestPublicationIntegrationTest {
         requestPublisher.reset();
 
         recovery().resubmitOnStartup();
+        assertThat(requestPublisher.hasNoAttempt(Duration.ofMillis(300))).isTrue();
+        assertThat(publicationCount()).isOne();
+
+        jdbcTemplate.update("""
+                UPDATE event_publication
+                SET publication_date = publication_date - INTERVAL 90 SECOND
+                WHERE listener_id = ?
+                """, MediaProcessingRequestPublisher.LISTENER_ID);
+        recovery().resubmitOldPublications();
 
         MediaTransformRequest recovered = requestPublisher.awaitAttempt();
         assertThat(recovered).isEqualTo(failedAttempt);

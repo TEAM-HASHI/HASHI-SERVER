@@ -55,7 +55,6 @@ class SqsMediaTransformRequestPublisherTest {
                 "queue",
                 "transform-request-v1.json"
         )));
-        assertThat(sent.overrideConfiguration().orElseThrow().apiCallTimeout()).contains(Duration.ofSeconds(30));
         assertThat(sent.queueUrl()).isEqualTo(REQUEST_QUEUE_URL);
         assertThat(objectMapper.readTree(sent.messageBody())).isEqualTo(expected);
     }

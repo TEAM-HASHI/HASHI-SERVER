@@ -132,7 +132,9 @@ class ReservationNotificationIntegrationTest {
                     "테스트 예약자", 10L, VISIT_TIME, 2, 0, 1, "테스트 요청사항", 0L, 4_000L));
             var requested = new ReservationRequestedEvent(response.reservationId(), ReservationType.STANDARD,
                     "테**", "테스트 스시", VISIT_TIME, 2, 0, 1);
-            doThrow(new IllegalStateException("Discord 일시 실패")).doNothing().when(sender).sendDiscord(requested);
+            doThrow(new IllegalStateException("Discord 일시 실패"))
+                    .doThrow(new IllegalStateException("Discord 응답 유실"))
+                    .doNothing().when(sender).sendDiscord(requested);
             verify(sender, never()).sendSlack(requested);
             verify(sender, never()).sendDiscord(requested);
             return requested;
@@ -150,9 +152,16 @@ class ReservationNotificationIntegrationTest {
         assertThat(event.toString()).doesNotContain("테**", "테스트 스시");
 
         resubmitPendingDeliveries();
-
         await().atMost(DELIVERY_TIMEOUT).untilAsserted(() -> {
             verify(sender, times(2)).sendDiscord(event);
+            verify(sender).sendSlack(event);
+            assertThat(discordExecutor.getActiveCount()).isZero();
+            assertThat(pendingListenerIds()).containsExactly("reservation-requested-discord-v1");
+        });
+
+        resubmitPendingDeliveries();
+        await().atMost(DELIVERY_TIMEOUT).untilAsserted(() -> {
+            verify(sender, times(3)).sendDiscord(event);
             verify(sender).sendSlack(event);
             assertThat(pendingListenerIds()).isEmpty();
         });
