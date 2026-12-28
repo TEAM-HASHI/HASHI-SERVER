@@ -472,6 +472,12 @@ class MediaTransformResultServiceIntegrationTest {
     @Test
     void cleanup_기반은_UNBOUND_terminal_asset을_복합_index와_keyset으로_조회한다() {
         LocalDateTime now = LocalDateTime.of(2026, 8, 27, 18, 0);
+        // 한 페이지 분량의 최근 자산을 제외해야 정리 대상만 읽는 인덱스의 이점을 확인할 수 있다.
+        for (int i = 0; i < 100; i++) {
+            createPendingAsset();
+        }
+        jdbcTemplate.update("UPDATE image_asset SET updated_at = ?", now.plusDays(1));
+
         ImageAsset older = createPendingAsset();
         ImageAsset newer = createPendingAsset();
         jdbcTemplate.update(
