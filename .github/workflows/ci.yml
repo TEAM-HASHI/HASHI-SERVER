@@ -20,10 +20,17 @@ jobs:
       - name: Validate branch name
         env:
           BRANCH_NAME: ${{ github.head_ref }}
+          BASE_BRANCH: ${{ github.base_ref }}
+          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
         run: |
           BRANCH_REGEX='^(feat|docs|chore|init|hotfix)/#[0-9]+/[a-z0-9-]+$|^release/[0-9]+\.[0-9]+\.[0-9]+$'
 
           echo "Branch name: ${BRANCH_NAME}"
+
+          if [[ "$HEAD_REPOSITORY" == "$GITHUB_REPOSITORY" && "$BRANCH_NAME" == develop && "$BASE_BRANCH" == main ]]; then
+            echo "✅ develop → main 릴리스 브랜치 확인"
+            exit 0
+          fi
 
           if [[ ! "${BRANCH_NAME}" =~ ${BRANCH_REGEX} ]]; then
             echo "❌ 브랜치명이 팀 컨벤션에 맞지 않습니다."
