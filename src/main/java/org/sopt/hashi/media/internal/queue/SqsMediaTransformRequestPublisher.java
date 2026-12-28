@@ -2,6 +2,7 @@ package org.sopt.hashi.media.internal.queue;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.time.Duration;
 import java.util.concurrent.CompletionException;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
@@ -29,6 +30,7 @@ public class SqsMediaTransformRequestPublisher implements MediaTransformRequestP
         try {
             String body = objectMapper.writeValueAsString(request);
             sqsAsyncClient.sendMessage(SendMessageRequest.builder()
+                            .overrideConfiguration(config -> config.apiCallTimeout(Duration.ofSeconds(30)))
                             .queueUrl(properties.requestQueueUrl())
                             .messageBody(body)
                             .build())

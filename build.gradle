@@ -83,6 +83,7 @@ dependencies {
     // spring modulith (모듈 모델 + JPA 이벤트 발행 레지스트리)
     implementation 'org.springframework.modulith:spring-modulith-starter-core'
     implementation 'org.springframework.modulith:spring-modulith-starter-jpa'
+    implementation 'org.springframework.modulith:spring-modulith-events-core'
 
     // lombok
     compileOnly 'org.projectlombok:lombok'

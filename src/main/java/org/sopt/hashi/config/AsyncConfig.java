@@ -4,6 +4,7 @@ import java.util.Arrays;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ThreadPoolExecutor;
 import lombok.extern.slf4j.Slf4j;
+import org.sopt.hashi.shared.event.PublicationDelivery;
 import org.springframework.aop.interceptor.AsyncUncaughtExceptionHandler;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -52,8 +53,14 @@ public class AsyncConfig implements AsyncConfigurer {
 
     @Override
     public AsyncUncaughtExceptionHandler getAsyncUncaughtExceptionHandler() {
-        return (ex, method, params) -> log.error(
-                "도메인 이벤트 리스너 실패 — publication이 미완료로 남아 재제출된다. listener={}.{}, event={}",
-                method.getDeclaringClass().getSimpleName(), method.getName(), Arrays.toString(params), ex);
+        return (ex, method, params) -> {
+            if (ex instanceof PublicationDelivery.AlreadyClaimed) {
+                log.debug("다른 발송 작업이 선점한 이벤트를 건너뜀. listener={}", method.getName());
+                return;
+            }
+            log.error(
+                    "도메인 이벤트 리스너 실패 — publication이 미완료로 남아 재제출된다. listener={}.{}, event={}",
+                    method.getDeclaringClass().getSimpleName(), method.getName(), Arrays.toString(params), ex);
+        };
     }
 }
