@@ -3,6 +3,7 @@ package org.sopt.hashi.restaurant.internal.map;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 import java.time.Instant;
 import java.util.concurrent.CountDownLatch;
@@ -13,6 +14,7 @@ import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.autoconfigure.task.TaskSchedulingAutoConfiguration;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.scheduling.TaskScheduler;
+import org.springframework.scheduling.annotation.ScheduledAnnotationBeanPostProcessor;
 
 class LocationJobConfigurationTest {
     private final ApplicationContextRunner context = new ApplicationContextRunner()
@@ -32,6 +34,21 @@ class LocationJobConfigurationTest {
             assertThat(result).hasNotFailed();
             assertThat(result.getBean(LocationJobProperties.class).isConfigured()).isFalse();
         });
+    }
+
+    @Test
+    void 스케줄링을_막으면_켜진_위치_작업도_실행하지_않는다() {
+        RestaurantLocationWorker worker = mock(RestaurantLocationWorker.class);
+        context.withConfiguration(AutoConfigurations.of(TaskSchedulingAutoConfiguration.class))
+                .withUserConfiguration(SchedulingConfig.class, LocationJobScheduler.class)
+                .withBean(RestaurantLocationWorker.class, () -> worker)
+                .withPropertyValues("hashi.map.location-job.enabled=true", "hashi.scheduling.enabled=false")
+                .run(result -> {
+                    assertThat(result).hasNotFailed();
+                    assertThat(result).hasSingleBean(LocationJobScheduler.class);
+                    assertThat(result).doesNotHaveBean(ScheduledAnnotationBeanPostProcessor.class);
+                    verifyNoInteractions(worker);
+                });
     }
 
     @Test
